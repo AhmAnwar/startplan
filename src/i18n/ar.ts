@@ -95,4 +95,18 @@ export const ar = {
     close: 'إغلاق',
     none: 'لا يوجد',
   },
+  evm: {
+    tcpiBasisLabel: 'أساس TCPI',
+    tcpiSubBac: 'مؤشر الأداء المطلوب (إلى BAC)',
+    tcpiSubEac: 'مؤشر الأداء المطلوب (إلى EAC)',
+    activityTableTitle: 'تفصيل القيمة المكتسبة على مستوى الأنشطة',
+    projectTotal: 'إجمالي المشروع',
+    eacTooltip: 'التكلفة المتوقعة عند الإنجاز (وفق معادلة EAC المختارة)',
+    etcTooltip: 'التكلفة المتبقية = max(0, EAC - AC)',
+    vacTooltip: 'الانحراف عند الإنجاز = BAC - EAC',
+    completedEacHint: 'نشاط مكتمل: EAC = AC و ETC = 0',
+    tcpiCompletedHint: 'نشاط مكتمل — لا يوجد عمل متبقٍ',
+    tcpiBudgetExhaustedHint: 'تم استنفاد الموازنة (AC >= BAC)',
+    tcpiNoRemainingFundsHint: 'لا توجد مخصصات متبقية (AC >= EAC)',
+  },
 } as const;

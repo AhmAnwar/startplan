@@ -2,10 +2,13 @@ import type { EACFormula, EVBasis, ISODateString } from './domain';
 
 export type CashFlowGranularity = 'week' | 'month' | 'quarter';
 
+export type TcpiBasis = 'bac' | 'eac';
+
 export interface EvmKpis {
   dataDate: ISODateString;
   evBasis: EVBasis;
   eacFormula: EACFormula;
+  tcpiBasis: TcpiBasis;
   baselineActive: boolean;
   bac: number;
   pv: number;
@@ -22,6 +25,8 @@ export interface EvmKpis {
   vac: number | null;
   tcpiBac: number | null;
   tcpiEac: number | null;
+  /** Active TCPI matching tcpiBasis ('bac' | 'eac') */
+  tcpi: number | null;
   percentScheduled: number | null;
   percentComplete: number | null;
   percentSpent: number | null;
@@ -55,6 +60,14 @@ export interface EvmActivityBreakdown {
   cv: number;
   spi: number | null;
   cpi: number | null;
+  eac: number | null;
+  etc: number | null;
+  vac: number | null;
+  tcpiBac: number | null;
+  tcpiEac: number | null;
+  /** Active TCPI matching tcpiBasis ('bac' | 'eac') */
+  tcpi: number | null;
+  isCompleted: boolean;
   percentComplete: number;
 }
 

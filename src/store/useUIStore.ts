@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ActiveView, GanttZoom, Locale, ThemeMode } from '@/types/domain';
+import type { TcpiBasis } from '@/types/evm';
 import { applyDocumentDirection, applyThemeMode } from '@/i18n';
 import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository';
 import {
@@ -13,6 +14,16 @@ import {
 } from '@/engine/columnDefs';
 
 const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
+const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
+
+function loadPersistedTcpiBasis(): TcpiBasis {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(TCPI_BASIS_STORAGE_KEY) : null;
+    return raw === 'eac' ? 'eac' : 'bac';
+  } catch {
+    return 'bac';
+  }
+}
 
 function loadPersistedColumns(): WbsColumnState[] {
   try {
@@ -48,6 +59,7 @@ interface UIState {
   columnChooserOpen: boolean;
   printModalOpen: boolean;
   columnConfig: WbsColumnState[];
+  tcpiBasis: TcpiBasis;
   shortcutsOpen: boolean;
   resetConfirmOpen: boolean;
   toast: { id: number; message: string; kind: 'info' | 'success' | 'error' } | null;
@@ -71,6 +83,7 @@ interface UIState {
   applyColumnPreset: (presetId: WbsColumnPresetId) => void;
   resetColumnConfig: () => void;
   resizeColumn: (colId: WbsColumnId, width: number) => void;
+  setTcpiBasis: (basis: TcpiBasis) => void;
   setShortcutsOpen: (open: boolean) => void;
   setResetConfirmOpen: (open: boolean) => void;
   showToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
@@ -93,6 +106,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   columnChooserOpen: false,
   printModalOpen: false,
   columnConfig: loadPersistedColumns(),
+  tcpiBasis: loadPersistedTcpiBasis(),
   shortcutsOpen: false,
   resetConfirmOpen: false,
   toast: null,
@@ -160,6 +174,16 @@ export const useUIStore = create<UIState>((set, get) => ({
     const next = get().columnConfig.map((c) => (c.id === colId ? { ...c, width: clamped } : c));
     persistColumns(next);
     set({ columnConfig: next });
+  },
+  setTcpiBasis: (tcpiBasis) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(TCPI_BASIS_STORAGE_KEY, tcpiBasis);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    set({ tcpiBasis });
   },
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setResetConfirmOpen: (resetConfirmOpen) => set({ resetConfirmOpen }),

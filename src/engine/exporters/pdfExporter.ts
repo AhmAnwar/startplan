@@ -81,33 +81,35 @@ export async function generateExecutivePdf(
     18,
   );
 
-  // KPI Cards Row
+  // KPI Cards Row (10 compact cards covering EAC, ETC, VAC, and active TCPI)
   doc.setTextColor(15, 23, 42);
   const kpiItems: Array<[string, string]> = [
     ['BAC', `${Math.round(k.bac).toLocaleString()} ${base}`],
-    ['PV (BCWS)', `${Math.round(k.pv).toLocaleString()} ${base}`],
-    ['EV (BCWP)', `${Math.round(k.ev).toLocaleString()} ${base}`],
-    ['AC (ACWP)', `${Math.round(k.ac).toLocaleString()} ${base}`],
-    ['SPI', k.spi !== null ? k.spi.toFixed(2) : 'N/A'],
-    ['CPI', k.cpi !== null ? k.cpi.toFixed(2) : 'N/A'],
-    ['EAC', k.eac !== null ? `${Math.round(k.eac).toLocaleString()} ${base}` : 'N/A'],
-    ['VAC', k.vac !== null ? `${Math.round(k.vac).toLocaleString()} ${base}` : 'N/A'],
+    ['PV', `${Math.round(k.pv).toLocaleString()} ${base}`],
+    ['EV', `${Math.round(k.ev).toLocaleString()} ${base}`],
+    ['AC', `${Math.round(k.ac).toLocaleString()} ${base}`],
+    ['SPI', k.spi !== null ? k.spi.toFixed(2) : '—'],
+    ['CPI', k.cpi !== null ? k.cpi.toFixed(2) : '—'],
+    ['EAC', k.eac !== null ? `${Math.round(k.eac).toLocaleString()} ${base}` : '—'],
+    ['ETC', k.etc !== null ? `${Math.round(k.etc).toLocaleString()} ${base}` : '—'],
+    ['VAC', k.vac !== null ? `${Math.round(k.vac).toLocaleString()} ${base}` : '—'],
+    [`TCPI (${k.tcpiBasis.toUpperCase()})`, k.tcpi !== null ? k.tcpi.toFixed(2) : '—'],
   ];
 
-  const cardW = 32;
-  const gap = 2.2;
+  const cardW = 25.3;
+  const gap = 1.78;
   kpiItems.forEach(([label, val], i) => {
     const x = 14 + i * (cardW + gap);
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     doc.roundedRect(x, 30, cardW, 18, 2, 2, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(label, x + 3, 36);
-    doc.setFontSize(8.5);
+    doc.text(label, x + 2, 35.5);
+    doc.setFontSize(7.2);
     doc.setTextColor(15, 23, 42);
-    doc.text(val, x + 3, 43.5);
+    doc.text(val, x + 2, 43);
   });
 
   // Vector S-Curve Chart
@@ -236,6 +238,105 @@ export async function generateExecutivePdf(
     },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     margin: { left: 14, right: 14 },
+  });
+
+  // Page 2: Activity-Level EVM Breakdown (incl. EAC, ETC, VAC, TCPI & Project Total)
+  doc.addPage('a4', 'landscape');
+  doc.setFillColor(29, 78, 216);
+  doc.rect(0, 0, 297, 16, 'F');
+  doc.setTextColor(255, 255, 255);
+  setFont(true);
+  doc.setFontSize(12);
+  doc.text(
+    fmtText(
+      useAr
+        ? `تفصيل القيمة المكتسبة على مستوى الأنشطة — ${base}`
+        : `Activity-Level EVM Breakdown (${base} · ${k.eacFormula.toUpperCase()} · TCPI ${k.tcpiBasis.toUpperCase()})`,
+    ),
+    useAr ? 283 : 14,
+    10.5,
+    { align: useAr ? 'right' : 'left' },
+  );
+
+  const fmtM = (v: number | null) => (v !== null && Number.isFinite(v) ? Math.round(v).toLocaleString() : '—');
+  const fmtI = (v: number | null) => (v !== null && Number.isFinite(v) ? v.toFixed(2) : '—');
+
+  const evmBody = evm.activities
+    .filter((r) => r.bac > 0 || r.ac > 0)
+    .map((r) => [
+      r.activityCode,
+      fmtText(useAr ? r.nameAr : r.name),
+      fmtM(r.bac),
+      fmtM(r.pv),
+      fmtM(r.ev),
+      fmtM(r.ac),
+      fmtM(r.sv),
+      fmtM(r.cv),
+      fmtI(r.spi),
+      fmtI(r.cpi),
+      fmtM(r.eac),
+      fmtM(r.etc),
+      fmtM(r.vac),
+      fmtI(r.tcpi),
+    ]);
+
+  autoTable(doc, {
+    startY: 22,
+    head: [[
+      'ID',
+      useAr ? fmtText('النشاط') : 'Activity',
+      'BAC',
+      'PV',
+      'EV',
+      'AC',
+      'SV',
+      'CV',
+      'SPI',
+      'CPI',
+      'EAC',
+      'ETC',
+      'VAC',
+      `TCPI (${k.tcpiBasis.toUpperCase()})`,
+    ]],
+    body: evmBody,
+    foot: [[
+      'TOTAL',
+      useAr ? fmtText('إجمالي المشروع') : 'Project Total',
+      fmtM(k.bac),
+      fmtM(k.pv),
+      fmtM(k.ev),
+      fmtM(k.ac),
+      fmtM(k.sv),
+      fmtM(k.cv),
+      fmtI(k.spi),
+      fmtI(k.cpi),
+      fmtM(k.eac),
+      fmtM(k.etc),
+      fmtM(k.vac),
+      fmtI(k.tcpi),
+    ]],
+    styles: {
+      fontSize: 6.8,
+      font: hasArabicFont && useAr ? 'NotoArabic' : 'helvetica',
+      cellPadding: 1.8,
+      halign: 'right',
+    },
+    columnStyles: {
+      0: { halign: 'left', cellWidth: 15 },
+      1: { halign: useAr ? 'right' : 'left', cellWidth: 50 },
+    },
+    headStyles: {
+      fillColor: [30, 58, 138],
+      textColor: 255,
+      fontStyle: 'bold',
+    },
+    footStyles: {
+      fillColor: [226, 232, 240],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 10, right: 10 },
   });
 
   const arrayBuf = doc.output('arraybuffer');

@@ -27,6 +27,7 @@ import type {
   EvmKpis,
   EvmReport,
   EvmTimeBucket,
+  TcpiBasis,
 } from '@/types/evm';
 import type { ScheduleResult } from '@/types/schedule';
 import { CalendarEngine, buildCalendarMap } from './calendar';
@@ -41,6 +42,7 @@ export interface ComputeEvmInput {
   dataDate?: string;
   evBasis?: EVBasis;
   eacFormula?: EACFormula;
+  tcpiBasis?: TcpiBasis;
   granularity?: CashFlowGranularity;
 }
 
@@ -48,7 +50,57 @@ const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 
 function safeDiv(num: number, den: number): number | null {
   if (!Number.isFinite(num) || !Number.isFinite(den) || Math.abs(den) < 1e-9) return null;
-  return num / den;
+  const result = num / den;
+  return Number.isFinite(result) ? result : null;
+}
+
+function computeTcpi(remainingWork: number, remainingFunds: number | null): number | null {
+  if (remainingFunds === null || remainingWork <= 1e-9 || remainingFunds <= 1e-9) return null;
+  return safeDiv(remainingWork, remainingFunds);
+}
+
+function computeForecastMetrics(params: {
+  bac: number;
+  ev: number;
+  ac: number;
+  spi: number | null;
+  cpi: number | null;
+  eacFormula: EACFormula;
+  isCompleted: boolean;
+}): {
+  eac: number | null;
+  etc: number | null;
+  vac: number | null;
+  tcpiBac: number | null;
+  tcpiEac: number | null;
+} {
+  const { bac, ev, ac, spi, cpi, eacFormula, isCompleted } = params;
+  let eac: number | null = null;
+
+  if (isCompleted) {
+    // Completed activities have no remaining work: EAC equals actual cost incurred
+    eac = ac;
+  } else if (eacFormula === 'cpi') {
+    eac = cpi !== null && cpi > 0 ? safeDiv(bac, cpi) : null;
+  } else if (eacFormula === 'atypical') {
+    eac = ac + (bac - ev);
+  } else {
+    // Combined CPI * SPI
+    if (cpi !== null && spi !== null && cpi * spi > 0) {
+      const rem = safeDiv(bac - ev, cpi * spi);
+      eac = rem !== null ? ac + rem : null;
+    } else {
+      eac = ac + (bac - ev);
+    }
+  }
+
+  const etc = eac !== null ? Math.max(0, eac - ac) : null;
+  const vac = eac !== null ? bac - eac : null;
+  const remainingWork = bac - ev;
+  const tcpiBac = isCompleted ? null : computeTcpi(remainingWork, bac - ac);
+  const tcpiEac = isCompleted ? null : computeTcpi(remainingWork, eac !== null ? eac - ac : null);
+
+  return { eac, etc, vac, tcpiBac, tcpiEac };
 }
 
 function getBucketRange(
@@ -141,6 +193,7 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
   const dataDate = input.dataDate ?? project.dataDate;
   const evBasis = input.evBasis ?? project.evBasis;
   const eacFormula = input.eacFormula ?? project.eacFormula;
+  const tcpiBasis: TcpiBasis = input.tcpiBasis ?? 'bac';
   const granularity = input.granularity ?? 'month';
 
   const ddEpoch = parseISODate(dataDate);
@@ -228,6 +281,19 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
 
     taskMetas.push({ act, cal, blStart, blEnd, taskBac, taskEv, taskAc, acStart, acEnd });
 
+    const actSpi = safeDiv(taskEv, taskPv);
+    const actCpi = safeDiv(taskEv, taskAc);
+    const isCompleted = pct >= 100 || (taskBac > 0 && taskEv >= taskBac - 1e-6);
+    const actForecast = computeForecastMetrics({
+      bac: taskBac,
+      ev: taskEv,
+      ac: taskAc,
+      spi: actSpi,
+      cpi: actCpi,
+      eacFormula,
+      isCompleted,
+    });
+
     activityBreakdowns.push({
       activityId: act.id,
       activityCode: act.activityCode,
@@ -239,8 +305,15 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
       ac: taskAc,
       sv: taskEv - taskPv,
       cv: taskEv - taskAc,
-      spi: safeDiv(taskEv, taskPv),
-      cpi: safeDiv(taskEv, taskAc),
+      spi: actSpi,
+      cpi: actCpi,
+      eac: actForecast.eac,
+      etc: actForecast.etc,
+      vac: actForecast.vac,
+      tcpiBac: actForecast.tcpiBac,
+      tcpiEac: actForecast.tcpiEac,
+      tcpi: tcpiBasis === 'eac' ? actForecast.tcpiEac : actForecast.tcpiBac,
+      isCompleted,
       percentComplete: pct,
     });
   }
@@ -251,30 +324,24 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
   const cvPercent = safeDiv(cv, ac) !== null ? (cv / ac) * 100 : null;
   const spi = safeDiv(ev, pv);
   const cpi = safeDiv(ev, ac);
+  const projectCompleted = bac > 0 && ev >= bac - 1e-6;
 
-  let eac: number | null = null;
-  if (eacFormula === 'cpi') {
-    eac = cpi !== null && cpi > 0 ? bac / cpi : null;
-  } else if (eacFormula === 'atypical') {
-    eac = ac + (bac - ev);
-  } else {
-    // Combined CPI * SPI
-    if (cpi !== null && spi !== null && cpi * spi > 0) {
-      eac = ac + (bac - ev) / (cpi * spi);
-    } else {
-      eac = ac + (bac - ev);
-    }
-  }
-
-  const etc = eac !== null ? eac - ac : null;
-  const vac = eac !== null ? bac - eac : null;
-  const tcpiBac = safeDiv(bac - ev, bac - ac);
-  const tcpiEac = eac !== null ? safeDiv(bac - ev, eac - ac) : null;
+  const { eac, etc, vac, tcpiBac, tcpiEac } = computeForecastMetrics({
+    bac,
+    ev,
+    ac,
+    spi,
+    cpi,
+    eacFormula,
+    isCompleted: projectCompleted,
+  });
+  const tcpi = tcpiBasis === 'eac' ? tcpiEac : tcpiBac;
 
   const kpis: EvmKpis = {
     dataDate,
     evBasis,
     eacFormula,
+    tcpiBasis,
     baselineActive,
     bac,
     pv,
@@ -291,6 +358,7 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
     vac,
     tcpiBac,
     tcpiEac,
+    tcpi,
     percentScheduled: bac > 0 ? (pv / bac) * 100 : null,
     percentComplete: bac > 0 ? (ev / bac) * 100 : null,
     percentSpent: bac > 0 ? (ac / bac) * 100 : null,

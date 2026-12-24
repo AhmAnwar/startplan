@@ -22,7 +22,7 @@ import type { ImportDiagnostic } from '@/types/io';
 import { downloadBinaryFile, downloadTextFile } from '@/utils/download';
 
 export function ImportExportView() {
-  const { locale, showToast, setActiveView, setResetConfirmOpen } = useUIStore();
+  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen } = useUIStore();
   const {
     project,
     schedule,
@@ -61,7 +61,7 @@ export function ImportExportView() {
   const handleExportExcel = () => {
     const bundle = getProjectBundle();
     if (!bundle) return;
-    const evm = computeEvm({ project, calendars, activities, schedule, baselineActivities });
+    const evm = computeEvm({ project, calendars, activities, schedule, baselineActivities, tcpiBasis });
     const bytes = exportExcelUint8Array(bundle, schedule, evm, locale);
     downloadBinaryFile(
       `${project.code}.xlsx`,
@@ -76,7 +76,7 @@ export function ImportExportView() {
     if (!bundle) return;
     setExportingPdf(true);
     try {
-      const evm = computeEvm({ project, calendars, activities, schedule, baselineActivities });
+      const evm = computeEvm({ project, calendars, activities, schedule, baselineActivities, tcpiBasis });
       const bytes = await generateExecutivePdf(bundle, schedule, evm, locale);
       downloadBinaryFile(`${project.code}-Report.pdf`, bytes, 'application/pdf');
       showToast(isAr ? 'تم تصدير تقرير PDF التنفيذي' : 'Exported Executive PDF report', 'success');

@@ -16,12 +16,18 @@ import { computeEvm } from '@/engine/evm';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { EACFormula, EVBasis } from '@/types/domain';
-import type { CashFlowGranularity } from '@/types/evm';
+import type { CashFlowGranularity, EvmActivityBreakdown, TcpiBasis } from '@/types/evm';
+import { getDictionary } from '@/i18n';
 
 function fmtCurrency(val: number | null, currency: string): string {
-  if (val === null || !Number.isFinite(val)) return 'N/A';
+  if (val === null || !Number.isFinite(val)) return '—';
   const sign = val < 0 ? '-' : '';
   return `${sign}${Math.abs(val).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${currency}`;
+}
+
+function fmtNum(val: number | null): string {
+  if (val === null || !Number.isFinite(val)) return '—';
+  return val.toLocaleString('en-US', { maximumFractionDigits: 0 });
 }
 
 function fmtCompact(val: number): string {
@@ -31,12 +37,13 @@ function fmtCompact(val: number): string {
 }
 
 function fmtIndex(val: number | null): string {
-  if (val === null || !Number.isFinite(val)) return 'N/A';
+  if (val === null || !Number.isFinite(val)) return '—';
   return val.toFixed(2);
 }
 
 export function EvmDashboard() {
-  const { locale, theme } = useUIStore();
+  const { locale, theme, tcpiBasis, setTcpiBasis } = useUIStore();
+  const t = getDictionary(locale);
   const {
     project,
     calendars,
@@ -59,9 +66,10 @@ export function EvmDashboard() {
       activities,
       schedule,
       baselineActivities,
+      tcpiBasis,
       granularity,
     });
-  }, [project, calendars, activities, schedule, baselineActivities, granularity]);
+  }, [project, calendars, activities, schedule, baselineActivities, tcpiBasis, granularity]);
 
   if (!project || !report) return null;
 
@@ -77,10 +85,24 @@ export function EvmDashboard() {
     return 'text-critical';
   };
 
+  const tcpiColor = (val: number | null) => {
+    if (val === null) return 'text-text-muted';
+    if (val <= 1.0) return 'text-positive';
+    if (val <= 1.1) return 'text-warning';
+    return 'text-critical';
+  };
+
   const varColor = (val: number | null) => {
     if (val === null) return 'text-text-muted';
     if (val >= 0) return 'text-positive';
     return 'text-critical';
+  };
+
+  const tcpiNullReason = (row: Pick<EvmActivityBreakdown, 'isCompleted' | 'bac' | 'ev' | 'ac' | 'eac'>) => {
+    if (row.isCompleted || row.bac - row.ev <= 1e-6) return t.evm.tcpiCompletedHint;
+    if (tcpiBasis === 'bac' && row.bac - row.ac <= 1e-6) return t.evm.tcpiBudgetExhaustedHint;
+    if (tcpiBasis === 'eac' && (row.eac === null || row.eac - row.ac <= 1e-6)) return t.evm.tcpiNoRemainingFundsHint;
+    return undefined;
   };
 
   return (
@@ -137,6 +159,30 @@ export function EvmDashboard() {
             <option value="combined">EAC = AC + (BAC-EV)/(CPI×SPI)</option>
           </select>
 
+          <div
+            className="inline-flex items-center rounded-md border border-app-border bg-app-surface overflow-hidden h-8"
+            data-testid="evm-tcpi-basis-toggle"
+          >
+            <span className="px-2 text-[11px] font-medium text-text-muted border-e border-app-border h-full inline-flex items-center">
+              {t.evm.tcpiBasisLabel}:
+            </span>
+            {(['bac', 'eac'] as TcpiBasis[]).map((basis) => (
+              <button
+                key={basis}
+                type="button"
+                data-testid={`tcpi-basis-${basis}`}
+                onClick={() => setTcpiBasis(basis)}
+                className={`h-full px-2.5 text-[11px] font-mono font-bold uppercase cursor-pointer transition-colors ${
+                  tcpiBasis === basis
+                    ? 'bg-brand text-white'
+                    : 'bg-app-surface text-text-secondary hover:bg-app-surface-alt'
+                }`}
+              >
+                {basis.toUpperCase()}
+              </button>
+            ))}
+          </div>
+
           <select
             value={project.evBasis}
             onChange={(e) => void updateProjectFields({ evBasis: e.target.value as EVBasis })}
@@ -177,9 +223,15 @@ export function EvmDashboard() {
         <KpiCard label="SV" sub={isAr ? 'انحراف الجدول' : 'Schedule Variance'} value={fmtCurrency(kpis.sv, base)} valueClass={varColor(kpis.sv)} />
         <KpiCard label="CV" sub={isAr ? 'انحراف التكلفة' : 'Cost Variance'} value={fmtCurrency(kpis.cv, base)} valueClass={varColor(kpis.cv)} />
         <KpiCard label="EAC" sub={isAr ? 'التكلفة المتوقعة عند الإنجاز' : 'Estimate at Completion'} value={fmtCurrency(kpis.eac, base)} testId="kpi-eac" />
-        <KpiCard label="ETC" sub={isAr ? 'التكلفة المتبقية' : 'Estimate to Complete'} value={fmtCurrency(kpis.etc, base)} />
-        <KpiCard label="VAC" sub={isAr ? 'الانحراف عند الإنجاز' : 'Variance at Completion'} value={fmtCurrency(kpis.vac, base)} valueClass={varColor(kpis.vac)} />
-        <KpiCard label="TCPI (BAC)" sub={isAr ? 'مؤشر الأداء المطلوب' : 'To-Complete Perf. Index'} value={fmtIndex(kpis.tcpiBac)} valueClass={kpis.tcpiBac !== null && kpis.tcpiBac > 1.1 ? 'text-critical' : 'text-text-primary'} />
+        <KpiCard label="ETC" sub={isAr ? 'التكلفة المتبقية' : 'Estimate to Complete'} value={fmtCurrency(kpis.etc, base)} testId="kpi-etc" />
+        <KpiCard label="VAC" sub={isAr ? 'الانحراف عند الإنجاز' : 'Variance at Completion'} value={fmtCurrency(kpis.vac, base)} valueClass={varColor(kpis.vac)} testId="kpi-vac" />
+        <KpiCard
+          label={`TCPI (${tcpiBasis.toUpperCase()})`}
+          sub={tcpiBasis === 'bac' ? t.evm.tcpiSubBac : t.evm.tcpiSubEac}
+          value={fmtIndex(kpis.tcpi)}
+          valueClass={tcpiColor(kpis.tcpi)}
+          testId="kpi-tcpi"
+        />
       </div>
 
       {/* Charts Row: S-Curve + Cash Flow Histogram */}
@@ -253,41 +305,89 @@ export function EvmDashboard() {
 
       {/* Activity EVM Breakdown Table */}
       <div className="rounded-xl border border-app-border bg-app-surface overflow-hidden">
-        <div className="px-4 py-3 border-b border-app-border font-bold text-sm text-text-primary">
-          {isAr ? 'تفصيل القيمة المكتسبة على مستوى الأنشطة' : 'Activity-Level EVM Breakdown'}
+        <div className="px-4 py-3 border-b border-app-border flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-sm text-text-primary">{t.evm.activityTableTitle}</span>
+          <span className="text-[11px] font-mono text-text-muted">
+            {base} · {project.eacFormula.toUpperCase()} · TCPI ({tcpiBasis.toUpperCase()})
+          </span>
         </div>
-        <div className="overflow-x-auto max-h-[340px]">
-          <table className="w-full text-xs border-collapse">
-            <thead className="bg-app-surface-alt sticky top-0 border-b border-app-border text-text-muted font-semibold">
+        <div className="overflow-x-auto max-h-[400px]" data-testid="evm-breakdown-scroll">
+          <table className="w-full min-w-[1160px] text-xs border-collapse" data-testid="evm-breakdown-table">
+            <thead className="bg-app-surface-alt sticky top-0 z-20 border-b border-app-border text-text-muted font-semibold">
               <tr>
-                <th className="py-2 px-3 text-start">{isAr ? 'الرمز' : 'ID'}</th>
-                <th className="py-2 px-3 text-start">{isAr ? 'النشاط' : 'Activity'}</th>
-                <th className="py-2 px-3 text-end">BAC</th>
-                <th className="py-2 px-3 text-end">PV</th>
-                <th className="py-2 px-3 text-end">EV</th>
-                <th className="py-2 px-3 text-end">AC</th>
-                <th className="py-2 px-3 text-end">SV</th>
-                <th className="py-2 px-3 text-end">CV</th>
-                <th className="py-2 px-3 text-end">SPI</th>
-                <th className="py-2 px-3 text-end">CPI</th>
+                <th className="sticky start-0 z-30 w-[76px] min-w-[76px] bg-app-surface-alt py-2 px-3 text-start">{isAr ? 'الرمز' : 'ID'}</th>
+                <th className="sticky start-[76px] z-30 min-w-[180px] max-w-[230px] bg-app-surface-alt py-2 px-3 text-start border-e border-app-border">{isAr ? 'النشاط' : 'Activity'}</th>
+                <th className="py-2 px-2.5 text-end">BAC</th>
+                <th className="py-2 px-2.5 text-end">PV</th>
+                <th className="py-2 px-2.5 text-end">EV</th>
+                <th className="py-2 px-2.5 text-end">AC</th>
+                <th className="py-2 px-2.5 text-end">SV</th>
+                <th className="py-2 px-2.5 text-end">CV</th>
+                <th className="py-2 px-2.5 text-end">SPI</th>
+                <th className="py-2 px-2.5 text-end">CPI</th>
+                <th className="py-2 px-2.5 text-end" title={t.evm.eacTooltip}>EAC</th>
+                <th className="py-2 px-2.5 text-end" title={t.evm.etcTooltip}>ETC</th>
+                <th className="py-2 px-2.5 text-end" title={t.evm.vacTooltip}>VAC</th>
+                <th className="py-2 px-2.5 text-end" title={tcpiBasis === 'bac' ? t.evm.tcpiSubBac : t.evm.tcpiSubEac}>
+                  {`TCPI (${tcpiBasis.toUpperCase()})`}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-app-border">
-              {actRows.filter((r) => r.bac > 0 || r.ac > 0).map((r) => (
-                <tr key={r.activityId} className="hover:bg-app-surface-alt/60">
-                  <td className="py-1.5 px-3 font-mono font-semibold">{r.activityCode}</td>
-                  <td className="py-1.5 px-3">{isAr ? r.nameAr : r.name}</td>
-                  <td className="py-1.5 px-3 text-end font-mono tabular-nums">{r.bac.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className="py-1.5 px-3 text-end font-mono tabular-nums text-baseline">{r.pv.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className="py-1.5 px-3 text-end font-mono tabular-nums text-positive">{r.ev.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className="py-1.5 px-3 text-end font-mono tabular-nums text-critical">{r.ac.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className={`py-1.5 px-3 text-end font-mono tabular-nums ${varColor(r.sv)}`}>{r.sv.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className={`py-1.5 px-3 text-end font-mono tabular-nums ${varColor(r.cv)}`}>{r.cv.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                  <td className={`py-1.5 px-3 text-end font-mono font-semibold ${indexColor(r.spi)}`}>{fmtIndex(r.spi)}</td>
-                  <td className={`py-1.5 px-3 text-end font-mono font-semibold ${indexColor(r.cpi)}`}>{fmtIndex(r.cpi)}</td>
-                </tr>
-              ))}
+              {actRows.filter((r) => r.bac > 0 || r.ac > 0).map((r) => {
+                const nullTip = r.tcpi === null ? tcpiNullReason(r) : undefined;
+                return (
+                  <tr key={r.activityId} data-testid={`evm-row-${r.activityCode}`} className="group hover:bg-app-surface-alt/60">
+                    <td className="sticky start-0 z-10 w-[76px] min-w-[76px] bg-app-surface group-hover:bg-app-surface-alt py-1.5 px-3 font-mono font-semibold">{r.activityCode}</td>
+                    <td className="sticky start-[76px] z-10 min-w-[180px] max-w-[230px] bg-app-surface group-hover:bg-app-surface-alt py-1.5 px-3 border-e border-app-border truncate" title={isAr ? r.nameAr : r.name}>
+                      {isAr ? r.nameAr : r.name}
+                    </td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums">{fmtNum(r.bac)}</td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums text-baseline">{fmtNum(r.pv)}</td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums text-positive">{fmtNum(r.ev)}</td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums text-critical">{fmtNum(r.ac)}</td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono tabular-nums ${varColor(r.sv)}`}>{fmtNum(r.sv)}</td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono tabular-nums ${varColor(r.cv)}`}>{fmtNum(r.cv)}</td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono font-semibold tabular-nums ${indexColor(r.spi)}`}>{fmtIndex(r.spi)}</td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono font-semibold tabular-nums ${indexColor(r.cpi)}`}>{fmtIndex(r.cpi)}</td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums font-medium" data-testid={`evm-eac-${r.activityCode}`} title={r.isCompleted ? t.evm.completedEacHint : undefined}>
+                      {fmtNum(r.eac)}
+                    </td>
+                    <td dir="ltr" className="py-1.5 px-2.5 text-end font-mono tabular-nums text-text-secondary" data-testid={`evm-etc-${r.activityCode}`}>
+                      {fmtNum(r.etc)}
+                    </td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono tabular-nums font-semibold ${varColor(r.vac)}`} data-testid={`evm-vac-${r.activityCode}`}>
+                      {fmtNum(r.vac)}
+                    </td>
+                    <td dir="ltr" className={`py-1.5 px-2.5 text-end font-mono tabular-nums font-semibold ${tcpiColor(r.tcpi)}`} data-testid={`evm-tcpi-${r.activityCode}`} title={nullTip}>
+                      {fmtIndex(r.tcpi)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
+            <tfoot className="sticky bottom-0 z-20 bg-app-surface-alt border-t-2 border-app-border-strong font-bold text-text-primary" data-testid="evm-project-total-row">
+              <tr>
+                <td className="sticky start-0 z-30 w-[76px] min-w-[76px] bg-app-surface-alt py-2 px-3 font-mono text-[11px] uppercase">
+                  Σ
+                </td>
+                <td className="sticky start-[76px] z-30 min-w-[180px] max-w-[230px] bg-app-surface-alt py-2 px-3 border-e border-app-border">
+                  {t.evm.projectTotal}
+                </td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums" data-testid="total-bac">{fmtNum(kpis.bac)}</td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums text-baseline" data-testid="total-pv">{fmtNum(kpis.pv)}</td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums text-positive" data-testid="total-ev">{fmtNum(kpis.ev)}</td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums text-critical" data-testid="total-ac">{fmtNum(kpis.ac)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${varColor(kpis.sv)}`} data-testid="total-sv">{fmtNum(kpis.sv)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${varColor(kpis.cv)}`} data-testid="total-cv">{fmtNum(kpis.cv)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${indexColor(kpis.spi)}`} data-testid="total-spi">{fmtIndex(kpis.spi)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${indexColor(kpis.cpi)}`} data-testid="total-cpi">{fmtIndex(kpis.cpi)}</td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums" data-testid="total-eac">{fmtNum(kpis.eac)}</td>
+                <td dir="ltr" className="py-2 px-2.5 text-end font-mono tabular-nums" data-testid="total-etc">{fmtNum(kpis.etc)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${varColor(kpis.vac)}`} data-testid="total-vac">{fmtNum(kpis.vac)}</td>
+                <td dir="ltr" className={`py-2 px-2.5 text-end font-mono tabular-nums ${tcpiColor(kpis.tcpi)}`} data-testid="total-tcpi">{fmtIndex(kpis.tcpi)}</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -311,7 +411,7 @@ function KpiCard({
   return (
     <div className="rounded-xl border border-app-border bg-app-surface p-3.5 space-y-1">
       <div className="text-[11px] font-bold font-mono text-text-muted">{label}</div>
-      <div data-testid={testId} className={`text-sm sm:text-[15px] font-bold font-mono tabular-nums break-words ${valueClass}`}>
+      <div data-testid={testId} dir="ltr" className={`text-sm sm:text-[15px] font-bold font-mono tabular-nums break-words text-start ${valueClass}`}>
         {value}
       </div>
       <div className="text-[10px] text-text-muted truncate">{sub}</div>

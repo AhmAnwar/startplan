@@ -95,6 +95,20 @@ export const en = {
     close: 'Close',
     none: 'None',
   },
+  evm: {
+    tcpiBasisLabel: 'TCPI Basis',
+    tcpiSubBac: 'To-Complete Perf. Index (to BAC)',
+    tcpiSubEac: 'To-Complete Perf. Index (to EAC)',
+    activityTableTitle: 'Activity-Level EVM Breakdown',
+    projectTotal: 'Project Total',
+    eacTooltip: 'Estimate at Completion (using selected EAC formula)',
+    etcTooltip: 'Estimate to Complete = max(0, EAC - AC)',
+    vacTooltip: 'Variance at Completion = BAC - EAC',
+    completedEacHint: 'Completed activity: EAC = AC, ETC = 0',
+    tcpiCompletedHint: 'Activity completed — no remaining work',
+    tcpiBudgetExhaustedHint: 'Budget exhausted (AC >= BAC)',
+    tcpiNoRemainingFundsHint: 'No remaining forecast funds (AC >= EAC)',
+  },
 } as const;
 
 export type TranslationDict = typeof en;

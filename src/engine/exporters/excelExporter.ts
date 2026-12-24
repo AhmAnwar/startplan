@@ -161,15 +161,61 @@ export function buildExcelWorkbook(
     { Metric: 'SPI', Value: k.spi !== null ? Number(k.spi.toFixed(3)) : 'N/A', Notes: 'EV / PV' },
     { Metric: 'CPI', Value: k.cpi !== null ? Number(k.cpi.toFixed(3)) : 'N/A', Notes: 'EV / AC' },
     { Metric: `EAC (${base})`, Value: k.eac !== null ? Math.round(k.eac) : 'N/A', Notes: 'Estimate at Completion' },
-    { Metric: `ETC (${base})`, Value: k.etc !== null ? Math.round(k.etc) : 'N/A', Notes: 'EAC - AC' },
+    { Metric: `ETC (${base})`, Value: k.etc !== null ? Math.round(k.etc) : 'N/A', Notes: 'max(0, EAC - AC)' },
     { Metric: `VAC (${base})`, Value: k.vac !== null ? Math.round(k.vac) : 'N/A', Notes: 'BAC - EAC' },
+    { Metric: 'TCPI Basis', Value: k.tcpiBasis.toUpperCase(), Notes: 'Selected denominator (BAC or EAC)' },
     { Metric: 'TCPI (to BAC)', Value: k.tcpiBac !== null ? Number(k.tcpiBac.toFixed(3)) : 'N/A', Notes: '(BAC - EV)/(BAC - AC)' },
+    { Metric: 'TCPI (to EAC)', Value: k.tcpiEac !== null ? Number(k.tcpiEac.toFixed(3)) : 'N/A', Notes: '(BAC - EV)/(EAC - AC)' },
+    { Metric: `Active TCPI (${k.tcpiBasis.toUpperCase()})`, Value: k.tcpi !== null ? Number(k.tcpi.toFixed(3)) : 'N/A', Notes: `Selected basis: ${k.tcpiBasis.toUpperCase()}` },
   ];
   const wsEvm = XLSX.utils.json_to_sheet(evmRows);
   wsEvm['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 30 }];
   XLSX.utils.book_append_sheet(wb, wsEvm, 'EVM Summary');
 
-  // Sheet 4: Cash Flow
+  // Sheet 4: Activity EVM Breakdown
+  const tcpiHeader = `TCPI (${k.tcpiBasis.toUpperCase()})`;
+  const evmActRows = evm.activities
+    .filter((r) => r.bac > 0 || r.ac > 0)
+    .map((r) => ({
+      ID: r.activityCode,
+      Activity: isAr ? r.nameAr : r.name,
+      [`BAC (${base})`]: Math.round(r.bac),
+      [`PV (${base})`]: Math.round(r.pv),
+      [`EV (${base})`]: Math.round(r.ev),
+      [`AC (${base})`]: Math.round(r.ac),
+      [`SV (${base})`]: Math.round(r.sv),
+      [`CV (${base})`]: Math.round(r.cv),
+      SPI: r.spi !== null ? Number(r.spi.toFixed(2)) : '—',
+      CPI: r.cpi !== null ? Number(r.cpi.toFixed(2)) : '—',
+      [`EAC (${base})`]: r.eac !== null ? Math.round(r.eac) : '—',
+      [`ETC (${base})`]: r.etc !== null ? Math.round(r.etc) : '—',
+      [`VAC (${base})`]: r.vac !== null ? Math.round(r.vac) : '—',
+      [tcpiHeader]: r.tcpi !== null ? Number(r.tcpi.toFixed(2)) : '—',
+    }));
+  evmActRows.push({
+    ID: 'TOTAL',
+    Activity: isAr ? 'إجمالي المشروع' : 'Project Total',
+    [`BAC (${base})`]: Math.round(k.bac),
+    [`PV (${base})`]: Math.round(k.pv),
+    [`EV (${base})`]: Math.round(k.ev),
+    [`AC (${base})`]: Math.round(k.ac),
+    [`SV (${base})`]: Math.round(k.sv),
+    [`CV (${base})`]: Math.round(k.cv),
+    SPI: k.spi !== null ? Number(k.spi.toFixed(2)) : '—',
+    CPI: k.cpi !== null ? Number(k.cpi.toFixed(2)) : '—',
+    [`EAC (${base})`]: k.eac !== null ? Math.round(k.eac) : '—',
+    [`ETC (${base})`]: k.etc !== null ? Math.round(k.etc) : '—',
+    [`VAC (${base})`]: k.vac !== null ? Math.round(k.vac) : '—',
+    [tcpiHeader]: k.tcpi !== null ? Number(k.tcpi.toFixed(2)) : '—',
+  });
+  const wsEvmAct = XLSX.utils.json_to_sheet(evmActRows);
+  wsEvmAct['!cols'] = [
+    { wch: 12 }, { wch: 36 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 },
+    { wch: 13 }, { wch: 13 }, { wch: 9 }, { wch: 9 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 12 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsEvmAct, 'Activity EVM Breakdown');
+
+  // Sheet 5: Cash Flow
   const cfRows = evm.series.map((b) => ({
     Period: b.label,
     'Start Date': b.startDate,
