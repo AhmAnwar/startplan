@@ -1,0 +1,77 @@
+import type { ISODateString } from './domain';
+
+export interface ScheduledActivity {
+  activityId: string;
+  /** Half-open epoch days [esEpoch, efEpoch) */
+  esEpoch: number;
+  efEpoch: number;
+  lsEpoch: number;
+  lfEpoch: number;
+  /** Display calendar dates (inclusive) */
+  earlyStart: ISODateString;
+  earlyFinish: ISODateString;
+  lateStart: ISODateString;
+  lateFinish: ISODateString;
+  /** Working days */
+  totalFloat: number;
+  freeFloat: number;
+  isCritical: boolean;
+  /** Costs normalized to project base currency */
+  plannedCostBase: number;
+  actualCostBase: number;
+  remainingCostBase: number;
+}
+
+export interface WBSRollup {
+  wbsId: string;
+  esEpoch: number;
+  efEpoch: number;
+  lsEpoch: number;
+  lfEpoch: number;
+  earlyStart: ISODateString;
+  earlyFinish: ISODateString;
+  lateStart: ISODateString;
+  lateFinish: ISODateString;
+  durationDays: number;
+  durationPercentComplete: number;
+  physicalPercentComplete: number;
+  plannedCostBase: number;
+  actualCostBase: number;
+  remainingCostBase: number;
+  totalFloat: number;
+  isCritical: boolean;
+  activityCount: number;
+}
+
+export interface ScheduledDependency {
+  dependencyId: string;
+  slackDays: number;
+  isDriving: boolean;
+}
+
+export interface CycleError {
+  message: string;
+  cycleActivityIds: string[];
+  cycleActivityCodes: string[];
+}
+
+export interface ScheduleResult {
+  ok: true;
+  projectStart: ISODateString;
+  projectFinish: ISODateString;
+  projectStartEpoch: number;
+  projectFinishEpoch: number;
+  projectDurationDays: number;
+  activities: Record<string, ScheduledActivity>;
+  wbsRollups: Record<string, WBSRollup>;
+  dependencies: Record<string, ScheduledDependency>;
+  criticalActivityIds: string[];
+  topologicalOrder: string[];
+}
+
+export interface ScheduleFailure {
+  ok: false;
+  error: CycleError;
+}
+
+export type ScheduleComputation = ScheduleResult | ScheduleFailure;

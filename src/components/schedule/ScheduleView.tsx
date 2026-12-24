@@ -1,0 +1,174 @@
+import { useMemo, useRef, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { useProjectStore } from '@/store/useProjectStore';
+import { useUIStore } from '@/store/useUIStore';
+import { GanttChart } from './GanttChart';
+import { GanttToolbar } from './GanttToolbar';
+import { TaskInspectorModal } from './TaskInspectorModal';
+import { WbsGrid } from './WbsGrid';
+import { buildScheduleRows } from './scheduleRows';
+
+export function ScheduleView() {
+  const { locale, selectedActivityId, setSelectedActivityId, showToast } = useUIStore();
+  const {
+    wbsNodes,
+    activities,
+    schedule,
+    addActivity,
+    addWbsNode,
+  } = useProjectStore();
+  const isAr = locale === 'ar';
+
+  const [splitPercent, setSplitPercent] = useState(46);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [fitTrigger, setFitTrigger] = useState(0);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const ganttScrollRef = useRef<HTMLDivElement | null>(null);
+  const syncingRef = useRef<'grid' | 'gantt' | null>(null);
+
+  const rows = useMemo(() => {
+    if (!schedule?.ok) return [];
+    return buildScheduleRows(wbsNodes, activities, schedule.wbsRollups, schedule.activities);
+  }, [wbsNodes, activities, schedule]);
+
+  // Synchronized vertical scroll between WBS Grid and Gantt SVG
+  const handleGridScroll = () => {
+    if (syncingRef.current === 'gantt') return;
+    if (!gridScrollRef.current || !ganttScrollRef.current) return;
+    syncingRef.current = 'grid';
+    ganttScrollRef.current.scrollTop = gridScrollRef.current.scrollTop;
+    requestAnimationFrame(() => {
+      syncingRef.current = null;
+    });
+  };
+
+  const handleGanttScroll = () => {
+    if (syncingRef.current === 'grid') return;
+    if (!gridScrollRef.current || !ganttScrollRef.current) return;
+    syncingRef.current = 'gantt';
+    gridScrollRef.current.scrollTop = ganttScrollRef.current.scrollTop;
+    requestAnimationFrame(() => {
+      syncingRef.current = null;
+    });
+  };
+
+  // Resizable split divider handler (RTL-aware!)
+  const startResizeSplit = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+
+    const onMove = (ev: PointerEvent) => {
+      const ratio = isAr
+        ? ((rect.right - ev.clientX) / rect.width) * 100
+        : ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitPercent(Math.max(25, Math.min(72, ratio)));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const resolveTargetWbsId = (): string | null => {
+    if (selectedActivityId) {
+      const act = activities.find((a) => a.id === selectedActivityId);
+      if (act) return act.wbsId;
+    }
+    return wbsNodes[0]?.id ?? null;
+  };
+
+  const handleAddActivity = async () => {
+    const wbsId = resolveTargetWbsId();
+    if (!wbsId) return;
+    const created = await addActivity(wbsId, 'task');
+    if (created) {
+      setSelectedActivityId(created.id);
+      showToast(
+        isAr ? `تمت إضافة النشاط ${created.activityCode}` : `Added activity ${created.activityCode}`,
+        'success',
+      );
+    }
+  };
+
+  const handleAddMilestone = async () => {
+    const wbsId = resolveTargetWbsId();
+    if (!wbsId) return;
+    const created = await addActivity(wbsId, 'milestone');
+    if (created) {
+      setSelectedActivityId(created.id);
+      showToast(
+        isAr ? `تمت إضافة المعلم ${created.activityCode}` : `Added milestone ${created.activityCode}`,
+        'success',
+      );
+    }
+  };
+
+  const handleAddWbs = async () => {
+    const created = await addWbsNode(null);
+    if (created) {
+      showToast(isAr ? `تمت إضافة مرحلة WBS ${created.code}` : `Added WBS phase ${created.code}`, 'success');
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden bg-app-canvas">
+      <GanttToolbar
+        onAddActivity={() => void handleAddActivity()}
+        onAddMilestone={() => void handleAddMilestone()}
+        onAddWbs={() => void handleAddWbs()}
+        onFitView={() => setFitTrigger((c) => c + 1)}
+      />
+
+      {schedule && !schedule.ok && (
+        <div
+          role="alert"
+          className="px-4 py-2 bg-critical-soft border-b border-critical/30 text-critical text-xs font-semibold flex items-center gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{schedule.error.message}</span>
+        </div>
+      )}
+
+      {/* Split Pane: in LTR Grid is Left & Gantt is Right; in RTL Grid is Right & Gantt is Left automatically! */}
+      <div ref={containerRef} className="flex-1 min-h-0 flex overflow-hidden">
+        <div style={{ width: `${splitPercent}%` }} className="min-w-0 h-full overflow-hidden">
+          <WbsGrid
+            rows={rows}
+            scrollRef={gridScrollRef}
+            onScroll={handleGridScroll}
+            hoveredId={hoveredId}
+            onHoverId={setHoveredId}
+          />
+        </div>
+
+        {/* Draggable Splitter Handle */}
+        <div
+          onPointerDown={startResizeSplit}
+          className="w-1.5 shrink-0 bg-app-border hover:bg-brand transition-colors cursor-col-resize relative z-30"
+          title={isAr ? 'اسحب لتغيير حجم اللوحة' : 'Drag to resize panes'}
+        />
+
+        <div className="flex-1 min-w-0 h-full overflow-hidden">
+          <GanttChart
+            rows={rows}
+            scrollRef={ganttScrollRef}
+            onScroll={handleGanttScroll}
+            hoveredId={hoveredId}
+            onHoverId={setHoveredId}
+            fitTrigger={fitTrigger}
+          />
+        </div>
+      </div>
+
+      <TaskInspectorModal />
+    </div>
+  );
+}

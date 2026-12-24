@@ -1,0 +1,213 @@
+import { db } from './database';
+import type {
+  Activity,
+  DelayEvent,
+  Dependency,
+  ExchangeRate,
+  Locale,
+  Project,
+  Resource,
+  ResourceAssignment,
+  ThemeMode,
+  WBSNode,
+  WorkCalendar,
+} from '@/types/domain';
+import type { ProjectBundle } from '@/types/io';
+
+export const APP_SETTING_KEYS = {
+  locale: 'ui.locale',
+  theme: 'ui.theme',
+  activeProjectId: 'ui.activeProjectId',
+} as const;
+
+export async function getSetting(key: string): Promise<string | undefined> {
+  const row = await db.appSettings.get(key);
+  return row?.value;
+}
+
+export async function setSetting(key: string, value: string): Promise<void> {
+  await db.appSettings.put({ key, value });
+}
+
+export async function loadUIPreferences(): Promise<{
+  locale?: Locale;
+  theme?: ThemeMode;
+  activeProjectId?: string;
+}> {
+  const [locale, theme, activeProjectId] = await Promise.all([
+    getSetting(APP_SETTING_KEYS.locale),
+    getSetting(APP_SETTING_KEYS.theme),
+    getSetting(APP_SETTING_KEYS.activeProjectId),
+  ]);
+  return {
+    locale: locale === 'ar' || locale === 'en' ? locale : undefined,
+    theme: theme === 'dark' || theme === 'light' ? theme : undefined,
+    activeProjectId,
+  };
+}
+
+export async function listProjects(): Promise<Project[]> {
+  return db.projects.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function loadProjectBundle(projectId: string): Promise<ProjectBundle | null> {
+  const project = await db.projects.get(projectId);
+  if (!project) return null;
+
+  const [
+    calendars,
+    wbsNodes,
+    activities,
+    dependencies,
+    resources,
+    assignments,
+    exchangeRates,
+    baselines,
+    delayEvents,
+  ] = await Promise.all([
+    db.calendars.where('projectId').equals(projectId).toArray(),
+    db.wbsNodes.where('projectId').equals(projectId).sortBy('sortOrder'),
+    db.activities.where('projectId').equals(projectId).sortBy('sortOrder'),
+    db.dependencies.where('projectId').equals(projectId).toArray(),
+    db.resources.where('projectId').equals(projectId).toArray(),
+    db.assignments.where('projectId').equals(projectId).toArray(),
+    db.exchangeRates.where('projectId').equals(projectId).toArray(),
+    db.baselines.where('projectId').equals(projectId).toArray(),
+    db.delayEvents.where('projectId').equals(projectId).toArray(),
+  ]);
+
+  const baselineIds = baselines.map((b) => b.id);
+  const [baselineActivities, baselineAssignments] =
+    baselineIds.length > 0
+      ? await Promise.all([
+          db.baselineActivities.where('baselineId').anyOf(baselineIds).toArray(),
+          db.baselineAssignments.where('baselineId').anyOf(baselineIds).toArray(),
+        ])
+      : [[], []];
+
+  return {
+    project,
+    calendars,
+    wbsNodes,
+    activities,
+    dependencies,
+    resources,
+    assignments,
+    exchangeRates,
+    baselines,
+    baselineActivities,
+    baselineAssignments,
+    delayEvents,
+  };
+}
+
+export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
+  await db.transaction(
+    'rw',
+    [
+      db.projects,
+      db.calendars,
+      db.wbsNodes,
+      db.activities,
+      db.dependencies,
+      db.resources,
+      db.assignments,
+      db.exchangeRates,
+      db.baselines,
+      db.baselineActivities,
+      db.baselineAssignments,
+      db.delayEvents,
+    ],
+    async () => {
+      const pid = bundle.project.id;
+      await Promise.all([
+        db.calendars.where('projectId').equals(pid).delete(),
+        db.wbsNodes.where('projectId').equals(pid).delete(),
+        db.activities.where('projectId').equals(pid).delete(),
+        db.dependencies.where('projectId').equals(pid).delete(),
+        db.resources.where('projectId').equals(pid).delete(),
+        db.assignments.where('projectId').equals(pid).delete(),
+        db.exchangeRates.where('projectId').equals(pid).delete(),
+        db.delayEvents.where('projectId').equals(pid).delete(),
+      ]);
+
+      const existingBaselines = await db.baselines.where('projectId').equals(pid).toArray();
+      const existingBaselineIds = existingBaselines.map((b) => b.id);
+      if (existingBaselineIds.length > 0) {
+        await Promise.all([
+          db.baselineActivities.where('baselineId').anyOf(existingBaselineIds).delete(),
+          db.baselineAssignments.where('baselineId').anyOf(existingBaselineIds).delete(),
+          db.baselines.where('projectId').equals(pid).delete(),
+        ]);
+      }
+
+      await db.projects.put(bundle.project);
+      if (bundle.calendars.length) await db.calendars.bulkPut(bundle.calendars);
+      if (bundle.wbsNodes.length) await db.wbsNodes.bulkPut(bundle.wbsNodes);
+      if (bundle.activities.length) await db.activities.bulkPut(bundle.activities);
+      if (bundle.dependencies.length) await db.dependencies.bulkPut(bundle.dependencies);
+      if (bundle.resources.length) await db.resources.bulkPut(bundle.resources);
+      if (bundle.assignments.length) await db.assignments.bulkPut(bundle.assignments);
+      if (bundle.exchangeRates.length) await db.exchangeRates.bulkPut(bundle.exchangeRates);
+      if (bundle.baselines.length) await db.baselines.bulkPut(bundle.baselines);
+      if (bundle.baselineActivities.length) {
+        await db.baselineActivities.bulkPut(bundle.baselineActivities);
+      }
+      if (bundle.baselineAssignments.length) {
+        await db.baselineAssignments.bulkPut(bundle.baselineAssignments);
+      }
+      if (bundle.delayEvents && bundle.delayEvents.length) {
+        await db.delayEvents.bulkPut(bundle.delayEvents);
+      }
+    },
+  );
+}
+
+export async function saveDelayEventsBulk(events: DelayEvent[]): Promise<void> {
+  if (events.length === 0) return;
+  await db.delayEvents.bulkPut(events);
+}
+
+export async function updateProjectMeta(project: Project): Promise<void> {
+  await db.projects.put({ ...project, updatedAt: new Date().toISOString() });
+}
+
+export async function saveActivitiesBulk(activities: Activity[]): Promise<void> {
+  if (activities.length === 0) return;
+  await db.activities.bulkPut(activities);
+}
+
+export async function saveWbsNodesBulk(nodes: WBSNode[]): Promise<void> {
+  if (nodes.length === 0) return;
+  await db.wbsNodes.bulkPut(nodes);
+}
+
+export async function saveDependenciesBulk(deps: Dependency[]): Promise<void> {
+  if (deps.length === 0) return;
+  await db.dependencies.bulkPut(deps);
+}
+
+export async function saveResourcesBulk(resources: Resource[]): Promise<void> {
+  if (resources.length === 0) return;
+  await db.resources.bulkPut(resources);
+}
+
+export async function saveAssignmentsBulk(assignments: ResourceAssignment[]): Promise<void> {
+  if (assignments.length === 0) return;
+  await db.assignments.bulkPut(assignments);
+}
+
+export async function saveCalendarsBulk(calendars: WorkCalendar[]): Promise<void> {
+  if (calendars.length === 0) return;
+  await db.calendars.bulkPut(calendars);
+}
+
+export async function saveExchangeRatesBulk(rates: ExchangeRate[]): Promise<void> {
+  if (rates.length === 0) return;
+  await db.exchangeRates.bulkPut(rates);
+}
+
+export async function hasAnyProject(): Promise<boolean> {
+  const count = await db.projects.count();
+  return count > 0;
+}

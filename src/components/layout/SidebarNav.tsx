@@ -1,0 +1,82 @@
+import {
+  BarChart3,
+  CalendarClock,
+  Clock4,
+  Diff,
+  FileDown,
+  GanttChartSquare,
+  GitCompareArrows,
+  SlidersHorizontal,
+  Users,
+} from 'lucide-react';
+import type { ActiveView } from '@/types/domain';
+import { getDictionary } from '@/i18n';
+import { useUIStore } from '@/store/useUIStore';
+
+const NAV_ITEMS: Array<{
+  id: ActiveView;
+  icon: typeof GanttChartSquare;
+  labelKey: 'schedule' | 'resources' | 'leveling' | 'evm' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
+  phase?: number;
+}> = [
+  { id: 'schedule', icon: GanttChartSquare, labelKey: 'schedule' },
+  { id: 'resources', icon: Users, labelKey: 'resources' },
+  { id: 'leveling', icon: SlidersHorizontal, labelKey: 'leveling' },
+  { id: 'evm', icon: BarChart3, labelKey: 'evm' },
+  { id: 'compare', icon: Diff, labelKey: 'compare' },
+  { id: 'tia', icon: Clock4, labelKey: 'tia' },
+  { id: 'calendars', icon: CalendarClock, labelKey: 'calendars' },
+  { id: 'baselines', icon: GitCompareArrows, labelKey: 'baselines' },
+  { id: 'io', icon: FileDown, labelKey: 'io' },
+];
+
+export function SidebarNav() {
+  const { locale, activeView, setActiveView } = useUIStore();
+  const t = getDictionary(locale);
+
+  return (
+    <aside className="w-64 shrink-0 border-e border-app-border bg-app-surface flex flex-col justify-between">
+      <nav className="p-2.5 space-y-1">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveView(item.id)}
+              data-testid={`nav-${item.id}`}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-brand text-white shadow-sm'
+                  : 'text-text-secondary hover:bg-app-surface-alt hover:text-text-primary'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t.nav[item.labelKey]}</span>
+              </span>
+              {item.phase && !active && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-app-canvas text-text-muted border border-app-border">
+                  P{item.phase}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-app-border text-[11px] text-text-muted space-y-1.5">
+        <div className="pb-1.5 border-b border-app-border/60">
+          <div className="text-xs font-bold text-text-primary">{t.app.name}</div>
+          <div className="text-[10px] text-text-muted leading-snug">{t.app.tagline}</div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-positive inline-block" />
+          <span className="font-medium text-text-secondary">{t.app.offlineReady}</span>
+        </div>
+        <p className="font-mono text-[10px]">{t.status.dbName}</p>
+      </div>
+    </aside>
+  );
+}

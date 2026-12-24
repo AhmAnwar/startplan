@@ -1,0 +1,89 @@
+import Dexie, { type EntityTable } from 'dexie';
+import type {
+  Activity,
+  AppSetting,
+  Baseline,
+  BaselineActivitySnapshot,
+  BaselineAssignmentSnapshot,
+  DelayEvent,
+  Dependency,
+  ExchangeRate,
+  Project,
+  Resource,
+  ResourceAssignment,
+  WBSNode,
+  WorkCalendar,
+} from '@/types/domain';
+import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
+
+export class StartPlanDB extends Dexie {
+  projects!: EntityTable<Project, 'id'>;
+  calendars!: EntityTable<WorkCalendar, 'id'>;
+  wbsNodes!: EntityTable<WBSNode, 'id'>;
+  activities!: EntityTable<Activity, 'id'>;
+  dependencies!: EntityTable<Dependency, 'id'>;
+  resources!: EntityTable<Resource, 'id'>;
+  assignments!: EntityTable<ResourceAssignment, 'id'>;
+  exchangeRates!: EntityTable<ExchangeRate, 'id'>;
+  baselines!: EntityTable<Baseline, 'id'>;
+  baselineActivities!: EntityTable<BaselineActivitySnapshot, 'id'>;
+  baselineAssignments!: EntityTable<BaselineAssignmentSnapshot, 'id'>;
+  delayEvents!: EntityTable<DelayEvent, 'id'>;
+  appSettings!: EntityTable<AppSetting, 'key'>;
+
+  constructor() {
+    super('StartPlanDB');
+
+    this.version(1).stores({
+      projects: 'id, code, updatedAt',
+      calendars: 'id, projectId, isDefault',
+      wbsNodes: 'id, projectId, parentId, [projectId+sortOrder], code',
+      activities: 'id, projectId, wbsId, activityCode, calendarId, [projectId+sortOrder]',
+      dependencies:
+        'id, projectId, predecessorId, successorId, [projectId+predecessorId], [projectId+successorId]',
+      resources: 'id, projectId, code, type',
+      assignments: 'id, projectId, activityId, resourceId, [projectId+activityId]',
+      exchangeRates: 'id, projectId, &[projectId+currencyCode]',
+      baselines: 'id, projectId, isActive, createdAt',
+      baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
+      baselineAssignments: 'id, baselineId, assignmentId, activityId',
+      appSettings: 'key',
+    });
+
+    this.version(2)
+      .stores({
+        projects: 'id, code, updatedAt',
+        calendars: 'id, projectId, isDefault',
+        wbsNodes: 'id, projectId, parentId, [projectId+sortOrder], code',
+        activities: 'id, projectId, wbsId, activityCode, calendarId, [projectId+sortOrder]',
+        dependencies:
+          'id, projectId, predecessorId, successorId, [projectId+predecessorId], [projectId+successorId]',
+        resources: 'id, projectId, code, type',
+        assignments: 'id, projectId, activityId, resourceId, [projectId+activityId]',
+        exchangeRates: 'id, projectId, &[projectId+currencyCode]',
+        baselines: 'id, projectId, isActive, createdAt',
+        baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
+        baselineAssignments: 'id, baselineId, assignmentId, activityId',
+        delayEvents: 'id, projectId, category, status, startDate',
+        appSettings: 'key',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('resources')
+          .toCollection()
+          .modify((r: Resource) => {
+            if (r.type !== 'fixed' && (r.maxUnitsPerDay === undefined || r.maxUnitsPerDay <= 0)) {
+              r.maxUnitsPerDay = defaultMaxUnitsPerDay(r);
+            }
+          });
+        await tx
+          .table('activities')
+          .toCollection()
+          .modify((a: Activity) => {
+            if (a.priority === undefined) a.priority = 0;
+          });
+      });
+  }
+}
+
+export const db = new StartPlanDB();

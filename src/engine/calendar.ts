@@ -1,0 +1,256 @@
+/**
+ * Pure Work Calendar Engine using an O(1) prefix-sum lookup table over UTC epoch days.
+ *
+ * Coordinate System (half-open working intervals):
+ * - A working day `d` spans index `cumWork[d]` to `cumWork[d] + 1`.
+ * - Non-working days (weekends/holidays) share the same `cumWork` value as the next working day.
+ * - Therefore:
+ *     addWorkingDays(d, delta) === toCalendarStart(cumWork(d) + delta)
+ *   which guarantees exact inverse symmetry:
+ *     addWorkingDays(addWorkingDays(d, k), -k) === snapForward(d)
+ *   for every integer k (positive, zero, or negative).
+ */
+
+import type { ISODateString, WorkCalendar } from '@/types/domain';
+import {
+  endOfYearEpoch,
+  epochDayToDayOfWeek,
+  epochDayToYear,
+  formatISODate,
+  parseISODate,
+  startOfYearEpoch,
+} from './dateUtils';
+
+export const CALENDAR_PRESETS = {
+  MENA_5DAY: [true, true, true, true, true, false, false] as [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ],
+  WESTERN_5DAY: [false, true, true, true, true, true, false] as [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ],
+  SITE_6DAY_FRI_OFF: [true, true, true, true, true, false, true] as [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ],
+  CONTINUOUS_7DAY: [true, true, true, true, true, true, true] as [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ],
+};
+
+export class CalendarEngine {
+  readonly calendar: WorkCalendar;
+  private readonly holidayEpochs: Set<number>;
+  private minEpoch = 0;
+  private maxEpoch = 0;
+  private isWorkArr = new Uint8Array(0);
+  /** Prefix sum: number of working days strictly BEFORE epochDay (offset by minEpoch). */
+  private cumWorkArr = new Int32Array(0);
+  /** Inverse table: workingIndex -> epochDay of that working day. */
+  private workIdxToEpoch = new Int32Array(0);
+  private totalWorkDays = 0;
+
+  constructor(calendar: WorkCalendar, minYear = 2000, maxYear = 2050) {
+    this.calendar = calendar;
+    this.holidayEpochs = new Set<number>();
+    for (const h of calendar.holidays) {
+      this.holidayEpochs.add(parseISODate(h.date));
+    }
+    if (!calendar.workingDays.some(Boolean)) {
+      throw new Error(`Calendar "${calendar.name}" must have at least one working day per week.`);
+    }
+    this.buildTable(startOfYearEpoch(minYear), endOfYearEpoch(maxYear));
+  }
+
+  private buildTable(minEpoch: number, maxEpoch: number): void {
+    this.minEpoch = minEpoch;
+    this.maxEpoch = maxEpoch;
+    const len = maxEpoch - minEpoch + 1;
+    this.isWorkArr = new Uint8Array(len);
+    this.cumWorkArr = new Int32Array(len + 1);
+
+    let running = 0;
+    const workingDaysList: number[] = [];
+
+    for (let i = 0; i < len; i++) {
+      const epoch = minEpoch + i;
+      const dow = epochDayToDayOfWeek(epoch);
+      const isWork =
+        this.calendar.workingDays[dow] === true && !this.holidayEpochs.has(epoch) ? 1 : 0;
+      this.isWorkArr[i] = isWork;
+      this.cumWorkArr[i] = running;
+      if (isWork === 1) {
+        workingDaysList.push(epoch);
+        running++;
+      }
+    }
+    this.cumWorkArr[len] = running;
+    this.totalWorkDays = running;
+    this.workIdxToEpoch = Int32Array.from(workingDaysList);
+  }
+
+  private ensureEpoch(epochDay: number): void {
+    if (epochDay >= this.minEpoch && epochDay <= this.maxEpoch) return;
+    const currentMinYear = epochDayToYear(this.minEpoch);
+    const currentMaxYear = epochDayToYear(this.maxEpoch);
+    const targetYear = epochDayToYear(epochDay);
+    const nextMinYear = Math.min(currentMinYear, targetYear - 10);
+    const nextMaxYear = Math.max(currentMaxYear, targetYear + 10);
+    this.buildTable(startOfYearEpoch(nextMinYear), endOfYearEpoch(nextMaxYear));
+  }
+
+  private ensureWorkIndex(workIdx: number): void {
+    if (workIdx >= 0 && workIdx < this.totalWorkDays) return;
+    const currentMinYear = epochDayToYear(this.minEpoch);
+    const currentMaxYear = epochDayToYear(this.maxEpoch);
+    const expandYears = Math.max(20, Math.ceil(Math.abs(workIdx) / 200));
+    const nextMinYear = workIdx < 0 ? currentMinYear - expandYears : currentMinYear;
+    const nextMaxYear = workIdx >= this.totalWorkDays ? currentMaxYear + expandYears : currentMaxYear;
+    this.buildTable(startOfYearEpoch(nextMinYear), endOfYearEpoch(nextMaxYear));
+  }
+
+  /** True if the given epoch day is a working day (not weekend and not holiday). */
+  isWorkingDay(epochDay: number): boolean {
+    this.ensureEpoch(epochDay);
+    return this.isWorkArr[epochDay - this.minEpoch] === 1;
+  }
+
+  /** True if the given ISO date YYYY-MM-DD is a working day. */
+  isWorkingISODate(iso: ISODateString): boolean {
+    return this.isWorkingDay(parseISODate(iso));
+  }
+
+  /** Cumulative number of working days strictly BEFORE epochDay. */
+  cumWorkBefore(epochDay: number): number {
+    this.ensureEpoch(epochDay);
+    return this.cumWorkArr[epochDay - this.minEpoch] ?? 0;
+  }
+
+  /** Return epoch day for a given zero-based working index inside the table. */
+  toCalendarStart(workIdx: number): number {
+    this.ensureWorkIndex(workIdx);
+    const val = this.workIdxToEpoch[workIdx];
+    if (val === undefined) {
+      throw new Error(`Working day index out of bounds: ${workIdx}`);
+    }
+    return val;
+  }
+
+  /** Smallest working epoch day >= epochDay. */
+  snapForward(epochDay: number): number {
+    if (this.isWorkingDay(epochDay)) return epochDay;
+    return this.toCalendarStart(this.cumWorkBefore(epochDay));
+  }
+
+  /** Largest working epoch day <= epochDay. */
+  snapBackward(epochDay: number): number {
+    if (this.isWorkingDay(epochDay)) return epochDay;
+    return this.toCalendarStart(this.cumWorkBefore(epochDay) - 1);
+  }
+
+  /**
+   * Align a half-open end boundary to the earliest working-day start >= the end of
+   * the latest working day at or before `epochDay`.
+   * Example (Sun-Thu): Thu -> Thu, Fri -> Sun, Sat -> Sun, Sun -> Sun.
+   */
+  snapBoundary(epochDay: number): number {
+    return this.toCalendarStart(this.cumWorkBefore(epochDay));
+  }
+
+  /**
+   * Shift a half-open working coordinate by `delta` working days (positive, zero, or negative).
+   * Respects custom weekends and holidays.
+   */
+  addWorkingDays(epochDay: number, delta: number): number {
+    const startIdx = this.cumWorkBefore(epochDay);
+    const targetIdx = startIdx + Math.round(delta);
+    // Guarantee table bounds after dynamic rebuild shifts startIdx
+    if (targetIdx < 0 || targetIdx >= this.totalWorkDays) {
+      this.ensureWorkIndex(targetIdx);
+      const rebuiltIdx = this.cumWorkBefore(epochDay) + Math.round(delta);
+      return this.toCalendarStart(rebuiltIdx);
+    }
+    return this.toCalendarStart(targetIdx);
+  }
+
+  /**
+   * Signed number of working days between two half-open boundaries: [fromEpoch, toEpoch).
+   * Positive when toEpoch > fromEpoch, negative when toEpoch < fromEpoch.
+   */
+  workingDaysDelta(fromEpoch: number, toEpoch: number): number {
+    this.ensureEpoch(Math.min(fromEpoch, toEpoch));
+    this.ensureEpoch(Math.max(fromEpoch, toEpoch));
+    return this.cumWorkBefore(toEpoch) - this.cumWorkBefore(fromEpoch);
+  }
+
+  /** Inclusive count of working days in [startEpoch, endEpoch]. Returns 0 if end < start. */
+  workingDaysBetweenInclusive(startEpoch: number, endEpoch: number): number {
+    if (endEpoch < startEpoch) return 0;
+    return this.workingDaysDelta(startEpoch, endEpoch + 1);
+  }
+
+  /**
+   * Convert a half-open [startEpoch, endEpoch) interval to inclusive display finish date.
+   * For a task with duration > 0, display finish is the last working day <= endEpoch - 1.
+   * For a start milestone (duration = 0, milestoneType='start'), returns startEpoch.
+   * For a finish milestone (duration = 0, milestoneType='finish'), returns last working day before startEpoch if preceded by work.
+   */
+  toDisplayFinishEpoch(
+    startEpoch: number,
+    endEpoch: number,
+    durationDays: number,
+    milestoneType: 'start' | 'finish' = 'finish',
+  ): number {
+    if (durationDays > 0) {
+      return this.snapBackward(endEpoch - 1);
+    }
+    if (milestoneType === 'start') {
+      return this.snapForward(startEpoch);
+    }
+    // Finish milestone sits at the end of the preceding working day
+    return this.snapBackward(startEpoch - 1);
+  }
+
+  /** Convert an inclusive display start/finish ISO pair to working days. */
+  durationFromISODates(startISO: ISODateString, finishISO: ISODateString): number {
+    return this.workingDaysBetweenInclusive(parseISODate(startISO), parseISODate(finishISO));
+  }
+
+  /** Compute inclusive finish ISO date from start ISO and working duration. */
+  finishDateFromDuration(startISO: ISODateString, durationDays: number): ISODateString {
+    const startEpoch = this.snapForward(parseISODate(startISO));
+    if (durationDays <= 0) return formatISODate(startEpoch);
+    const endEpoch = this.addWorkingDays(startEpoch, durationDays);
+    return formatISODate(this.snapBackward(endEpoch - 1));
+  }
+}
+
+export function buildCalendarMap(calendars: WorkCalendar[]): Map<string, CalendarEngine> {
+  const map = new Map<string, CalendarEngine>();
+  for (const cal of calendars) {
+    map.set(cal.id, new CalendarEngine(cal));
+  }
+  return map;
+}

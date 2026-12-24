@@ -1,0 +1,137 @@
+import { useEffect } from 'react';
+import { AppShell } from '@/components/layout/AppShell';
+import { ScheduleView } from '@/components/schedule/ScheduleView';
+import { ResourcesView } from '@/components/resources/ResourcesView';
+import { ResourceLevelingView } from '@/components/resources/ResourceLevelingView';
+import { EvmDashboard } from '@/components/evm/EvmDashboard';
+import { BaselinesView } from '@/components/settings/BaselinesView';
+import { ImportExportView } from '@/components/io/ImportExportView';
+import { ScheduleCompareView } from '@/components/analysis/ScheduleCompareView';
+import { TiaView } from '@/components/analysis/TiaView';
+import { CalendarsView } from '@/components/settings/CalendarsView';
+import { ShortcutsModal } from '@/components/common/ShortcutsModal';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { useUIStore } from '@/store/useUIStore';
+import { useProjectStore } from '@/store/useProjectStore';
+import { getDictionary } from '@/i18n';
+
+export function App() {
+  const {
+    locale,
+    activeView,
+    initialized,
+    shortcutsOpen,
+    resetConfirmOpen,
+    setShortcutsOpen,
+    setResetConfirmOpen,
+    setInspectorActivityId,
+    showToast,
+    initPreferences,
+  } = useUIStore();
+  const { loading, error, bootstrap, undo, redo, resetToSeed } = useProjectStore();
+  const t = getDictionary(locale);
+  const isAr = locale === 'ar';
+
+  useEffect(() => {
+    void initPreferences().then(() => bootstrap());
+  }, [initPreferences, bootstrap]);
+
+  // Global keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Esc, ?)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setInspectorActivityId(null);
+        setShortcutsOpen(false);
+        setResetConfirmOpen(false);
+        return;
+      }
+
+      if (isEditing) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(!shortcutsOpen);
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        void undo().then((ok) => {
+          if (ok) showToast(isAr ? 'تم التراجع عن آخر تعديل' : 'Undid last change', 'info');
+        });
+      } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        void redo().then((ok) => {
+          if (ok) showToast(isAr ? 'تمت إعادة التعديل' : 'Redid change', 'info');
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId]);
+
+  if (!initialized || loading) {
+    return (
+      <div className="h-full flex items-center justify-center bg-app-canvas text-text-secondary">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-8 w-8 rounded-full border-2 border-brand border-t-transparent animate-spin" />
+          <p className="text-sm font-medium">{t.app.loading}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="h-full flex items-center justify-center bg-app-canvas p-6">
+        <div className="max-w-md rounded-xl border border-critical/30 bg-critical-soft p-6 text-center space-y-2">
+          <h2 className="text-base font-bold text-critical">IndexedDB Error</h2>
+          <p className="text-sm text-text-secondary">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <AppShell>
+      {activeView === 'schedule' && <ScheduleView />}
+      {activeView === 'resources' && <ResourcesView />}
+      {activeView === 'leveling' && <ResourceLevelingView />}
+      {activeView === 'evm' && <EvmDashboard />}
+      {activeView === 'compare' && <ScheduleCompareView />}
+      {activeView === 'tia' && <TiaView />}
+      {activeView === 'calendars' && <CalendarsView />}
+      {activeView === 'baselines' && <BaselinesView />}
+      {activeView === 'io' && <ImportExportView />}
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        danger
+        title={t.ribbon.resetSeed}
+        message={t.ribbon.resetConfirm}
+        confirmLabel={t.common.confirm}
+        cancelLabel={t.common.cancel}
+        onCancel={() => setResetConfirmOpen(false)}
+        onConfirm={() => {
+          setResetConfirmOpen(false);
+          void resetToSeed().then(() => showToast(t.app.seedLoaded, 'success'));
+        }}
+      />
+    </AppShell>
+  );
+}
+
+export default App;

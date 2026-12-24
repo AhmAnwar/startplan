@@ -1,0 +1,1070 @@
+import { create } from 'zustand';
+import type {
+  Activity,
+  Baseline,
+  BaselineActivitySnapshot,
+  BaselineAssignmentSnapshot,
+  Dependency,
+  ExchangeRate,
+  Project,
+  Resource,
+  ResourceAssignment,
+  WBSNode,
+  WorkCalendar,
+} from '@/types/domain';
+import {
+  APP_SETTING_KEYS,
+  getSetting,
+  listProjects,
+  loadProjectBundle,
+  saveActivitiesBulk,
+  saveAssignmentsBulk,
+  saveCalendarsBulk,
+  saveDelayEventsBulk,
+  saveDependenciesBulk,
+  saveExchangeRatesBulk,
+  saveProjectBundle,
+  saveResourcesBulk,
+  saveWbsNodesBulk,
+  setSetting,
+  updateProjectMeta,
+} from '@/db/repository';
+import { db } from '@/db/database';
+import { computeSchedule, validateNewDependency } from '@/engine/cpm';
+import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
+import { useHistoryStore } from './useHistoryStore';
+import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
+import type { CycleError, ScheduleComputation } from '@/types/schedule';
+import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
+import type { ProjectBundle } from '@/types/io';
+
+interface ProjectState {
+  loading: boolean;
+  error: string | null;
+  projectsList: Project[];
+  project: Project | null;
+  calendars: WorkCalendar[];
+  wbsNodes: WBSNode[];
+  activities: Activity[];
+  dependencies: Dependency[];
+  resources: Resource[];
+  assignments: ResourceAssignment[];
+  exchangeRates: ExchangeRate[];
+  baselines: Baseline[];
+  baselineActivities: BaselineActivitySnapshot[];
+  baselineAssignments: BaselineAssignmentSnapshot[];
+  delayEvents: DelayEvent[];
+  schedule: ScheduleComputation | null;
+
+  bootstrap: () => Promise<void>;
+  resetToSeed: () => Promise<void>;
+  recalculateSchedule: () => void;
+  updateProjectFields: (patch: Partial<Pick<Project, 'name' | 'nameAr' | 'code' | 'startDate' | 'dataDate' | 'baseCurrency' | 'activeBaselineId' | 'defaultCalendarId' | 'eacFormula' | 'evBasis'>>) => Promise<void>;
+  upsertCalendar: (calendar: WorkCalendar) => Promise<void>;
+  deleteCalendar: (calendarId: string) => Promise<{ ok: boolean; reason?: string }>;
+
+  // Phase 4: Resources, Assignments, FX Rates, Baselines
+  upsertResource: (resource: Resource) => Promise<void>;
+  deleteResource: (resourceId: string) => Promise<{ ok: boolean; reason?: string }>;
+  upsertAssignment: (assignment: ResourceAssignment) => Promise<void>;
+  deleteAssignment: (assignmentId: string) => Promise<void>;
+  upsertExchangeRate: (currencyCode: string, rateToBase: number) => Promise<void>;
+  deleteExchangeRate: (currencyCode: string) => Promise<{ ok: boolean; reason?: string }>;
+  changeBaseCurrency: (newBaseCurrency: string) => Promise<void>;
+  createBaseline: (name: string, nameAr: string, description?: string) => Promise<Baseline | null>;
+  renameBaseline: (baselineId: string, name: string, nameAr: string) => Promise<void>;
+  setActiveBaseline: (baselineId: string | null) => Promise<void>;
+  deleteBaseline: (baselineId: string) => Promise<void>;
+  applyLeveledActivities: (activities: Activity[]) => Promise<void>;
+  upsertDelayEvent: (event: DelayEvent) => Promise<void>;
+  deleteDelayEvent: (eventId: string) => Promise<void>;
+  getProjectBundle: () => ProjectBundle | null;
+  importBundle: (bundle: ProjectBundle) => Promise<void>;
+  undo: () => Promise<boolean>;
+  redo: () => Promise<boolean>;
+  exportBackupJson: () => Promise<string>;
+  restoreBackupProjects: (projects: ProjectBundle[]) => Promise<void>;
+
+  // Phase 3: WBS, Activity, Dependency mutations
+  toggleWbsCollapse: (wbsId: string) => Promise<void>;
+  updateActivity: (activityId: string, patch: Partial<Activity>) => Promise<void>;
+  addActivity: (wbsId: string, nodeType?: NodeType) => Promise<Activity | null>;
+  deleteActivity: (activityId: string) => Promise<void>;
+  addWbsNode: (parentId: string | null) => Promise<WBSNode | null>;
+  updateWbsNode: (wbsId: string, patch: Partial<Pick<WBSNode, 'name' | 'nameAr' | 'code'>>) => Promise<void>;
+  deleteWbsNode: (wbsId: string) => Promise<{ ok: boolean; reason?: string }>;
+  indentWbsNode: (wbsId: string) => Promise<boolean>;
+  outdentWbsNode: (wbsId: string) => Promise<boolean>;
+  addDependency: (
+    predecessorId: string,
+    successorId: string,
+    type: DependencyType,
+    lagDays: number,
+  ) => Promise<{ ok: true; dependency: Dependency } | { ok: false; error: CycleError }>;
+  updateDependency: (depId: string, patch: Partial<Pick<Dependency, 'type' | 'lagDays'>>) => Promise<void>;
+  deleteDependency: (depId: string) => Promise<void>;
+}
+
+function runCpmFromState(state: {
+  project: Project | null;
+  calendars: WorkCalendar[];
+  wbsNodes: WBSNode[];
+  activities: Activity[];
+  dependencies: Dependency[];
+  resources: Resource[];
+  assignments: ResourceAssignment[];
+  exchangeRates: ExchangeRate[];
+}): ScheduleComputation | null {
+  if (!state.project || state.calendars.length === 0) return null;
+  return computeSchedule({
+    project: state.project,
+    calendars: state.calendars,
+    wbsNodes: state.wbsNodes,
+    activities: state.activities,
+    dependencies: state.dependencies,
+    resources: state.resources,
+    assignments: state.assignments,
+    exchangeRates: state.exchangeRates,
+  });
+}
+
+export const useProjectStore = create<ProjectState>((set, get) => ({
+  loading: true,
+  error: null,
+  projectsList: [],
+  project: null,
+  calendars: [],
+  wbsNodes: [],
+  activities: [],
+  dependencies: [],
+  resources: [],
+  assignments: [],
+  exchangeRates: [],
+  baselines: [],
+  baselineActivities: [],
+  baselineAssignments: [],
+  delayEvents: [],
+  schedule: null,
+
+  recalculateSchedule: () => {
+    const schedule = runCpmFromState(get());
+    set({ schedule });
+  },
+
+  bootstrap: async () => {
+    try {
+      set({ loading: true, error: null });
+      let projects = await listProjects();
+      if (projects.length === 0) {
+        const seed = buildSeedProjectBundle();
+        await saveProjectBundle(seed);
+        await setSetting(APP_SETTING_KEYS.activeProjectId, seed.project.id);
+        projects = [seed.project];
+      }
+
+      const savedActiveId = await getSetting(APP_SETTING_KEYS.activeProjectId);
+      const targetId =
+        projects.find((p) => p.id === savedActiveId)?.id ?? projects[0]?.id;
+
+      if (!targetId) {
+        set({ loading: false, error: 'No project available.' });
+        return;
+      }
+
+      const bundle = await loadProjectBundle(targetId);
+      if (!bundle) {
+        set({ loading: false, error: 'Failed to load project bundle.' });
+        return;
+      }
+
+      // Upgrade Phase 1 seed DB seamlessly if baseline snapshots or delayEvents were empty
+      if (bundle.project.id === SEED_PROJECT_ID) {
+        const freshSeed = buildSeedProjectBundle();
+        if (bundle.baselines.length > 0 && bundle.baselineActivities.length === 0) {
+          bundle.baselineActivities = freshSeed.baselineActivities;
+          bundle.dependencies = bundle.dependencies.some((d) => d.id === 'dep-45')
+            ? bundle.dependencies
+            : freshSeed.dependencies;
+          await db.baselineActivities.bulkPut(bundle.baselineActivities);
+          await db.dependencies.bulkPut(bundle.dependencies);
+        }
+        if ((!bundle.delayEvents || bundle.delayEvents.length === 0) && freshSeed.delayEvents?.length) {
+          bundle.delayEvents = freshSeed.delayEvents;
+          await db.delayEvents.bulkPut(bundle.delayEvents);
+        }
+      }
+
+      const schedule = runCpmFromState(bundle);
+
+      set({
+        loading: false,
+        projectsList: projects,
+        project: bundle.project,
+        calendars: bundle.calendars,
+        wbsNodes: bundle.wbsNodes,
+        activities: bundle.activities,
+        dependencies: bundle.dependencies,
+        resources: bundle.resources,
+        assignments: bundle.assignments,
+        exchangeRates: bundle.exchangeRates,
+        baselines: bundle.baselines,
+        baselineActivities: bundle.baselineActivities,
+        baselineAssignments: bundle.baselineAssignments,
+        delayEvents: bundle.delayEvents ?? [],
+        schedule,
+      });
+    } catch (err) {
+      set({
+        loading: false,
+        error: err instanceof Error ? err.message : 'Unknown IndexedDB error',
+      });
+    }
+  },
+
+  resetToSeed: async () => {
+    const seed = buildSeedProjectBundle();
+    await saveProjectBundle(seed);
+    await setSetting(APP_SETTING_KEYS.activeProjectId, seed.project.id);
+    useHistoryStore.getState().clear();
+    const schedule = runCpmFromState(seed);
+    set({
+      projectsList: [seed.project],
+      project: seed.project,
+      calendars: seed.calendars,
+      wbsNodes: seed.wbsNodes,
+      activities: seed.activities,
+      dependencies: seed.dependencies,
+      resources: seed.resources,
+      assignments: seed.assignments,
+      exchangeRates: seed.exchangeRates,
+      baselines: seed.baselines,
+      baselineActivities: seed.baselineActivities,
+      baselineAssignments: seed.baselineAssignments,
+      delayEvents: seed.delayEvents ?? [],
+      schedule,
+    });
+  },
+
+  updateProjectFields: async (patch) => {
+    const current = get().project;
+    if (!current) return;
+    const prevBundle = get().getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const updated: Project = {
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextState = { ...get(), project: updated };
+    set({
+      project: updated,
+      projectsList: nextState.projectsList.map((p) => (p.id === updated.id ? updated : p)),
+      schedule: runCpmFromState(nextState),
+    });
+    await updateProjectMeta(updated);
+  },
+
+  upsertCalendar: async (calendar) => {
+    const prevBundle = get().getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const currentCals = get().calendars;
+    const exists = currentCals.some((c) => c.id === calendar.id);
+    let nextCals = exists
+      ? currentCals.map((c) => (c.id === calendar.id ? calendar : c))
+      : [...currentCals, calendar];
+
+    // Ensure single default calendar flag
+    if (calendar.isDefault) {
+      nextCals = nextCals.map((c) => ({ ...c, isDefault: c.id === calendar.id }));
+    }
+
+    const project = get().project;
+    const updatedProject =
+      calendar.isDefault && project
+        ? { ...project, defaultCalendarId: calendar.id, updatedAt: new Date().toISOString() }
+        : project;
+
+    const nextState = { ...get(), calendars: nextCals, project: updatedProject };
+    set({
+      calendars: nextCals,
+      project: updatedProject,
+      schedule: runCpmFromState(nextState),
+    });
+
+    await saveCalendarsBulk(nextCals);
+    if (updatedProject && calendar.isDefault) {
+      await updateProjectMeta(updatedProject);
+    }
+  },
+
+  deleteCalendar: async (calendarId) => {
+    const state = get();
+    if (state.calendars.length <= 1) {
+      return { ok: false, reason: 'At least one calendar must remain.' };
+    }
+    if (state.project?.defaultCalendarId === calendarId) {
+      return { ok: false, reason: 'Cannot delete the default project calendar.' };
+    }
+    const usedBy = state.activities.some((a) => a.calendarId === calendarId);
+    if (usedBy) {
+      return { ok: false, reason: 'Calendar is assigned to one or more activities.' };
+    }
+    const nextCals = state.calendars.filter((c) => c.id !== calendarId);
+    set({
+      calendars: nextCals,
+      schedule: runCpmFromState({ ...state, calendars: nextCals }),
+    });
+    await db.calendars.delete(calendarId);
+    return { ok: true };
+  },
+
+  toggleWbsCollapse: async (wbsId) => {
+    const nextNodes = get().wbsNodes.map((w) =>
+      w.id === wbsId ? { ...w, isCollapsed: !w.isCollapsed } : w,
+    );
+    set({ wbsNodes: nextNodes });
+    const changed = nextNodes.find((w) => w.id === wbsId);
+    if (changed) await saveWbsNodesBulk([changed]);
+  },
+
+  updateActivity: async (activityId, patch) => {
+    const state = get();
+    const existing = state.activities.find((a) => a.id === activityId);
+    if (!existing) return;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const normalizedPatch: Partial<Activity> = { ...patch };
+    if (normalizedPatch.nodeType === 'milestone') {
+      normalizedPatch.durationDays = 0;
+    } else if (normalizedPatch.durationDays !== undefined) {
+      normalizedPatch.durationDays = Math.max(0, Math.round(normalizedPatch.durationDays));
+    }
+    if (normalizedPatch.physicalPercentComplete !== undefined) {
+      normalizedPatch.physicalPercentComplete = Math.max(
+        0,
+        Math.min(100, Math.round(normalizedPatch.physicalPercentComplete)),
+      );
+    }
+    if (normalizedPatch.durationPercentComplete !== undefined) {
+      normalizedPatch.durationPercentComplete = Math.max(
+        0,
+        Math.min(100, Math.round(normalizedPatch.durationPercentComplete)),
+      );
+    }
+
+    const updated: Activity = { ...existing, ...normalizedPatch };
+    const nextActivities = state.activities.map((a) => (a.id === activityId ? updated : a));
+    const nextState = { ...state, activities: nextActivities };
+    set({
+      activities: nextActivities,
+      schedule: runCpmFromState(nextState),
+    });
+    await saveActivitiesBulk([updated]);
+  },
+
+  addActivity: async (wbsId, nodeType = 'task') => {
+    const state = get();
+    if (!state.project) return null;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const siblingActs = state.activities.filter((a) => a.wbsId === wbsId);
+    const maxSort = siblingActs.reduce((m, a) => Math.max(m, a.sortOrder), 0);
+
+    // Generate clean unique construction Activity ID like A8010
+    const existingCodes = new Set(state.activities.map((a) => a.activityCode));
+    let num = (state.activities.length + 1) * 10 + 1000;
+    while (existingCodes.has(`A${num}`)) num += 10;
+
+    const newAct: Activity = {
+      id: `act-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      projectId: state.project.id,
+      wbsId,
+      activityCode: `A${num}`,
+      name: nodeType === 'milestone' ? 'New Milestone' : 'New Activity',
+      nameAr: nodeType === 'milestone' ? 'معلم رئيسي جديد' : 'نشاط جديد',
+      nodeType,
+      milestoneType: nodeType === 'milestone' ? 'finish' : undefined,
+      durationDays: nodeType === 'milestone' ? 0 : 5,
+      calendarId: null,
+      durationPercentComplete: 0,
+      physicalPercentComplete: 0,
+      fixedCost: 0,
+      fixedCostCurrency: state.project.baseCurrency,
+      actualFixedCost: 0,
+      constraintType: 'ASAP',
+      sortOrder: maxSort + 10,
+    };
+
+    const nextActivities = [...state.activities, newAct];
+    set({
+      activities: nextActivities,
+      schedule: runCpmFromState({ ...state, activities: nextActivities }),
+    });
+    await saveActivitiesBulk([newAct]);
+    return newAct;
+  },
+
+  deleteActivity: async (activityId) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const nextActivities = state.activities.filter((a) => a.id !== activityId);
+    const nextDeps = state.dependencies.filter(
+      (d) => d.predecessorId !== activityId && d.successorId !== activityId,
+    );
+    const nextAssignments = state.assignments.filter((a) => a.activityId !== activityId);
+    const nextState = {
+      ...state,
+      activities: nextActivities,
+      dependencies: nextDeps,
+      assignments: nextAssignments,
+    };
+    set({
+      activities: nextActivities,
+      dependencies: nextDeps,
+      assignments: nextAssignments,
+      schedule: runCpmFromState(nextState),
+    });
+
+    await db.transaction('rw', [db.activities, db.dependencies, db.assignments], async () => {
+      await db.activities.delete(activityId);
+      const removedDepIds = state.dependencies
+        .filter((d) => d.predecessorId === activityId || d.successorId === activityId)
+        .map((d) => d.id);
+      if (removedDepIds.length) await db.dependencies.bulkDelete(removedDepIds);
+      const removedAsgIds = state.assignments
+        .filter((a) => a.activityId === activityId)
+        .map((a) => a.id);
+      if (removedAsgIds.length) await db.assignments.bulkDelete(removedAsgIds);
+    });
+  },
+
+  addWbsNode: async (parentId) => {
+    const state = get();
+    if (!state.project) return null;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const siblings = state.wbsNodes.filter((w) => w.parentId === parentId);
+    const maxSort = siblings.reduce((m, w) => Math.max(m, w.sortOrder), 0);
+    const parent = parentId ? state.wbsNodes.find((w) => w.id === parentId) : undefined;
+    const nextCode = parent
+      ? `${parent.code}.${siblings.length + 1}`
+      : String(siblings.length + 1);
+
+    const node: WBSNode = {
+      id: `wbs-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      projectId: state.project.id,
+      parentId,
+      code: nextCode,
+      name: 'New WBS Phase',
+      nameAr: 'مرحلة WBS جديدة',
+      sortOrder: maxSort + 10,
+      isCollapsed: false,
+    };
+    const nextNodes = [...state.wbsNodes, node];
+    set({
+      wbsNodes: nextNodes,
+      schedule: runCpmFromState({ ...state, wbsNodes: nextNodes }),
+    });
+    await saveWbsNodesBulk([node]);
+    return node;
+  },
+
+  updateWbsNode: async (wbsId, patch) => {
+    const state = get();
+    const existing = state.wbsNodes.find((w) => w.id === wbsId);
+    if (!existing) return;
+    const updated = { ...existing, ...patch };
+    const nextNodes = state.wbsNodes.map((w) => (w.id === wbsId ? updated : w));
+    set({ wbsNodes: nextNodes });
+    await saveWbsNodesBulk([updated]);
+  },
+
+  deleteWbsNode: async (wbsId) => {
+    const state = get();
+    const hasChildWbs = state.wbsNodes.some((w) => w.parentId === wbsId);
+    const hasChildActs = state.activities.some((a) => a.wbsId === wbsId);
+    if (hasChildWbs || hasChildActs) {
+      return { ok: false, reason: 'Remove child items before deleting this WBS phase.' };
+    }
+    const nextNodes = state.wbsNodes.filter((w) => w.id !== wbsId);
+    set({
+      wbsNodes: nextNodes,
+      schedule: runCpmFromState({ ...state, wbsNodes: nextNodes }),
+    });
+    await db.wbsNodes.delete(wbsId);
+    return { ok: true };
+  },
+
+  indentWbsNode: async (wbsId) => {
+    const state = get();
+    const node = state.wbsNodes.find((w) => w.id === wbsId);
+    if (!node) return false;
+    const siblings = state.wbsNodes
+      .filter((w) => w.parentId === node.parentId)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const idx = siblings.findIndex((w) => w.id === wbsId);
+    if (idx <= 0) return false; // No preceding sibling to indent under
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const newParent = siblings[idx - 1]!;
+    const updated: WBSNode = { ...node, parentId: newParent.id };
+    const updatedParent: WBSNode = { ...newParent, isCollapsed: false };
+    const nextNodes = state.wbsNodes.map((w) =>
+      w.id === wbsId ? updated : w.id === newParent.id ? updatedParent : w,
+    );
+    set({
+      wbsNodes: nextNodes,
+      schedule: runCpmFromState({ ...state, wbsNodes: nextNodes }),
+    });
+    await saveWbsNodesBulk([updated, updatedParent]);
+    return true;
+  },
+
+  outdentWbsNode: async (wbsId) => {
+    const state = get();
+    const node = state.wbsNodes.find((w) => w.id === wbsId);
+    if (!node || !node.parentId) return false;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const parent = state.wbsNodes.find((w) => w.id === node.parentId);
+    const updated: WBSNode = { ...node, parentId: parent?.parentId ?? null };
+    const nextNodes = state.wbsNodes.map((w) => (w.id === wbsId ? updated : w));
+    set({
+      wbsNodes: nextNodes,
+      schedule: runCpmFromState({ ...state, wbsNodes: nextNodes }),
+    });
+    await saveWbsNodesBulk([updated]);
+    return true;
+  },
+
+  addDependency: async (predecessorId, successorId, type, lagDays) => {
+    const state = get();
+    if (!state.project) {
+      return {
+        ok: false,
+        error: { message: 'No active project', cycleActivityIds: [], cycleActivityCodes: [] },
+      };
+    }
+
+    const dup = state.dependencies.some(
+      (d) => d.predecessorId === predecessorId && d.successorId === successorId,
+    );
+    if (dup) {
+      return {
+        ok: false,
+        error: {
+          message: 'Relationship already exists between these activities.',
+          cycleActivityIds: [predecessorId, successorId],
+          cycleActivityCodes: [],
+        },
+      };
+    }
+
+    const cycleErr = validateNewDependency(state.activities, state.dependencies, {
+      predecessorId,
+      successorId,
+    });
+    if (cycleErr) {
+      return { ok: false, error: cycleErr };
+    }
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const newDep: Dependency = {
+      id: `dep-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      projectId: state.project.id,
+      predecessorId,
+      successorId,
+      type,
+      lagDays: Math.round(lagDays),
+    };
+    const nextDeps = [...state.dependencies, newDep];
+    const nextState = { ...state, dependencies: nextDeps };
+    set({
+      dependencies: nextDeps,
+      schedule: runCpmFromState(nextState),
+    });
+    await saveDependenciesBulk([newDep]);
+    return { ok: true, dependency: newDep };
+  },
+
+  updateDependency: async (depId, patch) => {
+    const state = get();
+    const existing = state.dependencies.find((d) => d.id === depId);
+    if (!existing) return;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const updated: Dependency = {
+      ...existing,
+      ...patch,
+      lagDays: patch.lagDays !== undefined ? Math.round(patch.lagDays) : existing.lagDays,
+    };
+    const nextDeps = state.dependencies.map((d) => (d.id === depId ? updated : d));
+    set({
+      dependencies: nextDeps,
+      schedule: runCpmFromState({ ...state, dependencies: nextDeps }),
+    });
+    await saveDependenciesBulk([updated]);
+  },
+
+  deleteDependency: async (depId) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const nextDeps = state.dependencies.filter((d) => d.id !== depId);
+    set({
+      dependencies: nextDeps,
+      schedule: runCpmFromState({ ...state, dependencies: nextDeps }),
+    });
+    await db.dependencies.delete(depId);
+  },
+
+  upsertResource: async (resource) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const exists = state.resources.some((r) => r.id === resource.id);
+    const nextResources = exists
+      ? state.resources.map((r) => (r.id === resource.id ? resource : r))
+      : [...state.resources, resource];
+    set({
+      resources: nextResources,
+      schedule: runCpmFromState({ ...state, resources: nextResources }),
+    });
+    await saveResourcesBulk([resource]);
+  },
+
+  deleteResource: async (resourceId) => {
+    const state = get();
+    const inUse = state.assignments.some((a) => a.resourceId === resourceId);
+    if (inUse) {
+      return { ok: false, reason: 'Resource is assigned to one or more activities.' };
+    }
+    const nextResources = state.resources.filter((r) => r.id !== resourceId);
+    set({
+      resources: nextResources,
+      schedule: runCpmFromState({ ...state, resources: nextResources }),
+    });
+    await db.resources.delete(resourceId);
+    return { ok: true };
+  },
+
+  upsertAssignment: async (assignment) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const exists = state.assignments.some((a) => a.id === assignment.id);
+    const nextAssignments = exists
+      ? state.assignments.map((a) => (a.id === assignment.id ? assignment : a))
+      : [...state.assignments, assignment];
+    set({
+      assignments: nextAssignments,
+      schedule: runCpmFromState({ ...state, assignments: nextAssignments }),
+    });
+    await saveAssignmentsBulk([assignment]);
+  },
+
+  deleteAssignment: async (assignmentId) => {
+    const state = get();
+    const nextAssignments = state.assignments.filter((a) => a.id !== assignmentId);
+    set({
+      assignments: nextAssignments,
+      schedule: runCpmFromState({ ...state, assignments: nextAssignments }),
+    });
+    await db.assignments.delete(assignmentId);
+  },
+
+  upsertExchangeRate: async (currencyCode, rateToBase) => {
+    const state = get();
+    if (!state.project || !Number.isFinite(rateToBase) || rateToBase <= 0) return;
+    const code = currencyCode.toUpperCase().trim();
+    if (!code) return;
+    const effectiveRate = code === state.project.baseCurrency.toUpperCase() ? 1.0 : rateToBase;
+    const existing = state.exchangeRates.find((fx) => fx.currencyCode.toUpperCase() === code);
+    const updated: ExchangeRate = {
+      id: existing?.id ?? `fx-${code.toLowerCase()}-${Date.now()}`,
+      projectId: state.project.id,
+      currencyCode: code,
+      rateToBase: effectiveRate,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextRates = existing
+      ? state.exchangeRates.map((fx) => (fx.currencyCode.toUpperCase() === code ? updated : fx))
+      : [...state.exchangeRates, updated];
+    set({
+      exchangeRates: nextRates,
+      schedule: runCpmFromState({ ...state, exchangeRates: nextRates }),
+    });
+    await saveExchangeRatesBulk([updated]);
+  },
+
+  deleteExchangeRate: async (currencyCode) => {
+    const state = get();
+    if (!state.project) return { ok: false };
+    const code = currencyCode.toUpperCase();
+    if (code === state.project.baseCurrency.toUpperCase()) {
+      return { ok: false, reason: 'Cannot delete the project Base Currency.' };
+    }
+    const usedByRes = state.resources.some((r) => r.currency.toUpperCase() === code);
+    const usedByAct = state.activities.some((a) => a.fixedCostCurrency.toUpperCase() === code && a.fixedCost > 0);
+    if (usedByRes || usedByAct) {
+      return { ok: false, reason: 'Currency is currently used by resources or fixed costs.' };
+    }
+    const target = state.exchangeRates.find((fx) => fx.currencyCode.toUpperCase() === code);
+    if (!target) return { ok: false };
+    const nextRates = state.exchangeRates.filter((fx) => fx.currencyCode.toUpperCase() !== code);
+    set({ exchangeRates: nextRates });
+    await db.exchangeRates.delete(target.id);
+    return { ok: true };
+  },
+
+  changeBaseCurrency: async (newBaseCurrency) => {
+    const state = get();
+    if (!state.project) return;
+    const newCode = newBaseCurrency.toUpperCase();
+    const oldRate =
+      state.exchangeRates.find((fx) => fx.currencyCode.toUpperCase() === newCode)?.rateToBase ?? 1;
+    if (oldRate <= 0) return;
+
+    const now = new Date().toISOString();
+    // Rebase all rates so newBaseCurrency = 1.0
+    const nextRates: ExchangeRate[] = state.exchangeRates.map((fx) => ({
+      ...fx,
+      rateToBase: fx.currencyCode.toUpperCase() === newCode ? 1.0 : fx.rateToBase / oldRate,
+      updatedAt: now,
+    }));
+    const nextProject: Project = { ...state.project, baseCurrency: newCode, updatedAt: now };
+    // Rebase stored baseline snapshots so EVM comparisons stay consistent
+    const nextBaselineActs = state.baselineActivities.map((b) => ({
+      ...b,
+      plannedCostBase: b.plannedCostBase / oldRate,
+    }));
+    const nextState = {
+      ...state,
+      project: nextProject,
+      exchangeRates: nextRates,
+      baselineActivities: nextBaselineActs,
+    };
+    set({
+      project: nextProject,
+      exchangeRates: nextRates,
+      baselineActivities: nextBaselineActs,
+      schedule: runCpmFromState(nextState),
+    });
+    await db.transaction(
+      'rw',
+      [db.projects, db.exchangeRates, db.baselineActivities],
+      async () => {
+        await db.projects.put(nextProject);
+        await db.exchangeRates.bulkPut(nextRates);
+        if (nextBaselineActs.length > 0) await db.baselineActivities.bulkPut(nextBaselineActs);
+      },
+    );
+  },
+
+  createBaseline: async (name, nameAr, description) => {
+    const state = get();
+    if (!state.project || !state.schedule?.ok) return null;
+    const id = `bl-${Date.now()}`;
+    const now = new Date().toISOString();
+    const bl: Baseline = {
+      id,
+      projectId: state.project.id,
+      name: name.trim() || `Baseline ${state.baselines.length + 1}`,
+      nameAr: nameAr.trim() || name.trim() || `خط أساس ${state.baselines.length + 1}`,
+      description,
+      dataDate: state.project.dataDate,
+      createdAt: now,
+      isActive: true,
+    };
+    const snapshots: BaselineActivitySnapshot[] = state.activities.map((a) => {
+      const s = state.schedule && state.schedule.ok ? state.schedule.activities[a.id] : undefined;
+      return {
+        id: `bla-${id}-${a.id}`,
+        baselineId: id,
+        activityId: a.id,
+        startDate: s?.earlyStart ?? state.project!.startDate,
+        finishDate: s?.earlyFinish ?? state.project!.startDate,
+        startEpochDay: s?.esEpoch ?? 0,
+        endEpochDay: s?.efEpoch ?? 0,
+        durationDays: a.nodeType === 'milestone' ? 0 : a.durationDays,
+        plannedCostBase: s?.plannedCostBase ?? 0,
+      };
+    });
+
+    const nextBaselines = state.baselines.map((b) => ({ ...b, isActive: false })).concat(bl);
+    const nextSnapshots = [...state.baselineActivities, ...snapshots];
+    const nextProject = { ...state.project, activeBaselineId: id, updatedAt: now };
+
+    set({
+      project: nextProject,
+      baselines: nextBaselines,
+      baselineActivities: nextSnapshots,
+    });
+    await db.transaction('rw', [db.projects, db.baselines, db.baselineActivities], async () => {
+      await db.projects.put(nextProject);
+      await db.baselines.bulkPut(nextBaselines);
+      if (snapshots.length) await db.baselineActivities.bulkPut(snapshots);
+    });
+    return bl;
+  },
+
+  renameBaseline: async (baselineId, name, nameAr) => {
+    const state = get();
+    const nextBaselines = state.baselines.map((b) =>
+      b.id === baselineId ? { ...b, name, nameAr } : b,
+    );
+    set({ baselines: nextBaselines });
+    const changed = nextBaselines.find((b) => b.id === baselineId);
+    if (changed) await db.baselines.put(changed);
+  },
+
+  setActiveBaseline: async (baselineId) => {
+    const state = get();
+    if (!state.project) return;
+    const nextBaselines = state.baselines.map((b) => ({
+      ...b,
+      isActive: b.id === baselineId,
+    }));
+    const nextProject = {
+      ...state.project,
+      activeBaselineId: baselineId,
+      updatedAt: new Date().toISOString(),
+    };
+    set({ project: nextProject, baselines: nextBaselines });
+    await db.transaction('rw', [db.projects, db.baselines], async () => {
+      await db.projects.put(nextProject);
+      await db.baselines.bulkPut(nextBaselines);
+    });
+  },
+
+  deleteBaseline: async (baselineId) => {
+    const state = get();
+    if (!state.project) return;
+    const nextBaselines = state.baselines.filter((b) => b.id !== baselineId);
+    const nextSnapshots = state.baselineActivities.filter((s) => s.baselineId !== baselineId);
+    const nextActiveId =
+      state.project.activeBaselineId === baselineId
+        ? (nextBaselines[0]?.id ?? null)
+        : state.project.activeBaselineId;
+    const nextProject = {
+      ...state.project,
+      activeBaselineId: nextActiveId,
+      updatedAt: new Date().toISOString(),
+    };
+    set({
+      project: nextProject,
+      baselines: nextBaselines.map((b) => ({ ...b, isActive: b.id === nextActiveId })),
+      baselineActivities: nextSnapshots,
+    });
+    await db.transaction('rw', [db.projects, db.baselines, db.baselineActivities], async () => {
+      await db.projects.put(nextProject);
+      await db.baselines.delete(baselineId);
+      const removedIds = state.baselineActivities
+        .filter((s) => s.baselineId === baselineId)
+        .map((s) => s.id);
+      if (removedIds.length) await db.baselineActivities.bulkDelete(removedIds);
+    });
+  },
+
+  applyLeveledActivities: async (nextActivities) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const schedule = runCpmFromState({ ...state, activities: nextActivities });
+    set({ activities: nextActivities, schedule });
+    await saveActivitiesBulk(nextActivities);
+  },
+
+  upsertDelayEvent: async (event) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const exists = state.delayEvents.some((e) => e.id === event.id);
+    const next = exists
+      ? state.delayEvents.map((e) => (e.id === event.id ? event : e))
+      : [...state.delayEvents, event];
+    set({ delayEvents: next });
+    await saveDelayEventsBulk([event]);
+  },
+
+  deleteDelayEvent: async (eventId) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const next = state.delayEvents.filter((e) => e.id !== eventId);
+    set({ delayEvents: next });
+    await db.delayEvents.delete(eventId);
+  },
+
+  getProjectBundle: () => {
+    const state = get();
+    if (!state.project) return null;
+    return {
+      project: state.project,
+      calendars: state.calendars,
+      wbsNodes: state.wbsNodes,
+      activities: state.activities,
+      dependencies: state.dependencies,
+      resources: state.resources,
+      assignments: state.assignments,
+      exchangeRates: state.exchangeRates,
+      baselines: state.baselines,
+      baselineActivities: state.baselineActivities,
+      baselineAssignments: state.baselineAssignments,
+      delayEvents: state.delayEvents,
+    };
+  },
+
+  importBundle: async (bundle) => {
+    await saveProjectBundle(bundle);
+    await setSetting(APP_SETTING_KEYS.activeProjectId, bundle.project.id);
+    useHistoryStore.getState().clear();
+    const schedule = runCpmFromState(bundle);
+    const existingList = get().projectsList.filter((p) => p.id !== bundle.project.id);
+    set({
+      projectsList: [bundle.project, ...existingList],
+      project: bundle.project,
+      calendars: bundle.calendars,
+      wbsNodes: bundle.wbsNodes,
+      activities: bundle.activities,
+      dependencies: bundle.dependencies,
+      resources: bundle.resources,
+      assignments: bundle.assignments,
+      exchangeRates: bundle.exchangeRates,
+      baselines: bundle.baselines,
+      baselineActivities: bundle.baselineActivities,
+      baselineAssignments: bundle.baselineAssignments,
+      delayEvents: bundle.delayEvents ?? [],
+      schedule,
+    });
+  },
+
+  undo: async () => {
+    const current = get().getProjectBundle();
+    if (!current) return false;
+    const restored = useHistoryStore.getState().consumeUndo(current);
+    if (!restored) return false;
+    const schedule = runCpmFromState(restored);
+    set({
+      project: restored.project,
+      calendars: restored.calendars,
+      wbsNodes: restored.wbsNodes,
+      activities: restored.activities,
+      dependencies: restored.dependencies,
+      resources: restored.resources,
+      assignments: restored.assignments,
+      exchangeRates: restored.exchangeRates,
+      baselines: restored.baselines,
+      baselineActivities: restored.baselineActivities,
+      baselineAssignments: restored.baselineAssignments,
+      delayEvents: restored.delayEvents ?? [],
+      schedule,
+    });
+    await saveProjectBundle(restored);
+    return true;
+  },
+
+  redo: async () => {
+    const current = get().getProjectBundle();
+    if (!current) return false;
+    const restored = useHistoryStore.getState().consumeRedo(current);
+    if (!restored) return false;
+    const schedule = runCpmFromState(restored);
+    set({
+      project: restored.project,
+      calendars: restored.calendars,
+      wbsNodes: restored.wbsNodes,
+      activities: restored.activities,
+      dependencies: restored.dependencies,
+      resources: restored.resources,
+      assignments: restored.assignments,
+      exchangeRates: restored.exchangeRates,
+      baselines: restored.baselines,
+      baselineActivities: restored.baselineActivities,
+      baselineAssignments: restored.baselineAssignments,
+      delayEvents: restored.delayEvents ?? [],
+      schedule,
+    });
+    await saveProjectBundle(restored);
+    return true;
+  },
+
+  exportBackupJson: async () => {
+    const allProjects = await listProjects();
+    const bundles: ProjectBundle[] = [];
+    for (const p of allProjects) {
+      const b = await loadProjectBundle(p.id);
+      if (b) bundles.push(b);
+    }
+    if (bundles.length === 0) {
+      const cur = get().getProjectBundle();
+      if (cur) bundles.push(cur);
+    }
+    return serializeJsonBackup(bundles);
+  },
+
+  restoreBackupProjects: async (projects) => {
+    await db.transaction(
+      'rw',
+      [
+        db.projects,
+        db.calendars,
+        db.wbsNodes,
+        db.activities,
+        db.dependencies,
+        db.resources,
+        db.assignments,
+        db.exchangeRates,
+        db.baselines,
+        db.baselineActivities,
+        db.baselineAssignments,
+        db.delayEvents,
+      ],
+      async () => {
+        await Promise.all([
+          db.projects.clear(),
+          db.calendars.clear(),
+          db.wbsNodes.clear(),
+          db.activities.clear(),
+          db.dependencies.clear(),
+          db.resources.clear(),
+          db.assignments.clear(),
+          db.exchangeRates.clear(),
+          db.baselines.clear(),
+          db.baselineActivities.clear(),
+          db.baselineAssignments.clear(),
+          db.delayEvents.clear(),
+        ]);
+      },
+    );
+
+    for (const b of projects) {
+      await saveProjectBundle(b);
+    }
+    const primary = projects[0]!;
+    await setSetting(APP_SETTING_KEYS.activeProjectId, primary.project.id);
+    useHistoryStore.getState().clear();
+    const schedule = runCpmFromState(primary);
+    set({
+      projectsList: projects.map((b) => b.project),
+      project: primary.project,
+      calendars: primary.calendars,
+      wbsNodes: primary.wbsNodes,
+      activities: primary.activities,
+      dependencies: primary.dependencies,
+      resources: primary.resources,
+      assignments: primary.assignments,
+      exchangeRates: primary.exchangeRates,
+      baselines: primary.baselines,
+      baselineActivities: primary.baselineActivities,
+      baselineAssignments: primary.baselineAssignments,
+      delayEvents: primary.delayEvents ?? [],
+      schedule,
+    });
+  },
+}));

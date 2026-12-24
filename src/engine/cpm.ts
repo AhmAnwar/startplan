@@ -1,0 +1,671 @@
+/**
+ * Pure Critical Path Method (CPM) Scheduling Engine.
+ *
+ * Features:
+ * - Full support for FS, SS, FF, SF dependencies with positive Lag and negative Lead
+ * - Multi-calendar scheduling (per-activity calendar overrides + lag calendar mode)
+ * - Cycle detection via Kahn's algorithm + 3-color DFS exact cycle-path extraction
+ * - Forward Pass (ES, EF), Backward Pass (LS, LF), Total Float (TF), Free Float (FF)
+ * - Critical Path flag (TF <= criticalThreshold, default 0) & driving link detection
+ * - Activity constraints (ASAP, SNET, FNLT, MSO, MFO)
+ * - Bottom-up WBS Summary Rollups (dates, duration, % complete, multi-currency costs, critical flag)
+ *
+ * Zero React/Dexie/DOM imports.
+ */
+
+import type {
+  Activity,
+  Dependency,
+  ExchangeRate,
+  LagCalendarMode,
+  Project,
+  Resource,
+  ResourceAssignment,
+  WBSNode,
+  WorkCalendar,
+} from '@/types/domain';
+import type {
+  CycleError,
+  ScheduleComputation,
+  ScheduledActivity,
+  ScheduledDependency,
+  WBSRollup,
+} from '@/types/schedule';
+import { CalendarEngine, buildCalendarMap } from './calendar';
+import { computeActivityCostSummary, createRateMap } from './currency';
+import { formatISODate, parseISODate } from './dateUtils';
+
+export interface ComputeScheduleInput {
+  project: Project;
+  calendars: WorkCalendar[];
+  wbsNodes: WBSNode[];
+  activities: Activity[];
+  dependencies: Dependency[];
+  resources: Resource[];
+  assignments: ResourceAssignment[];
+  exchangeRates: ExchangeRate[];
+  criticalFloatThreshold?: number;
+}
+
+/**
+ * Validate whether adding/updating dependencies creates any cycle.
+ * Returns null if acyclic, or a CycleError containing the exact loop path.
+ */
+export function detectCycle(
+  activities: Pick<Activity, 'id' | 'activityCode'>[],
+  dependencies: Pick<Dependency, 'predecessorId' | 'successorId'>[],
+): CycleError | null {
+  const activitySet = new Set(activities.map((a) => a.id));
+  const codeMap = new Map(activities.map((a) => [a.id, a.activityCode]));
+  const adj = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+
+  for (const a of activities) {
+    adj.set(a.id, []);
+    inDegree.set(a.id, 0);
+  }
+
+  for (const d of dependencies) {
+    if (!activitySet.has(d.predecessorId) || !activitySet.has(d.successorId)) continue;
+    if (d.predecessorId === d.successorId) {
+      const code = codeMap.get(d.predecessorId) ?? d.predecessorId;
+      return {
+        message: `Circular dependency detected: ${code} → ${code}`,
+        cycleActivityIds: [d.predecessorId, d.successorId],
+        cycleActivityCodes: [code, code],
+      };
+    }
+    adj.get(d.predecessorId)!.push(d.successorId);
+    inDegree.set(d.successorId, (inDegree.get(d.successorId) ?? 0) + 1);
+  }
+
+  // Kahn's topological sort
+  const queue: string[] = [];
+  for (const [id, deg] of inDegree.entries()) {
+    if (deg === 0) queue.push(id);
+  }
+  let visitedCount = 0;
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    visitedCount++;
+    for (const v of adj.get(u) ?? []) {
+      const nextDeg = (inDegree.get(v) ?? 0) - 1;
+      inDegree.set(v, nextDeg);
+      if (nextDeg === 0) queue.push(v);
+    }
+  }
+
+  if (visitedCount === activities.length) return null;
+
+  // Extract exact cycle chain using 3-color DFS (0=unvisited, 1=visiting, 2=done)
+  const color = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+
+  const dfs = (u: string): string[] | null => {
+    color.set(u, 1);
+    stack.push(u);
+    for (const v of adj.get(u) ?? []) {
+      const state = color.get(v) ?? 0;
+      if (state === 1) {
+        const startIdx = stack.indexOf(v);
+        return [...stack.slice(startIdx), v];
+      }
+      if (state === 0) {
+        const found = dfs(v);
+        if (found) return found;
+      }
+    }
+    stack.pop();
+    color.set(u, 2);
+    return null;
+  };
+
+  for (const a of activities) {
+    if ((color.get(a.id) ?? 0) === 0) {
+      const cycleIds = dfs(a.id);
+      if (cycleIds) {
+        const cycleCodes = cycleIds.map((id) => codeMap.get(id) ?? id);
+        return {
+          message: `Circular dependency detected: ${cycleCodes.join(' → ')}`,
+          cycleActivityIds: cycleIds,
+          cycleActivityCodes: cycleCodes,
+        };
+      }
+    }
+  }
+
+  return {
+    message: 'Circular dependency detected in schedule network.',
+    cycleActivityIds: [],
+    cycleActivityCodes: [],
+  };
+}
+
+/** Pre-save validator for adding a single new dependency. */
+export function validateNewDependency(
+  activities: Pick<Activity, 'id' | 'activityCode'>[],
+  existingDependencies: Pick<Dependency, 'predecessorId' | 'successorId'>[],
+  candidate: Pick<Dependency, 'predecessorId' | 'successorId'>,
+): CycleError | null {
+  return detectCycle(activities, [...existingDependencies, candidate]);
+}
+
+function resolveLagCalendar(
+  mode: LagCalendarMode,
+  predCal: CalendarEngine,
+  succCal: CalendarEngine,
+  projCal: CalendarEngine,
+): CalendarEngine {
+  if (mode === 'predecessor') return predCal;
+  if (mode === 'successor') return succCal;
+  return projCal;
+}
+
+/**
+ * Computes full CPM schedule and bottom-up WBS rollups.
+ */
+export function computeSchedule(input: ComputeScheduleInput): ScheduleComputation {
+  const {
+    project,
+    calendars,
+    wbsNodes,
+    activities,
+    dependencies,
+    resources,
+    assignments,
+    exchangeRates,
+    criticalFloatThreshold = 0,
+  } = input;
+
+  // 1. Cycle detection first
+  const cycleErr = detectCycle(activities, dependencies);
+  if (cycleErr) {
+    return { ok: false, error: cycleErr };
+  }
+
+  const calMap = buildCalendarMap(calendars);
+  const projectCal = calMap.get(project.defaultCalendarId) ?? calMap.values().next().value;
+  if (!projectCal) {
+    throw new Error('At least one valid WorkCalendar is required to compute a schedule.');
+  }
+
+  const projStartRaw = parseISODate(project.startDate);
+  const projStartEpoch = projectCal.snapForward(projStartRaw);
+
+  // Empty schedule fast path
+  if (activities.length === 0) {
+    const emptyRollups: Record<string, WBSRollup> = {};
+    const startISO = formatISODate(projStartEpoch);
+    for (const w of wbsNodes) {
+      emptyRollups[w.id] = {
+        wbsId: w.id,
+        esEpoch: projStartEpoch,
+        efEpoch: projStartEpoch,
+        lsEpoch: projStartEpoch,
+        lfEpoch: projStartEpoch,
+        earlyStart: startISO,
+        earlyFinish: startISO,
+        lateStart: startISO,
+        lateFinish: startISO,
+        durationDays: 0,
+        durationPercentComplete: 0,
+        physicalPercentComplete: 0,
+        plannedCostBase: 0,
+        actualCostBase: 0,
+        remainingCostBase: 0,
+        totalFloat: 0,
+        isCritical: false,
+        activityCount: 0,
+      };
+    }
+    return {
+      ok: true,
+      projectStart: startISO,
+      projectFinish: startISO,
+      projectStartEpoch: projStartEpoch,
+      projectFinishEpoch: projStartEpoch,
+      projectDurationDays: 0,
+      activities: {},
+      wbsRollups: emptyRollups,
+      dependencies: {},
+      criticalActivityIds: [],
+      topologicalOrder: [],
+    };
+  }
+
+  const actMap = new Map<string, Activity>(activities.map((a) => [a.id, a]));
+  const incoming = new Map<string, Dependency[]>();
+  const outgoing = new Map<string, Dependency[]>();
+  const inDegree = new Map<string, number>();
+
+  for (const a of activities) {
+    incoming.set(a.id, []);
+    outgoing.set(a.id, []);
+    inDegree.set(a.id, 0);
+  }
+
+  for (const d of dependencies) {
+    if (!actMap.has(d.predecessorId) || !actMap.has(d.successorId)) continue;
+    incoming.get(d.successorId)!.push(d);
+    outgoing.get(d.predecessorId)!.push(d);
+    inDegree.set(d.successorId, (inDegree.get(d.successorId) ?? 0) + 1);
+  }
+
+  // Topological order (stable by sortOrder for deterministic results)
+  const queue: string[] = activities
+    .filter((a) => (inDegree.get(a.id) ?? 0) === 0)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((a) => a.id);
+
+  const topoOrder: string[] = [];
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    topoOrder.push(u);
+    for (const edge of outgoing.get(u) ?? []) {
+      const nextDeg = (inDegree.get(edge.successorId) ?? 0) - 1;
+      inDegree.set(edge.successorId, nextDeg);
+      if (nextDeg === 0) queue.push(edge.successorId);
+    }
+  }
+
+  const getActCal = (act: Activity): CalendarEngine =>
+    (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projectCal;
+
+  // 2. Forward Pass (half-open epoch intervals [es, ef))
+  const esMap = new Map<string, number>();
+  const efMap = new Map<string, number>();
+
+  for (const id of topoOrder) {
+    const v = actMap.get(id)!;
+    const vCal = getActCal(v);
+    const dur = v.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(v.durationDays));
+
+    let es = vCal.snapForward(projStartRaw);
+
+    // Apply start constraints
+    if ((v.constraintType === 'SNET' || v.constraintType === 'MSO') && v.constraintDate) {
+      const cEpoch = vCal.snapForward(parseISODate(v.constraintDate));
+      es = v.constraintType === 'MSO' ? cEpoch : Math.max(es, cEpoch);
+    }
+
+    for (const edge of incoming.get(id) ?? []) {
+      const u = actMap.get(edge.predecessorId)!;
+      const uCal = getActCal(u);
+      const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
+      const uES = esMap.get(u.id)!;
+      const uEF = efMap.get(u.id)!;
+      const lag = Math.round(edge.lagDays);
+
+      let requiredES = es;
+      switch (edge.type) {
+        case 'FS': {
+          const raw = lagCal.addWorkingDays(uEF, lag);
+          requiredES = vCal.snapForward(raw);
+          break;
+        }
+        case 'SS': {
+          const raw = lagCal.addWorkingDays(uES, lag);
+          requiredES = vCal.snapForward(raw);
+          break;
+        }
+        case 'FF': {
+          const rawFinish = lagCal.addWorkingDays(uEF, lag);
+          const alignedFinish = vCal.snapBoundary(rawFinish);
+          requiredES = vCal.addWorkingDays(alignedFinish, -dur);
+          break;
+        }
+        case 'SF': {
+          const rawFinish = lagCal.addWorkingDays(uES, lag);
+          const alignedFinish = vCal.snapBoundary(rawFinish);
+          requiredES = vCal.addWorkingDays(alignedFinish, -dur);
+          break;
+        }
+      }
+
+      if (requiredES > es) es = requiredES;
+    }
+
+    const ef = vCal.addWorkingDays(es, dur);
+    esMap.set(id, es);
+    efMap.set(id, ef);
+  }
+
+  let projectFinishEpoch = projStartEpoch;
+  for (const ef of efMap.values()) {
+    if (ef > projectFinishEpoch) projectFinishEpoch = ef;
+  }
+
+  // 3. Backward Pass (reverse topological order)
+  const lsMap = new Map<string, number>();
+  const lfMap = new Map<string, number>();
+
+  for (let i = topoOrder.length - 1; i >= 0; i--) {
+    const id = topoOrder[i]!;
+    const u = actMap.get(id)!;
+    const uCal = getActCal(u);
+    const dur = u.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(u.durationDays));
+
+    let lf = uCal.snapBoundary(projectFinishEpoch);
+
+    // Apply finish constraints
+    if ((u.constraintType === 'FNLT' || u.constraintType === 'MFO') && u.constraintDate) {
+      const cDisplayEpoch = parseISODate(u.constraintDate);
+      const cEndEpoch = uCal.snapForward(cDisplayEpoch + 1);
+      lf = u.constraintType === 'MFO' ? cEndEpoch : Math.min(lf, cEndEpoch);
+    }
+
+    for (const edge of outgoing.get(id) ?? []) {
+      const v = actMap.get(edge.successorId)!;
+      const vCal = getActCal(v);
+      const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
+      const vLS = lsMap.get(v.id)!;
+      const vLF = lfMap.get(v.id)!;
+      const lag = Math.round(edge.lagDays);
+
+      let maxLF = lf;
+      switch (edge.type) {
+        case 'FS': {
+          const raw = lagCal.addWorkingDays(vLS, -lag);
+          maxLF = uCal.snapBoundary(raw);
+          break;
+        }
+        case 'SS': {
+          const rawStart = lagCal.addWorkingDays(vLS, -lag);
+          const maxLS = uCal.snapBoundary(rawStart);
+          maxLF = uCal.addWorkingDays(maxLS, dur);
+          break;
+        }
+        case 'FF': {
+          const raw = lagCal.addWorkingDays(vLF, -lag);
+          maxLF = uCal.snapBoundary(raw);
+          break;
+        }
+        case 'SF': {
+          const rawStart = lagCal.addWorkingDays(vLF, -lag);
+          const maxLS = uCal.snapBoundary(rawStart);
+          maxLF = uCal.addWorkingDays(maxLS, dur);
+          break;
+        }
+      }
+
+      if (maxLF < lf) lf = maxLF;
+    }
+
+    const ls = uCal.addWorkingDays(lf, -dur);
+    // Tighter start constraint override on backward pass for MSO
+    if (u.constraintType === 'MSO' && u.constraintDate) {
+      const cEpoch = uCal.snapForward(parseISODate(u.constraintDate));
+      if (cEpoch < ls) {
+        lsMap.set(id, cEpoch);
+        lfMap.set(id, uCal.addWorkingDays(cEpoch, dur));
+        continue;
+      }
+    }
+
+    lsMap.set(id, ls);
+    lfMap.set(id, lf);
+  }
+
+  // 4. Cost normalization setup
+  const rateMap = createRateMap(project.baseCurrency, exchangeRates);
+  const resourceMap = new Map<string, Resource>(resources.map((r) => [r.id, r]));
+  const assignmentsByAct = new Map<string, ResourceAssignment[]>();
+  for (const asg of assignments) {
+    const list = assignmentsByAct.get(asg.activityId);
+    if (list) list.push(asg);
+    else assignmentsByAct.set(asg.activityId, [asg]);
+  }
+
+  // 5. Total Float, Free Float, Driving Links & Display Dates
+  const scheduledDependencies: Record<string, ScheduledDependency> = {};
+  const scheduledActivities: Record<string, ScheduledActivity> = {};
+  const criticalActivityIds: string[] = [];
+
+  for (const act of activities) {
+    const uCal = getActCal(act);
+    const dur = act.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(act.durationDays));
+    const es = esMap.get(act.id)!;
+    const ef = efMap.get(act.id)!;
+    const ls = lsMap.get(act.id)!;
+    const lf = lfMap.get(act.id)!;
+
+    const totalFloat = uCal.workingDaysDelta(ef, lf);
+
+    const outs = outgoing.get(act.id) ?? [];
+    let freeFloat = uCal.workingDaysDelta(ef, projectFinishEpoch);
+    if (outs.length > 0) {
+      freeFloat = Infinity;
+      for (const edge of outs) {
+        const v = actMap.get(edge.successorId)!;
+        const vCal = getActCal(v);
+        const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
+        const vES = esMap.get(v.id)!;
+        const vEF = efMap.get(v.id)!;
+        const lag = Math.round(edge.lagDays);
+
+        let slack: number;
+        switch (edge.type) {
+          case 'FS': {
+            const target = lagCal.addWorkingDays(ef, lag);
+            slack = uCal.workingDaysDelta(target, vES);
+            break;
+          }
+          case 'SS': {
+            const target = lagCal.addWorkingDays(es, lag);
+            slack = uCal.workingDaysDelta(target, vES);
+            break;
+          }
+          case 'FF': {
+            const target = lagCal.addWorkingDays(ef, lag);
+            slack = uCal.workingDaysDelta(target, vEF);
+            break;
+          }
+          case 'SF': {
+            const target = lagCal.addWorkingDays(es, lag);
+            slack = uCal.workingDaysDelta(target, vEF);
+            break;
+          }
+        }
+
+        scheduledDependencies[edge.id] = {
+          dependencyId: edge.id,
+          slackDays: slack,
+          isDriving: slack <= 0,
+        };
+        if (slack < freeFloat) freeFloat = slack;
+      }
+      if (!Number.isFinite(freeFloat)) freeFloat = 0;
+    }
+
+    const isCritical = totalFloat <= criticalFloatThreshold;
+    if (isCritical) criticalActivityIds.push(act.id);
+
+    const costs = computeActivityCostSummary(
+      act,
+      assignmentsByAct.get(act.id) ?? [],
+      resourceMap,
+      project.baseCurrency,
+      rateMap,
+    );
+
+    const mType = act.milestoneType ?? 'finish';
+    const earlyStartDisplay =
+      dur > 0 ? uCal.snapForward(es) : uCal.toDisplayFinishEpoch(es, ef, 0, mType);
+    const earlyFinishDisplay = uCal.toDisplayFinishEpoch(es, ef, dur, mType);
+    const lateStartDisplay =
+      dur > 0 ? uCal.snapForward(ls) : uCal.toDisplayFinishEpoch(ls, lf, 0, mType);
+    const lateFinishDisplay = uCal.toDisplayFinishEpoch(ls, lf, dur, mType);
+
+    scheduledActivities[act.id] = {
+      activityId: act.id,
+      esEpoch: es,
+      efEpoch: ef,
+      lsEpoch: ls,
+      lfEpoch: lf,
+      earlyStart: formatISODate(earlyStartDisplay),
+      earlyFinish: formatISODate(earlyFinishDisplay),
+      lateStart: formatISODate(lateStartDisplay),
+      lateFinish: formatISODate(lateFinishDisplay),
+      totalFloat,
+      freeFloat,
+      isCritical,
+      plannedCostBase: costs.plannedCostBase,
+      actualCostBase: costs.actualCostBase,
+      remainingCostBase: costs.remainingCostBase,
+    };
+  }
+
+  // 6. WBS Bottom-Up Rollups (handles arbitrary multi-level WBS nesting)
+  const wbsChildrenMap = new Map<string, string[]>();
+  const actsByWbs = new Map<string, Activity[]>();
+  for (const w of wbsNodes) {
+    wbsChildrenMap.set(w.id, []);
+    actsByWbs.set(w.id, []);
+  }
+  for (const w of wbsNodes) {
+    if (w.parentId && wbsChildrenMap.has(w.parentId)) {
+      wbsChildrenMap.get(w.parentId)!.push(w.id);
+    }
+  }
+  for (const act of activities) {
+    if (actsByWbs.has(act.wbsId)) {
+      actsByWbs.get(act.wbsId)!.push(act);
+    }
+  }
+
+  const wbsRollups: Record<string, WBSRollup> = {};
+  const collectDescendantActivities = (wbsId: string): Activity[] => {
+    const direct = [...(actsByWbs.get(wbsId) ?? [])];
+    for (const childId of wbsChildrenMap.get(wbsId) ?? []) {
+      direct.push(...collectDescendantActivities(childId));
+    }
+    return direct;
+  };
+
+  for (const w of wbsNodes) {
+    const descendants = collectDescendantActivities(w.id);
+    if (descendants.length === 0) {
+      const iso = formatISODate(projStartEpoch);
+      wbsRollups[w.id] = {
+        wbsId: w.id,
+        esEpoch: projStartEpoch,
+        efEpoch: projStartEpoch,
+        lsEpoch: projStartEpoch,
+        lfEpoch: projStartEpoch,
+        earlyStart: iso,
+        earlyFinish: iso,
+        lateStart: iso,
+        lateFinish: iso,
+        durationDays: 0,
+        durationPercentComplete: 0,
+        physicalPercentComplete: 0,
+        plannedCostBase: 0,
+        actualCostBase: 0,
+        remainingCostBase: 0,
+        totalFloat: 0,
+        isCritical: false,
+        activityCount: 0,
+      };
+      continue;
+    }
+
+    let minES = Infinity;
+    let maxEF = -Infinity;
+    let minLS = Infinity;
+    let maxLF = -Infinity;
+    let plannedCostBase = 0;
+    let actualCostBase = 0;
+    let remainingCostBase = 0;
+    let totalDurWeight = 0;
+    let weightedDurPct = 0;
+    let totalPhysCostWeight = 0;
+    let weightedPhysCostPct = 0;
+    let weightedPhysDurPct = 0;
+    let anyCritical = false;
+
+    for (const act of descendants) {
+      const s = scheduledActivities[act.id]!;
+      if (s.esEpoch < minES) minES = s.esEpoch;
+      if (s.efEpoch > maxEF) maxEF = s.efEpoch;
+      if (s.lsEpoch < minLS) minLS = s.lsEpoch;
+      if (s.lfEpoch > maxLF) maxLF = s.lfEpoch;
+
+      plannedCostBase += s.plannedCostBase;
+      actualCostBase += s.actualCostBase;
+      remainingCostBase += s.remainingCostBase;
+      if (s.isCritical) anyCritical = true;
+
+      const dur = act.nodeType === 'milestone' ? 0 : Math.max(0, act.durationDays);
+      if (dur > 0) {
+        totalDurWeight += dur;
+        weightedDurPct += dur * act.durationPercentComplete;
+        weightedPhysDurPct += dur * act.physicalPercentComplete;
+      }
+      if (s.plannedCostBase > 0) {
+        totalPhysCostWeight += s.plannedCostBase;
+        weightedPhysCostPct += s.plannedCostBase * act.physicalPercentComplete;
+      }
+    }
+
+    const durDays = projectCal.workingDaysDelta(minES, maxEF);
+    const totalFloat = projectCal.workingDaysDelta(maxEF, maxLF);
+    const durationPercentComplete =
+      totalDurWeight > 0 ? weightedDurPct / totalDurWeight : 0;
+    const physicalPercentComplete =
+      totalPhysCostWeight > 0
+        ? weightedPhysCostPct / totalPhysCostWeight
+        : totalDurWeight > 0
+          ? weightedPhysDurPct / totalDurWeight
+          : 0;
+
+    wbsRollups[w.id] = {
+      wbsId: w.id,
+      esEpoch: minES,
+      efEpoch: maxEF,
+      lsEpoch: minLS,
+      lfEpoch: maxLF,
+      earlyStart: formatISODate(projectCal.snapForward(minES)),
+      earlyFinish: formatISODate(
+        maxEF > minES ? projectCal.snapBackward(maxEF - 1) : projectCal.snapForward(minES),
+      ),
+      lateStart: formatISODate(projectCal.snapForward(minLS)),
+      lateFinish: formatISODate(
+        maxLF > minLS ? projectCal.snapBackward(maxLF - 1) : projectCal.snapForward(minLS),
+      ),
+      durationDays: durDays,
+      durationPercentComplete,
+      physicalPercentComplete,
+      plannedCostBase,
+      actualCostBase,
+      remainingCostBase,
+      totalFloat,
+      isCritical: anyCritical,
+      activityCount: descendants.length,
+    };
+  }
+
+  let projectStartEpoch = Infinity;
+  for (const es of esMap.values()) {
+    if (es < projectStartEpoch) projectStartEpoch = es;
+  }
+  if (!Number.isFinite(projectStartEpoch)) projectStartEpoch = projStartEpoch;
+
+  const projectFinishDisplay =
+    projectFinishEpoch > projectStartEpoch
+      ? projectCal.snapBackward(projectFinishEpoch - 1)
+      : projectCal.snapForward(projectStartEpoch);
+
+  return {
+    ok: true,
+    projectStart: formatISODate(projectCal.snapForward(projectStartEpoch)),
+    projectFinish: formatISODate(projectFinishDisplay),
+    projectStartEpoch,
+    projectFinishEpoch,
+    projectDurationDays: projectCal.workingDaysDelta(projectStartEpoch, projectFinishEpoch),
+    activities: scheduledActivities,
+    wbsRollups,
+    dependencies: scheduledDependencies,
+    criticalActivityIds,
+    topologicalOrder: topoOrder,
+  };
+}

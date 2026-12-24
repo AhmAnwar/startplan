@@ -1,0 +1,443 @@
+import { describe, expect, it } from 'vitest';
+import { CALENDAR_PRESETS } from '@/engine/calendar';
+import { computeSchedule, detectCycle, validateNewDependency } from '@/engine/cpm';
+import { buildSeedProjectBundle } from '@/db/seed';
+import type { Activity, Dependency, ExchangeRate, Project, WBSNode, WorkCalendar } from '@/types/domain';
+
+const MENA_CAL: WorkCalendar = {
+  id: 'cal-mena',
+  projectId: 'p1',
+  name: 'MENA Sun-Thu',
+  nameAr: 'الأحد-الخميس',
+  workingDays: [...CALENDAR_PRESETS.MENA_5DAY],
+  hoursPerDay: 8,
+  holidays: [],
+  isDefault: true,
+};
+
+const SITE_6DAY_CAL: WorkCalendar = {
+  id: 'cal-6d',
+  projectId: 'p1',
+  name: 'Site Sat-Thu',
+  nameAr: 'السبت-الخميس',
+  workingDays: [...CALENDAR_PRESETS.SITE_6DAY_FRI_OFF],
+  hoursPerDay: 8,
+  holidays: [],
+  isDefault: false,
+};
+
+const BASE_PROJECT: Project = {
+  id: 'p1',
+  code: 'TEST-1',
+  name: 'Test Project',
+  nameAr: 'مشروع تجريبي',
+  startDate: '2026-01-04', // Sunday
+  dataDate: '2026-01-04',
+  defaultCalendarId: 'cal-mena',
+  baseCurrency: 'USD',
+  activeBaselineId: null,
+  eacFormula: 'cpi',
+  evBasis: 'physical',
+  lagCalendarMode: 'predecessor',
+  createdAt: '2026-01-04T00:00:00Z',
+  updatedAt: '2026-01-04T00:00:00Z',
+};
+
+const USD_RATE: ExchangeRate[] = [
+  { id: 'fx-usd', projectId: 'p1', currencyCode: 'USD', rateToBase: 1, updatedAt: '' },
+  { id: 'fx-eur', projectId: 'p1', currencyCode: 'EUR', rateToBase: 1.1, updatedAt: '' },
+];
+
+function act(
+  id: string,
+  durationDays: number,
+  extra: Partial<Activity> = {},
+): Activity {
+  return {
+    id,
+    projectId: 'p1',
+    wbsId: 'wbs-1',
+    activityCode: id.toUpperCase(),
+    name: id,
+    nameAr: id,
+    nodeType: durationDays === 0 ? 'milestone' : 'task',
+    milestoneType: durationDays === 0 ? 'finish' : undefined,
+    durationDays,
+    calendarId: null,
+    durationPercentComplete: 0,
+    physicalPercentComplete: 0,
+    fixedCost: 0,
+    fixedCostCurrency: 'USD',
+    actualFixedCost: 0,
+    constraintType: 'ASAP',
+    sortOrder: 1,
+    ...extra,
+  };
+}
+
+function dep(
+  id: string,
+  predecessorId: string,
+  successorId: string,
+  type: Dependency['type'],
+  lagDays = 0,
+): Dependency {
+  return { id, projectId: 'p1', predecessorId, successorId, type, lagDays };
+}
+
+function runPair(
+  durA: number,
+  durB: number,
+  type: Dependency['type'],
+  lagDays: number,
+  calendars: WorkCalendar[] = [MENA_CAL],
+) {
+  const result = computeSchedule({
+    project: BASE_PROJECT,
+    calendars,
+    wbsNodes: [{ id: 'wbs-1', projectId: 'p1', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false }],
+    activities: [act('a', durA, { sortOrder: 1 }), act('b', durB, { sortOrder: 2 })],
+    dependencies: [dep('d1', 'a', 'b', type, lagDays)],
+    resources: [],
+    assignments: [],
+    exchangeRates: USD_RATE,
+  });
+  if (!result.ok) throw new Error(result.error.message);
+  return result;
+}
+
+describe('CPM Engine — All 4 Dependency Types with Lag and Lead', () => {
+  it('computes FS with 0 lag, positive lag, and negative lead accurately (skipping Fri-Sat)', () => {
+    // A: 5d starting Sun Jan 4 -> Sun..Thu (Jan 4 .. Jan 8)
+    const fs0 = runPair(5, 3, 'FS', 0);
+    expect(fs0.activities['a']?.earlyStart).toBe('2026-01-04');
+    expect(fs0.activities['a']?.earlyFinish).toBe('2026-01-08');
+    expect(fs0.activities['b']?.earlyStart).toBe('2026-01-11'); // Sun
+    expect(fs0.activities['b']?.earlyFinish).toBe('2026-01-13'); // Tue
+    expect(fs0.projectDurationDays).toBe(8);
+    expect(fs0.activities['a']?.totalFloat).toBe(0);
+    expect(fs0.activities['b']?.totalFloat).toBe(0);
+
+    // FS +2 lag: gap of Sun 11, Mon 12 -> B starts Tue Jan 13 .. Thu Jan 15
+    const fsPos = runPair(5, 3, 'FS', 2);
+    expect(fsPos.activities['b']?.earlyStart).toBe('2026-01-13');
+    expect(fsPos.activities['b']?.earlyFinish).toBe('2026-01-15');
+    expect(fsPos.activities['a']?.totalFloat).toBe(0);
+    expect(fsPos.activities['a']?.freeFloat).toBe(0);
+
+    // FS -2 lead: overlaps Wed 7, Thu 8 -> B starts Wed Jan 7 .. Sun Jan 11 (skips Fri-Sat)
+    const fsNeg = runPair(5, 3, 'FS', -2);
+    expect(fsNeg.activities['b']?.earlyStart).toBe('2026-01-07');
+    expect(fsNeg.activities['b']?.earlyFinish).toBe('2026-01-11');
+    expect(fsNeg.projectDurationDays).toBe(6);
+    expect(fsNeg.activities['a']?.totalFloat).toBe(0);
+  });
+
+  it('computes SS with 0 lag, positive lag, and negative lead accurately', () => {
+    // A: Sun Jan 4 .. Thu Jan 8 (5d)
+    const ss0 = runPair(5, 3, 'SS', 0);
+    expect(ss0.activities['b']?.earlyStart).toBe('2026-01-04');
+    expect(ss0.activities['b']?.earlyFinish).toBe('2026-01-06');
+    expect(ss0.activities['b']?.totalFloat).toBe(2);
+
+    // SS +2: B starts Tue Jan 6 .. Thu Jan 8
+    const ssPos = runPair(5, 3, 'SS', 2);
+    expect(ssPos.activities['b']?.earlyStart).toBe('2026-01-06');
+    expect(ssPos.activities['b']?.earlyFinish).toBe('2026-01-08');
+    expect(ssPos.activities['a']?.totalFloat).toBe(0);
+    expect(ssPos.activities['b']?.totalFloat).toBe(0);
+
+    // SS +4: B starts Thu Jan 8, works Thu 8, Sun 11, Mon 12
+    const ssPush = runPair(5, 3, 'SS', 4);
+    expect(ssPush.activities['b']?.earlyStart).toBe('2026-01-08');
+    expect(ssPush.activities['b']?.earlyFinish).toBe('2026-01-12');
+    // A drives B via SS +4, so A has 0 TF
+    expect(ssPush.activities['a']?.totalFloat).toBe(0);
+  });
+
+  it('computes FF with 0 lag, positive lag, and negative lead accurately', () => {
+    // A: Sun Jan 4 .. Thu Jan 8 (5d); B: 3d
+    const ff0 = runPair(5, 3, 'FF', 0);
+    expect(ff0.activities['b']?.earlyStart).toBe('2026-01-06'); // Tue
+    expect(ff0.activities['b']?.earlyFinish).toBe('2026-01-08'); // Thu
+    expect(ff0.activities['a']?.totalFloat).toBe(0);
+    expect(ff0.activities['b']?.totalFloat).toBe(0);
+
+    // FF +2: B finishes 2 working days after A -> Mon Jan 12 (works Wed 7, Thu 8? No: Thu 8, Sun 11, Mon 12!)
+    const ffPos = runPair(5, 3, 'FF', 2);
+    expect(ffPos.activities['b']?.earlyFinish).toBe('2026-01-12');
+    expect(ffPos.activities['b']?.earlyStart).toBe('2026-01-08');
+    expect(ffPos.activities['a']?.totalFloat).toBe(0);
+
+    // FF -2 (lead): B finishes Tue Jan 6 (2 working days before Thu Jan 8 finish)
+    const ffNeg = runPair(5, 3, 'FF', -2);
+    expect(ffNeg.activities['b']?.earlyStart).toBe('2026-01-04');
+    expect(ffNeg.activities['b']?.earlyFinish).toBe('2026-01-06');
+  });
+
+  it('computes SF with positive lag and negative lead accurately', () => {
+    // A starts Sun Jan 4 (5d); B (3d) SF +5 -> B finishes Thu Jan 8 -> B starts Tue Jan 6
+    const sfPos = runPair(5, 3, 'SF', 5);
+    expect(sfPos.activities['b']?.earlyStart).toBe('2026-01-06');
+    expect(sfPos.activities['b']?.earlyFinish).toBe('2026-01-08');
+    expect(sfPos.activities['a']?.totalFloat).toBe(0);
+    expect(sfPos.activities['b']?.totalFloat).toBe(0);
+
+    // SF +7 -> B finishes Mon Jan 12 (works Thu 8, Sun 11, Mon 12)
+    const sfPush = runPair(5, 3, 'SF', 7);
+    expect(sfPush.activities['b']?.earlyStart).toBe('2026-01-08');
+    expect(sfPush.activities['b']?.earlyFinish).toBe('2026-01-12');
+    expect(sfPush.projectDurationDays).toBe(7);
+
+    // SF +2 clamps at Project Start on forward pass (B needs 3d, can't start before Jan 4)
+    const sfLead = runPair(5, 3, 'SF', 2);
+    expect(sfLead.activities['b']?.earlyStart).toBe('2026-01-04');
+    expect(sfLead.activities['b']?.earlyFinish).toBe('2026-01-06');
+  });
+});
+
+describe('CPM Engine — Multi-Path Network & Exact ES/EF/LS/LF/TF/FF', () => {
+  it('computes exact textbook ES/EF/LS/LF/TF/FF and Critical Path', () => {
+    /*
+     * Network (all FS 0, Sun-Thu calendar starting 2026-01-04):
+     *   A (4d) -> B (6d) -> E (3d)    [Path 1: 4+6+3 = 13d -> CRITICAL]
+     *   A (4d) -> C (3d) -> D (2d) -> E (3d) [Path 2: 4+3+2+3 = 12d -> TF=1]
+     *   A (4d) -> F (2d) -> E (3d)    [Path 3: 4+2+3 = 9d -> TF=4, FF=4]
+     *
+     * Notice C has TF=1, FF=0 (because D follows C immediately with no slack),
+     * while D has TF=1, FF=1 (because E waits for B).
+     */
+    const activities: Activity[] = [
+      act('a', 4, { sortOrder: 1 }),
+      act('b', 6, { sortOrder: 2 }),
+      act('c', 3, { sortOrder: 3 }),
+      act('d', 2, { sortOrder: 4 }),
+      act('e', 3, { sortOrder: 5 }),
+      act('f', 2, { sortOrder: 6 }),
+    ];
+    const dependencies: Dependency[] = [
+      dep('ab', 'a', 'b', 'FS', 0),
+      dep('be', 'b', 'e', 'FS', 0),
+      dep('ac', 'a', 'c', 'FS', 0),
+      dep('cd', 'c', 'd', 'FS', 0),
+      dep('de', 'd', 'e', 'FS', 0),
+      dep('af', 'a', 'f', 'FS', 0),
+      dep('fe', 'f', 'e', 'FS', 0),
+    ];
+
+    const res = computeSchedule({
+      project: BASE_PROJECT,
+      calendars: [MENA_CAL],
+      wbsNodes: [{ id: 'wbs-1', projectId: 'p1', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false }],
+      activities,
+      dependencies,
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.projectDurationDays).toBe(13);
+    expect(res.criticalActivityIds.sort()).toEqual(['a', 'b', 'e']);
+
+    // A: Sun 4 .. Wed 7 (4d), TF=0, FF=0
+    expect(res.activities['a']?.earlyStart).toBe('2026-01-04');
+    expect(res.activities['a']?.earlyFinish).toBe('2026-01-07');
+    expect(res.activities['a']?.totalFloat).toBe(0);
+    expect(res.activities['a']?.freeFloat).toBe(0);
+
+    // B: Thu 8, Sun 11..Thu 15 (6d), TF=0, FF=0
+    expect(res.activities['b']?.earlyStart).toBe('2026-01-08');
+    expect(res.activities['b']?.earlyFinish).toBe('2026-01-15');
+    expect(res.activities['b']?.lateStart).toBe('2026-01-08');
+    expect(res.activities['b']?.lateFinish).toBe('2026-01-15');
+    expect(res.activities['b']?.totalFloat).toBe(0);
+    expect(res.activities['b']?.freeFloat).toBe(0);
+
+    // C: Thu 8, Sun 11, Mon 12 (3d), TF=1, FF=0
+    expect(res.activities['c']?.earlyStart).toBe('2026-01-08');
+    expect(res.activities['c']?.earlyFinish).toBe('2026-01-12');
+    expect(res.activities['c']?.lateStart).toBe('2026-01-11');
+    expect(res.activities['c']?.lateFinish).toBe('2026-01-13');
+    expect(res.activities['c']?.totalFloat).toBe(1);
+    expect(res.activities['c']?.freeFloat).toBe(0);
+
+    // D: Tue 13, Wed 14 (2d), TF=1, FF=1
+    expect(res.activities['d']?.earlyStart).toBe('2026-01-13');
+    expect(res.activities['d']?.earlyFinish).toBe('2026-01-14');
+    expect(res.activities['d']?.totalFloat).toBe(1);
+    expect(res.activities['d']?.freeFloat).toBe(1);
+
+    // F: Thu 8, Sun 11 (2d), TF=4, FF=4
+    expect(res.activities['f']?.totalFloat).toBe(4);
+    expect(res.activities['f']?.freeFloat).toBe(4);
+
+    // E: Sun 18, Mon 19, Tue 20 (3d), TF=0, FF=0
+    expect(res.activities['e']?.earlyStart).toBe('2026-01-18');
+    expect(res.activities['e']?.earlyFinish).toBe('2026-01-20');
+    expect(res.activities['e']?.totalFloat).toBe(0);
+    expect(res.activities['e']?.isCritical).toBe(true);
+
+    // Driving links
+    expect(res.dependencies['be']?.isDriving).toBe(true);
+    expect(res.dependencies['de']?.isDriving).toBe(false);
+    expect(res.dependencies['fe']?.isDriving).toBe(false);
+  });
+
+  it('skips holidays inside CPM scheduling accurately', () => {
+    const calWithHoliday: WorkCalendar = {
+      ...MENA_CAL,
+      holidays: [{ date: '2026-01-07', name: 'Holiday', nameAr: 'إجازة' }],
+    };
+    const res = runPair(5, 2, 'FS', 0, [calWithHoliday]);
+    // A: Sun 4, Mon 5, Tue 6, [Wed 7 off], Thu 8, [Fri-Sat off], Sun 11 -> 5 working days
+    expect(res.activities['a']?.earlyFinish).toBe('2026-01-11');
+    // B: Mon 12, Tue 13
+    expect(res.activities['b']?.earlyStart).toBe('2026-01-12');
+    expect(res.activities['b']?.earlyFinish).toBe('2026-01-13');
+    expect(res.projectDurationDays).toBe(7);
+  });
+
+  it('handles mixed calendars (6-day site calendar feeding into 5-day MENA calendar)', () => {
+    const res = computeSchedule({
+      project: BASE_PROJECT,
+      calendars: [MENA_CAL, SITE_6DAY_CAL],
+      wbsNodes: [{ id: 'wbs-1', projectId: 'p1', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false }],
+      activities: [
+        act('a', 5, { calendarId: 'cal-6d', sortOrder: 1 }), // Sun 4..Thu 8 (next working day Sat 10)
+        act('b', 2, { calendarId: 'cal-mena', sortOrder: 2 }), // Cannot work Sat 10, starts Sun 11..Mon 12
+      ],
+      dependencies: [dep('d1', 'a', 'b', 'FS', 0)],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.activities['a']?.earlyFinish).toBe('2026-01-08');
+    expect(res.activities['b']?.earlyStart).toBe('2026-01-11');
+    // Task A can slip into Saturday Jan 10 without delaying B on Sunday Jan 11 -> +1 day float!
+    expect(res.activities['a']?.totalFloat).toBe(1);
+    expect(res.activities['b']?.totalFloat).toBe(0);
+  });
+});
+
+describe('CPM Engine — Circular Dependency Detection', () => {
+  it('rejects self-loop dependencies', () => {
+    const activities = [act('a', 5, { activityCode: 'A1010' })];
+    const err = validateNewDependency(activities, [], dep('self', 'a', 'a', 'FS'));
+    expect(err).not.toBeNull();
+    expect(err?.cycleActivityCodes).toEqual(['A1010', 'A1010']);
+    expect(err?.message).toContain('A1010 → A1010');
+  });
+
+  it('rejects multi-node circular dependency and reports exact cycle path', () => {
+    const activities = [
+      act('a', 3, { activityCode: 'A1010' }),
+      act('b', 4, { activityCode: 'A1020' }),
+      act('c', 2, { activityCode: 'A1030' }),
+      act('d', 5, { activityCode: 'A1040' }),
+    ];
+    const existing = [
+      dep('1', 'a', 'b', 'FS'),
+      dep('2', 'b', 'c', 'FS'),
+      dep('3', 'a', 'd', 'FS'),
+    ];
+    expect(detectCycle(activities, existing)).toBeNull();
+
+    const err = validateNewDependency(activities, existing, dep('4', 'c', 'a', 'FS'));
+    expect(err).not.toBeNull();
+    expect(err?.cycleActivityCodes).toEqual(['A1010', 'A1020', 'A1030', 'A1010']);
+
+    const sched = computeSchedule({
+      project: BASE_PROJECT,
+      calendars: [MENA_CAL],
+      wbsNodes: [],
+      activities,
+      dependencies: [...existing, dep('4', 'c', 'a', 'FS')],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(sched.ok).toBe(false);
+    if (!sched.ok) {
+      expect(sched.error.message).toContain('A1010');
+      expect(sched.error.message).toContain('A1030');
+    }
+  });
+});
+
+describe('CPM Engine — WBS Multi-Level Rollup & Seed Project', () => {
+  it('rolls up nested WBS dates, duration, weighted % complete, and multi-currency costs', () => {
+    const wbsNodes: WBSNode[] = [
+      { id: 'root', projectId: 'p1', parentId: null, code: '1', name: 'Project', nameAr: 'المشروع', sortOrder: 1, isCollapsed: false },
+      { id: 'child', projectId: 'p1', parentId: 'root', code: '1.1', name: 'Subphase', nameAr: 'مرحلة فرعية', sortOrder: 2, isCollapsed: false },
+    ];
+    const activities: Activity[] = [
+      act('a', 5, { wbsId: 'child', fixedCost: 1000, fixedCostCurrency: 'USD', physicalPercentComplete: 100, durationPercentComplete: 100, actualFixedCost: 1000, sortOrder: 1 }),
+      act('b', 5, { wbsId: 'child', fixedCost: 1000, fixedCostCurrency: 'EUR', physicalPercentComplete: 0, durationPercentComplete: 0, sortOrder: 2 }), // 1100 USD
+    ];
+    const res = computeSchedule({
+      project: BASE_PROJECT,
+      calendars: [MENA_CAL],
+      wbsNodes,
+      activities,
+      dependencies: [dep('ab', 'a', 'b', 'FS', 0)],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const rootRollup = res.wbsRollups['root']!;
+    expect(rootRollup.durationDays).toBe(10);
+    expect(rootRollup.plannedCostBase).toBeCloseTo(2100, 2);
+    expect(rootRollup.actualCostBase).toBeCloseTo(1000, 2);
+    expect(rootRollup.durationPercentComplete).toBeCloseTo(50, 2);
+    // Cost-weighted physical %: (1000 * 100 + 1100 * 0) / 2100 = 47.619%
+    expect(rootRollup.physicalPercentComplete).toBeCloseTo((1000 / 2100) * 100, 2);
+    expect(rootRollup.isCritical).toBe(true);
+  });
+
+  it('schedules the complete Commercial Building seed project with zero cycles', () => {
+    const seed = buildSeedProjectBundle();
+    const res = computeSchedule({
+      project: seed.project,
+      calendars: seed.calendars,
+      wbsNodes: seed.wbsNodes,
+      activities: seed.activities,
+      dependencies: seed.dependencies,
+      resources: seed.resources,
+      assignments: seed.assignments,
+      exchangeRates: seed.exchangeRates,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.projectStart).toBe('2026-01-04');
+    expect(res.projectDurationDays).toBeGreaterThan(100);
+    expect(res.criticalActivityIds.length).toBeGreaterThan(10);
+    // Project Handover milestone finishes at project finish and sits on the Critical Path
+    expect(res.activities['act-7030']?.isCritical).toBe(true);
+    expect(res.activities['act-7030']?.earlyFinish).toBe(res.projectFinish);
+    // Superstructure tasks sit on the Critical Path
+    expect(res.activities['act-3020']?.isCritical).toBe(true);
+    // Upstream 5-day tasks feeding 6-day excavation exhibit genuine multi-calendar +1d float
+    expect(res.activities['act-1000']?.totalFloat).toBe(1);
+
+    // Every WBS phase rolled up costs and valid date ranges
+    let totalCost = 0;
+    for (const wbs of seed.wbsNodes) {
+      const r = res.wbsRollups[wbs.id]!;
+      expect(r.activityCount).toBeGreaterThan(0);
+      expect(r.durationDays).toBeGreaterThan(0);
+      totalCost += r.plannedCostBase;
+    }
+    expect(totalCost).toBeGreaterThan(500_000);
+  });
+});
