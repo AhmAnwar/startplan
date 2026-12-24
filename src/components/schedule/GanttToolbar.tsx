@@ -1,10 +1,12 @@
 import {
+  Columns3,
   Diamond,
   Flame,
   FolderPlus,
   GitCommitHorizontal,
   GitFork,
   Plus,
+  Printer,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -39,6 +41,8 @@ export function GanttToolbar({
     toggleShowLinks,
     showDataDate,
     toggleShowDataDate,
+    setColumnChooserOpen,
+    setPrintModalOpen,
   } = useUIStore();
   const { schedule } = useProjectStore();
   const isAr = locale === 'ar';
@@ -207,6 +211,28 @@ export function GanttToolbar({
           className="h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-[11px] font-medium text-text-secondary cursor-pointer hidden lg:inline-flex items-center"
         >
           {isAr ? 'ملاءمة' : 'Fit'}
+        </button>
+
+        <div className="h-4 w-px bg-app-border mx-1" />
+
+        <button
+          type="button"
+          data-testid="open-columns-btn"
+          onClick={() => setColumnChooserOpen(true)}
+          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-[11px] font-semibold text-text-primary cursor-pointer transition-colors"
+        >
+          <Columns3 className="h-3.5 w-3.5" />
+          <span>{isAr ? 'الأعمدة' : 'Columns'}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="open-print-btn"
+          onClick={() => setPrintModalOpen(true)}
+          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-brand/40 bg-brand-soft hover:bg-brand hover:text-white text-[11px] font-semibold text-brand cursor-pointer transition-colors"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          <span>{isAr ? 'طباعة / PDF' : 'Print / PDF'}</span>
         </button>
       </div>
     </div>

@@ -13,6 +13,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
+import type { PrintPreset } from '@/types/print';
 
 export const APP_SETTING_KEYS = {
   locale: 'ui.locale',
@@ -210,4 +211,25 @@ export async function saveExchangeRatesBulk(rates: ExchangeRate[]): Promise<void
 export async function hasAnyProject(): Promise<boolean> {
   const count = await db.projects.count();
   return count > 0;
+}
+
+export async function listPrintPresets(): Promise<PrintPreset[]> {
+  return db.printPresets.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function savePrintPreset(preset: PrintPreset): Promise<void> {
+  await db.printPresets.put(preset);
+}
+
+export async function deletePrintPreset(presetId: string): Promise<void> {
+  await db.printPresets.delete(presetId);
+}
+
+export async function replacePrintPresets(presets: PrintPreset[]): Promise<void> {
+  await db.transaction('rw', [db.printPresets], async () => {
+    await db.printPresets.clear();
+    if (presets.length > 0) {
+      await db.printPresets.bulkPut(presets);
+    }
+  });
 }

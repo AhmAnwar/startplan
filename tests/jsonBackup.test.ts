@@ -7,11 +7,13 @@ import {
   parseAndValidateJsonBackup,
   serializeJsonBackup,
 } from '@/engine/exporters/jsonBackup';
+import { createDefaultPrintPreset } from '@/engine/exporters/ganttPdfLayout';
 
-describe('JSON Backup & Restore (v1 backward compatibility + v2 full round-trip)', () => {
-  it('round-trips a full v2 ProjectBundle envelope preserving delayEvents and maxUnitsPerDay', () => {
+describe('JSON Backup & Restore (v1/v2 backward compatibility + v3 full round-trip)', () => {
+  it('round-trips a full v3 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, and printPresets', () => {
     const seed = buildSeedProjectBundle();
-    const json = serializeJsonBackup([seed]);
+    const preset = { ...createDefaultPrintPreset('en'), id: 'p-test-1', name: 'Company A3' };
+    const json = serializeJsonBackup([seed], [preset]);
     const parsed = parseAndValidateJsonBackup(json);
 
     expect(parsed.ok).toBe(true);
@@ -19,8 +21,10 @@ describe('JSON Backup & Restore (v1 backward compatibility + v2 full round-trip)
 
     expect(parsed.envelope.app).toBe(BACKUP_APP_ID);
     expect(parsed.envelope.schemaVersion).toBe(BACKUP_SCHEMA_VERSION);
-    expect(BACKUP_SCHEMA_VERSION).toBe(2);
+    expect(BACKUP_SCHEMA_VERSION).toBe(3);
     expect(parsed.envelope.projects.length).toBe(1);
+    expect(parsed.envelope.printPresets?.length).toBe(1);
+    expect(parsed.envelope.printPresets?.[0]?.name).toBe('Company A3');
 
     const restored = parsed.envelope.projects[0]!;
     expect(restored.project.code).toBe(seed.project.code);
@@ -65,6 +69,21 @@ describe('JSON Backup & Restore (v1 backward compatibility + v2 full round-trip)
     const restored = parsed.envelope.projects[0]!;
     expect(restored.delayEvents).toEqual([]);
     expect(restored.activities[0]?.priority).toBe(0);
+    expect(parsed.envelope.printPresets).toEqual([]);
+  });
+
+  it('restores legacy v2 JSON backups cleanly with empty printPresets', () => {
+    const seed = buildSeedProjectBundle();
+    const v2Json = JSON.stringify({
+      app: 'StartPlan',
+      schemaVersion: 2,
+      exportedAt: '2026-12-24T00:00:00.000Z',
+      projects: [{ ...seed, delayEvents: [] }],
+    });
+    const parsed = parseAndValidateJsonBackup(v2Json);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.envelope.printPresets).toEqual([]);
   });
 
   it('rejects corrupted JSON, wrong app identifier, wrong schemaVersion, or missing calendars', () => {

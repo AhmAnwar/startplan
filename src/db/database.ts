@@ -14,6 +14,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { PrintPreset } from '@/types/print';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
 
 export class StartPlanDB extends Dexie {
@@ -29,6 +30,7 @@ export class StartPlanDB extends Dexie {
   baselineActivities!: EntityTable<BaselineActivitySnapshot, 'id'>;
   baselineAssignments!: EntityTable<BaselineAssignmentSnapshot, 'id'>;
   delayEvents!: EntityTable<DelayEvent, 'id'>;
+  printPresets!: EntityTable<PrintPreset, 'id'>;
   appSettings!: EntityTable<AppSetting, 'key'>;
 
   constructor() {
@@ -83,6 +85,24 @@ export class StartPlanDB extends Dexie {
             if (a.priority === undefined) a.priority = 0;
           });
       });
+
+    this.version(3).stores({
+      projects: 'id, code, updatedAt',
+      calendars: 'id, projectId, isDefault',
+      wbsNodes: 'id, projectId, parentId, [projectId+sortOrder], code',
+      activities: 'id, projectId, wbsId, activityCode, calendarId, [projectId+sortOrder]',
+      dependencies:
+        'id, projectId, predecessorId, successorId, [projectId+predecessorId], [projectId+successorId]',
+      resources: 'id, projectId, code, type',
+      assignments: 'id, projectId, activityId, resourceId, [projectId+activityId]',
+      exchangeRates: 'id, projectId, &[projectId+currencyCode]',
+      baselines: 'id, projectId, isActive, createdAt',
+      baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
+      baselineAssignments: 'id, baselineId, assignmentId, activityId',
+      delayEvents: 'id, projectId, category, status, startDate',
+      printPresets: 'id, name, updatedAt',
+      appSettings: 'key',
+    });
   }
 }
 

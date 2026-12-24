@@ -12,6 +12,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from './domain';
+import type { PrintPreset } from './print';
 
 export interface ProjectBundle {
   project: Project;
@@ -30,9 +31,10 @@ export interface ProjectBundle {
 
 export interface JsonBackupEnvelope {
   app: 'StartPlan';
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   exportedAt: string;
   projects: ProjectBundle[];
+  printPresets?: PrintPreset[];
 }
 
 export interface ImportDiagnostic {

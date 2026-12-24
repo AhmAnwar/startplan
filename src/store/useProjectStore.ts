@@ -16,7 +16,9 @@ import {
   APP_SETTING_KEYS,
   getSetting,
   listProjects,
+  listPrintPresets,
   loadProjectBundle,
+  replacePrintPresets,
   saveActivitiesBulk,
   saveAssignmentsBulk,
   saveCalendarsBulk,
@@ -37,6 +39,7 @@ import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
+import type { PrintPreset } from '@/types/print';
 
 interface ProjectState {
   loading: boolean;
@@ -83,7 +86,7 @@ interface ProjectState {
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
   exportBackupJson: () => Promise<string>;
-  restoreBackupProjects: (projects: ProjectBundle[]) => Promise<void>;
+  restoreBackupProjects: (projects: ProjectBundle[], printPresets?: PrintPreset[]) => Promise<void>;
 
   // Phase 3: WBS, Activity, Dependency mutations
   toggleWbsCollapse: (wbsId: string) => Promise<void>;
@@ -1005,10 +1008,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const cur = get().getProjectBundle();
       if (cur) bundles.push(cur);
     }
-    return serializeJsonBackup(bundles);
+    const presets = await listPrintPresets();
+    return serializeJsonBackup(bundles, presets);
   },
 
-  restoreBackupProjects: async (projects) => {
+  restoreBackupProjects: async (projects, printPresets) => {
     await db.transaction(
       'rw',
       [
@@ -1045,6 +1049,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     for (const b of projects) {
       await saveProjectBundle(b);
+    }
+    if (printPresets !== undefined) {
+      await replacePrintPresets(printPresets);
     }
     const primary = projects[0]!;
     await setSetting(APP_SETTING_KEYS.activeProjectId, primary.project.id);

@@ -2,6 +2,37 @@ import { create } from 'zustand';
 import type { ActiveView, GanttZoom, Locale, ThemeMode } from '@/types/domain';
 import { applyDocumentDirection, applyThemeMode } from '@/i18n';
 import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository';
+import {
+  WBS_COLUMN_MAP,
+  buildColumnConfigFromPreset,
+  getDefaultColumnConfig,
+  normalizeColumnConfig,
+  type WbsColumnId,
+  type WbsColumnPresetId,
+  type WbsColumnState,
+} from '@/engine/columnDefs';
+
+const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
+
+function loadPersistedColumns(): WbsColumnState[] {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(WBS_COLUMNS_STORAGE_KEY) : null;
+    if (!raw) return getDefaultColumnConfig();
+    return normalizeColumnConfig(JSON.parse(raw));
+  } catch {
+    return getDefaultColumnConfig();
+  }
+}
+
+function persistColumns(config: WbsColumnState[]): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(WBS_COLUMNS_STORAGE_KEY, JSON.stringify(config));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface UIState {
   locale: Locale;
@@ -14,6 +45,9 @@ interface UIState {
   showDataDate: boolean;
   selectedActivityId: string | null;
   inspectorActivityId: string | null;
+  columnChooserOpen: boolean;
+  printModalOpen: boolean;
+  columnConfig: WbsColumnState[];
   shortcutsOpen: boolean;
   resetConfirmOpen: boolean;
   toast: { id: number; message: string; kind: 'info' | 'success' | 'error' } | null;
@@ -31,6 +65,12 @@ interface UIState {
   toggleShowDataDate: () => void;
   setSelectedActivityId: (id: string | null) => void;
   setInspectorActivityId: (id: string | null) => void;
+  setColumnChooserOpen: (open: boolean) => void;
+  setPrintModalOpen: (open: boolean) => void;
+  setColumnConfig: (config: WbsColumnState[]) => void;
+  applyColumnPreset: (presetId: WbsColumnPresetId) => void;
+  resetColumnConfig: () => void;
+  resizeColumn: (colId: WbsColumnId, width: number) => void;
   setShortcutsOpen: (open: boolean) => void;
   setResetConfirmOpen: (open: boolean) => void;
   showToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
@@ -50,6 +90,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   showDataDate: true,
   selectedActivityId: null,
   inspectorActivityId: null,
+  columnChooserOpen: false,
+  printModalOpen: false,
+  columnConfig: loadPersistedColumns(),
   shortcutsOpen: false,
   resetConfirmOpen: false,
   toast: null,
@@ -94,6 +137,30 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleShowDataDate: () => set((s) => ({ showDataDate: !s.showDataDate })),
   setSelectedActivityId: (selectedActivityId) => set({ selectedActivityId }),
   setInspectorActivityId: (inspectorActivityId) => set({ inspectorActivityId }),
+  setColumnChooserOpen: (columnChooserOpen) => set({ columnChooserOpen }),
+  setPrintModalOpen: (printModalOpen) => set({ printModalOpen }),
+  setColumnConfig: (next) => {
+    const normalized = normalizeColumnConfig(next);
+    persistColumns(normalized);
+    set({ columnConfig: normalized });
+  },
+  applyColumnPreset: (presetId) => {
+    const next = buildColumnConfigFromPreset(presetId);
+    persistColumns(next);
+    set({ columnConfig: next });
+  },
+  resetColumnConfig: () => {
+    const next = getDefaultColumnConfig();
+    persistColumns(next);
+    set({ columnConfig: next });
+  },
+  resizeColumn: (colId, width) => {
+    const def = WBS_COLUMN_MAP[colId];
+    const clamped = Math.max(def.minWidth, Math.min(520, Math.round(width)));
+    const next = get().columnConfig.map((c) => (c.id === colId ? { ...c, width: clamped } : c));
+    persistColumns(next);
+    set({ columnConfig: next });
+  },
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setResetConfirmOpen: (resetConfirmOpen) => set({ resetConfirmOpen }),
 

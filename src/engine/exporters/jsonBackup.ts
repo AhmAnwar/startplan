@@ -4,11 +4,15 @@
  */
 
 import type { JsonBackupEnvelope, ProjectBundle } from '@/types/io';
+import type { PrintPreset } from '@/types/print';
 
 export const BACKUP_APP_ID = 'StartPlan' as const;
-export const BACKUP_SCHEMA_VERSION = 2 as const;
+export const BACKUP_SCHEMA_VERSION = 3 as const;
 
-export function serializeJsonBackup(projects: ProjectBundle[]): string {
+export function serializeJsonBackup(
+  projects: ProjectBundle[],
+  printPresets: PrintPreset[] = [],
+): string {
   const envelope: JsonBackupEnvelope = {
     app: BACKUP_APP_ID,
     schemaVersion: BACKUP_SCHEMA_VERSION,
@@ -17,6 +21,7 @@ export function serializeJsonBackup(projects: ProjectBundle[]): string {
       ...b,
       delayEvents: b.delayEvents ?? [],
     })),
+    printPresets,
   };
   return JSON.stringify(envelope, null, 2);
 }
@@ -54,14 +59,21 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
     return { ok: false, error: `Unsupported backup source (expected app="${BACKUP_APP_ID}").` };
   }
   const version = parsed['schemaVersion'];
-  if (version !== 1 && version !== 2) {
+  if (version !== 1 && version !== 2 && version !== 3) {
     return {
       ok: false,
-      error: `Unsupported schemaVersion "${String(version)}" (expected 1 or 2).`,
+      error: `Unsupported schemaVersion "${String(version)}" (expected 1, 2, or 3).`,
     };
   }
   if (typeof parsed['exportedAt'] !== 'string') {
     return { ok: false, error: 'Missing or invalid exportedAt timestamp.' };
+  }
+
+  if (parsed['printPresets'] !== undefined && !isArray(parsed['printPresets'])) {
+    return { ok: false, error: 'Invalid "printPresets" field (expected an array).' };
+  }
+  if (parsed['printPresets'] === undefined) {
+    parsed['printPresets'] = [];
   }
 
   const projects = parsed['projects'];
@@ -109,8 +121,11 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
       return { ok: false, error: `Project bundle #${i + 1} must contain at least one WorkCalendar.` };
     }
 
-    if (version === 2 && !isArray(bundle['delayEvents'])) {
-      return { ok: false, error: `Project bundle #${i + 1} is missing array "delayEvents" for schema v2.` };
+    if ((version === 2 || version === 3) && !isArray(bundle['delayEvents'])) {
+      return {
+        ok: false,
+        error: `Project bundle #${i + 1} is missing array "delayEvents" for schema v${version}.`,
+      };
     }
 
     // Backward-compatible migration for v1 backups

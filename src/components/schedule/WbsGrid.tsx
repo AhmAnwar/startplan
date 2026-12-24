@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -8,6 +8,15 @@ import {
   Link2,
   Trash2,
 } from 'lucide-react';
+import {
+  WBS_COLUMN_MAP,
+  buildColumnFormatContext,
+  formatActivityCell,
+  formatWbsCell,
+  getVisibleColumns,
+  type CellTone,
+  type WbsColumnId,
+} from '@/engine/columnDefs';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { HEADER_HEIGHT, ROW_HEIGHT, type ScheduleRow } from './scheduleRows';
@@ -20,12 +29,26 @@ interface WbsGridProps {
   onHoverId: (id: string | null) => void;
 }
 
+const ACTIONS_COL_WIDTH = 56;
+
 export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: WbsGridProps) {
-  const { locale, selectedActivityId, setSelectedActivityId, setInspectorActivityId, showToast } =
-    useUIStore();
   const {
+    locale,
+    selectedActivityId,
+    setSelectedActivityId,
+    setInspectorActivityId,
+    columnConfig,
+    resizeColumn,
+    showToast,
+  } = useUIStore();
+  const {
+    project,
+    calendars,
+    wbsNodes,
     activities,
     dependencies,
+    baselineActivities,
+    schedule,
     toggleWbsCollapse,
     updateActivity,
     updateWbsNode,
@@ -38,23 +61,50 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
 
   const [editingCell, setEditingCell] = useState<{
     id: string;
-    field: 'name' | 'duration' | 'percent';
+    field: 'name' | 'duration' | 'percent' | 'priority';
   } | null>(null);
   const [draftValue, setDraftValue] = useState('');
 
-  const codeById = new Map(activities.map((a) => [a.id, a.activityCode]));
-  const predsBySucc = new Map<string, string[]>();
-  for (const d of dependencies) {
-    const code = codeById.get(d.predecessorId);
-    if (!code) continue;
-    const lagStr = d.lagDays === 0 ? '' : d.lagDays > 0 ? `+${d.lagDays}` : `${d.lagDays}`;
-    const label = `${code}${d.type !== 'FS' || lagStr ? `:${d.type}${lagStr}` : ''}`;
-    const list = predsBySucc.get(d.successorId);
-    if (list) list.push(label);
-    else predsBySucc.set(d.successorId, [label]);
-  }
+  const visibleCols = useMemo(() => getVisibleColumns(columnConfig), [columnConfig]);
 
-  const startEdit = (id: string, field: 'name' | 'duration' | 'percent', initial: string) => {
+  const totalWidth = useMemo(
+    () => visibleCols.reduce((sum, c) => sum + c.width, 0) + ACTIONS_COL_WIDTH,
+    [visibleCols],
+  );
+
+  const fmtCtx = useMemo(
+    () =>
+      buildColumnFormatContext({
+        locale,
+        baseCurrency: project?.baseCurrency ?? 'USD',
+        defaultCalendarId: project?.defaultCalendarId ?? calendars[0]?.id ?? '',
+        calendars,
+        wbsNodes,
+        activities,
+        dependencies,
+        baselineActivities,
+        activeBaselineId: project?.activeBaselineId ?? null,
+        scheduledActivities: schedule?.ok ? schedule.activities : {},
+      }),
+    [
+      locale,
+      project?.baseCurrency,
+      project?.defaultCalendarId,
+      project?.activeBaselineId,
+      calendars,
+      wbsNodes,
+      activities,
+      dependencies,
+      baselineActivities,
+      schedule,
+    ],
+  );
+
+  const startEdit = (
+    id: string,
+    field: 'name' | 'duration' | 'percent' | 'priority',
+    initial: string,
+  ) => {
     setEditingCell({ id, field });
     setDraftValue(initial);
   };
@@ -88,6 +138,11 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
             physicalPercentComplete: Math.max(0, Math.min(100, Math.round(parsed))),
           });
         }
+      } else if (field === 'priority') {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          await updateActivity(row.id, { priority: Math.round(parsed) });
+        }
       }
     }
   };
@@ -110,7 +165,43 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
     }
   };
 
+  const startResizeColumn = (e: React.PointerEvent, colId: WbsColumnId, initialWidth: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const onMove = (ev: PointerEvent) => {
+      const delta = isAr ? startX - ev.clientX : ev.clientX - startX;
+      resizeColumn(colId, initialWidth + delta);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const CollapseChevron = isAr ? ChevronLeft : ChevronRight;
+
+  const toneClass = (tone: CellTone, isVariance?: boolean): string => {
+    if (tone === 'critical') return 'text-critical font-semibold';
+    if (tone === 'negative')
+      return isVariance
+        ? 'text-critical bg-critical-soft/50 font-semibold'
+        : 'text-critical font-semibold';
+    if (tone === 'positive')
+      return isVariance
+        ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 font-semibold'
+        : 'text-emerald-600 dark:text-emerald-400 font-semibold';
+    if (tone === 'muted') return 'text-text-muted';
+    return 'text-text-primary';
+  };
+
+  const alignClass = (align: 'left' | 'center' | 'right'): string => {
+    if (align === 'center') return 'justify-center text-center';
+    if (align === 'right') return 'justify-end text-end';
+    return 'justify-start text-start';
+  };
 
   return (
     <div
@@ -119,37 +210,37 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
       className="h-full overflow-auto bg-app-surface select-none"
       data-testid="wbs-grid"
     >
-      <div className="min-w-[680px]">
+      <div style={{ width: totalWidth, minWidth: '100%' }}>
         {/* Sticky Header locked to HEADER_HEIGHT (56px) */}
         <div
           style={{ height: HEADER_HEIGHT }}
           className="sticky top-0 z-20 flex items-center border-b border-app-border-strong bg-app-surface-alt text-[11px] font-bold text-text-muted uppercase tracking-wide"
         >
-          <div className="w-[74px] shrink-0 px-2 border-e border-app-border">
-            {isAr ? 'الرمز' : 'ID'}
-          </div>
-          <div className="flex-1 min-w-[200px] px-2 border-e border-app-border">
-            {isAr ? 'هيكل تجزئة العمل / النشاط' : 'WBS / Activity Name'}
-          </div>
-          <div className="w-[54px] shrink-0 px-1.5 text-center border-e border-app-border">
-            {isAr ? 'المدة' : 'Dur'}
-          </div>
-          <div className="w-[82px] shrink-0 px-1.5 text-center border-e border-app-border">
-            {isAr ? 'البداية' : 'Start'}
-          </div>
-          <div className="w-[82px] shrink-0 px-1.5 text-center border-e border-app-border">
-            {isAr ? 'النهاية' : 'Finish'}
-          </div>
-          <div className="w-[46px] shrink-0 px-1 text-center border-e border-app-border" title={isAr ? 'السماح الكلي' : 'Total Float'}>
-            {isAr ? 'سماح' : 'TF'}
-          </div>
-          <div className="w-[48px] shrink-0 px-1 text-center border-e border-app-border">
-            %
-          </div>
-          <div className="w-[80px] shrink-0 px-1.5 text-center border-e border-app-border">
-            {isAr ? 'السابق' : 'Preds'}
-          </div>
-          <div className="w-[56px] shrink-0 px-1 text-center">
+          {visibleCols.map((col) => {
+            const def = WBS_COLUMN_MAP[col.id];
+            return (
+              <div
+                key={col.id}
+                data-testid={`col-header-${col.id}`}
+                style={{ width: col.width }}
+                title={isAr ? def.labelAr : def.labelEn}
+                className={`relative shrink-0 px-1.5 border-e border-app-border h-full flex items-center ${alignClass(
+                  def.align,
+                )}`}
+              >
+                <span className="truncate">{isAr ? def.shortLabelAr : def.shortLabelEn}</span>
+                {/* Resize Handle */}
+                <div
+                  onPointerDown={(e) => startResizeColumn(e, col.id, col.width)}
+                  className="absolute top-0 bottom-0 end-0 w-1.5 cursor-col-resize hover:bg-brand/60 transition-colors"
+                />
+              </div>
+            );
+          })}
+          <div
+            style={{ width: ACTIONS_COL_WIDTH }}
+            className="shrink-0 px-1 h-full flex items-center justify-center"
+          >
             {isAr ? 'أدوات' : 'Act'}
           </div>
         </div>
@@ -162,7 +253,6 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
             const indentPx = row.depth * 14;
 
             if (row.kind === 'wbs') {
-              const r = row.rollup;
               return (
                 <div
                   key={row.id}
@@ -173,68 +263,76 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                     isHovered ? 'bg-brand-soft/90' : 'bg-brand-soft/55'
                   } text-text-primary`}
                 >
-                  <div className="w-[74px] shrink-0 px-2 font-mono text-[11px] truncate border-e border-app-border/60 h-full flex items-center">
-                    {row.wbs.code}
-                  </div>
-                  <div
-                    className="flex-1 min-w-[200px] px-2 border-e border-app-border/60 h-full flex items-center gap-1 overflow-hidden"
-                    style={{ paddingInlineStart: `${8 + indentPx}px` }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void toggleWbsCollapse(row.id)}
-                      className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-brand/15 cursor-pointer"
-                    >
-                      {row.wbs.isCollapsed ? (
-                        <CollapseChevron className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    {editingCell?.id === row.id && editingCell.field === 'name' ? (
-                      <input
-                        autoFocus
-                        value={draftValue}
-                        onChange={(e) => setDraftValue(e.target.value)}
-                        onBlur={() => void commitEdit(row)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void commitEdit(row);
-                          if (e.key === 'Escape') setEditingCell(null);
-                        }}
-                        className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs font-semibold focus:outline-none"
-                      />
-                    ) : (
-                      <span
-                        onDoubleClick={() =>
-                          startEdit(row.id, 'name', isAr ? row.wbs.nameAr : row.wbs.name)
-                        }
-                        className="truncate cursor-text"
-                        title={isAr ? row.wbs.nameAr : row.wbs.name}
+                  {visibleCols.map((col) => {
+                    const def = WBS_COLUMN_MAP[col.id];
+                    const cell = formatWbsCell(col.id, row.wbs, row.rollup, fmtCtx);
+
+                    if (col.id === 'name') {
+                      return (
+                        <div
+                          key={col.id}
+                          style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                          className="shrink-0 px-2 border-e border-app-border/60 h-full flex items-center gap-1 overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void toggleWbsCollapse(row.id)}
+                            className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-brand/15 cursor-pointer"
+                          >
+                            {row.wbs.isCollapsed ? (
+                              <CollapseChevron className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          {editingCell?.id === row.id && editingCell.field === 'name' ? (
+                            <input
+                              autoFocus
+                              value={draftValue}
+                              onChange={(e) => setDraftValue(e.target.value)}
+                              onBlur={() => void commitEdit(row)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void commitEdit(row);
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs font-semibold focus:outline-none"
+                            />
+                          ) : (
+                            <span
+                              onDoubleClick={() =>
+                                startEdit(row.id, 'name', isAr ? row.wbs.nameAr : row.wbs.name)
+                              }
+                              className="truncate cursor-text"
+                              title={cell.text}
+                            >
+                              {cell.text}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={col.id}
+                        style={{ width: col.width }}
+                        title={cell.text}
+                        className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
+                          def.align,
+                        )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${toneClass(
+                          cell.tone,
+                          def.isVariance,
+                        )}`}
                       >
-                        {isAr ? row.wbs.nameAr : row.wbs.name}
-                      </span>
-                    )}
-                  </div>
-                  <div className="w-[54px] shrink-0 px-1.5 text-center font-mono text-[11px] tabular-nums border-e border-app-border/60 h-full flex items-center justify-center">
-                    {r?.durationDays ?? 0}
-                    {isAr ? 'ي' : 'd'}
-                  </div>
-                  <div className="w-[82px] shrink-0 px-1 text-center font-mono text-[10px] tabular-nums text-text-secondary border-e border-app-border/60 h-full flex items-center justify-center">
-                    {r?.earlyStart ?? '—'}
-                  </div>
-                  <div className="w-[82px] shrink-0 px-1 text-center font-mono text-[10px] tabular-nums text-text-secondary border-e border-app-border/60 h-full flex items-center justify-center">
-                    {r?.earlyFinish ?? '—'}
-                  </div>
-                  <div className="w-[46px] shrink-0 px-1 text-center font-mono text-[11px] tabular-nums border-e border-app-border/60 h-full flex items-center justify-center">
-                    <span className={r?.isCritical ? 'text-critical' : 'text-text-muted'}>
-                      {r?.totalFloat ?? 0}
-                    </span>
-                  </div>
-                  <div className="w-[48px] shrink-0 px-1 text-center font-mono text-[11px] tabular-nums border-e border-app-border/60 h-full flex items-center justify-center">
-                    {Math.round(r?.physicalPercentComplete ?? 0)}%
-                  </div>
-                  <div className="w-[80px] shrink-0 px-1 border-e border-app-border/60 h-full" />
-                  <div className="w-[56px] shrink-0 px-1 flex items-center justify-center gap-0.5 h-full">
+                        <span className="truncate">{cell.text}</span>
+                      </div>
+                    );
+                  })}
+
+                  <div
+                    style={{ width: ACTIONS_COL_WIDTH }}
+                    className="shrink-0 px-1 flex items-center justify-center gap-0.5 h-full"
+                  >
                     <button
                       type="button"
                       onClick={() => void outdentWbsNode(row.id)}
@@ -267,7 +365,6 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
             // Activity / Milestone Row
             const act = row.activity;
             const s = row.scheduled;
-            const preds = predsBySucc.get(act.id)?.join(', ') ?? '';
             const isCrit = s?.isCritical ?? false;
 
             return (
@@ -286,147 +383,146 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                       : 'bg-app-surface'
                 }`}
               >
-                <div
-                  className={`w-[74px] shrink-0 px-2 font-mono text-[11px] font-semibold truncate border-e border-app-border h-full flex items-center ${
-                    isCrit ? 'text-critical' : 'text-text-primary'
-                  }`}
-                >
-                  {act.activityCode}
-                </div>
+                {visibleCols.map((col) => {
+                  const def = WBS_COLUMN_MAP[col.id];
+                  const cell = formatActivityCell(col.id, act, s, fmtCtx);
 
-                {/* Activity Name (Double click inline edit) */}
-                <div
-                  className="flex-1 min-w-[200px] px-2 border-e border-app-border h-full flex items-center gap-1.5 overflow-hidden"
-                  style={{ paddingInlineStart: `${8 + indentPx}px` }}
-                >
-                  {act.nodeType === 'milestone' && (
-                    <span
-                      className={`inline-block text-[10px] shrink-0 ${
-                        isCrit ? 'text-critical' : 'text-amber-500'
-                      }`}
-                    >
-                      ◆
-                    </span>
-                  )}
-                  {editingCell?.id === act.id && editingCell.field === 'name' ? (
-                    <input
-                      autoFocus
-                      value={draftValue}
-                      onChange={(e) => setDraftValue(e.target.value)}
-                      onBlur={() => void commitEdit(row)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitEdit(row);
-                        if (e.key === 'Escape') setEditingCell(null);
-                      }}
-                      className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs focus:outline-none"
-                    />
-                  ) : (
-                    <span
-                      onDoubleClick={() =>
-                        startEdit(act.id, 'name', isAr ? act.nameAr : act.name)
-                      }
-                      className="truncate text-text-secondary"
-                      title={isAr ? act.nameAr : act.name}
-                    >
-                      {isAr ? act.nameAr : act.name}
-                    </span>
-                  )}
-                </div>
-
-                {/* Inline Editable Duration */}
-                <div
-                  className="w-[54px] shrink-0 px-1 text-center font-mono text-[11px] tabular-nums border-e border-app-border h-full flex items-center justify-center"
-                  data-testid={`dur-${act.activityCode}`}
-                  onDoubleClick={() =>
-                    startEdit(act.id, 'duration', String(act.durationDays))
+                  // Inline-editable Name
+                  if (col.id === 'name') {
+                    return (
+                      <div
+                        key={col.id}
+                        style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                        className="shrink-0 px-2 border-e border-app-border h-full flex items-center gap-1.5 overflow-hidden"
+                      >
+                        {act.nodeType === 'milestone' && (
+                          <span
+                            className={`inline-block text-[10px] shrink-0 ${
+                              isCrit ? 'text-critical' : 'text-amber-500'
+                            }`}
+                          >
+                            ◆
+                          </span>
+                        )}
+                        {editingCell?.id === act.id && editingCell.field === 'name' ? (
+                          <input
+                            autoFocus
+                            value={draftValue}
+                            onChange={(e) => setDraftValue(e.target.value)}
+                            onBlur={() => void commitEdit(row)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void commitEdit(row);
+                              if (e.key === 'Escape') setEditingCell(null);
+                            }}
+                            className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs focus:outline-none"
+                          />
+                        ) : (
+                          <span
+                            onDoubleClick={() =>
+                              startEdit(act.id, 'name', isAr ? act.nameAr : act.name)
+                            }
+                            className="truncate text-text-secondary"
+                            title={cell.text}
+                          >
+                            {cell.text}
+                          </span>
+                        )}
+                      </div>
+                    );
                   }
-                  onClick={(e) => {
-                    if (e.detail === 2) {
-                      startEdit(act.id, 'duration', String(act.durationDays));
-                    }
-                  }}
-                >
-                  {editingCell?.id === act.id && editingCell.field === 'duration' ? (
-                    <input
-                      autoFocus
-                      type="number"
-                      min={0}
-                      data-testid={`dur-input-${act.activityCode}`}
-                      value={draftValue}
-                      onChange={(e) => setDraftValue(e.target.value)}
-                      onBlur={() => void commitEdit(row)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitEdit(row);
-                        if (e.key === 'Escape') setEditingCell(null);
-                      }}
-                      className="w-full h-6 px-1 text-center rounded border border-brand bg-app-surface text-[11px] font-mono focus:outline-none"
-                    />
-                  ) : (
-                    <span className="text-text-primary hover:text-brand underline decoration-dotted decoration-app-border-strong underline-offset-2">
-                      {act.durationDays}
-                      {isAr ? 'ي' : 'd'}
-                    </span>
-                  )}
-                </div>
 
-                <div
-                  data-testid={`start-${act.activityCode}`}
-                  className="w-[82px] shrink-0 px-1 text-center font-mono text-[10px] tabular-nums text-text-secondary border-e border-app-border h-full flex items-center justify-center"
-                >
-                  {s?.earlyStart ?? '—'}
-                </div>
+                  // Inline-editable numeric fields
+                  const editableField = def.editable;
+                  if (editableField && editableField !== 'name') {
+                    const initialVal =
+                      editableField === 'duration'
+                        ? String(act.durationDays)
+                        : editableField === 'percent'
+                          ? String(act.physicalPercentComplete)
+                          : String(act.priority ?? 0);
+                    const isEditing =
+                      editingCell?.id === act.id && editingCell.field === editableField;
 
-                <div
-                  data-testid={`finish-${act.activityCode}`}
-                  className="w-[82px] shrink-0 px-1 text-center font-mono text-[10px] tabular-nums text-text-secondary border-e border-app-border h-full flex items-center justify-center"
-                >
-                  {s?.earlyFinish ?? '—'}
-                </div>
-
-                <div
-                  data-testid={`tf-${act.activityCode}`}
-                  className={`w-[46px] shrink-0 px-1 text-center font-mono text-[11px] font-semibold tabular-nums border-e border-app-border h-full flex items-center justify-center ${
-                    isCrit ? 'text-critical bg-critical-soft/60' : 'text-text-muted'
-                  }`}
-                >
-                  {s?.totalFloat ?? 0}
-                </div>
-
-                {/* Inline Editable Physical % */}
-                <div
-                  className="w-[48px] shrink-0 px-1 text-center font-mono text-[11px] tabular-nums border-e border-app-border h-full flex items-center justify-center"
-                  onDoubleClick={() =>
-                    startEdit(act.id, 'percent', String(act.physicalPercentComplete))
+                    return (
+                      <div
+                        key={col.id}
+                        style={{ width: col.width }}
+                        data-testid={
+                          editableField === 'duration' ? `dur-${act.activityCode}` : undefined
+                        }
+                        onDoubleClick={() => startEdit(act.id, editableField, initialVal)}
+                        className={`shrink-0 px-1 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
+                          def.align,
+                        )} font-mono text-[11px] tabular-nums`}
+                      >
+                        {isEditing ? (
+                          <input
+                            autoFocus
+                            type="number"
+                            min={editableField === 'priority' ? undefined : 0}
+                            max={editableField === 'percent' ? 100 : undefined}
+                            data-testid={
+                              editableField === 'duration'
+                                ? `dur-input-${act.activityCode}`
+                                : undefined
+                            }
+                            value={draftValue}
+                            onChange={(e) => setDraftValue(e.target.value)}
+                            onBlur={() => void commitEdit(row)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void commitEdit(row);
+                              if (e.key === 'Escape') setEditingCell(null);
+                            }}
+                            className="w-full h-6 px-1 text-center rounded border border-brand bg-app-surface text-[11px] font-mono focus:outline-none"
+                          />
+                        ) : (
+                          <span className="truncate hover:text-brand underline decoration-dotted decoration-app-border-strong underline-offset-2">
+                            {cell.text}
+                          </span>
+                        )}
+                      </div>
+                    );
                   }
-                >
-                  {editingCell?.id === act.id && editingCell.field === 'percent' ? (
-                    <input
-                      autoFocus
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={draftValue}
-                      onChange={(e) => setDraftValue(e.target.value)}
-                      onBlur={() => void commitEdit(row)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitEdit(row);
-                        if (e.key === 'Escape') setEditingCell(null);
-                      }}
-                      className="w-full h-6 px-0.5 text-center rounded border border-brand bg-app-surface text-[11px] font-mono focus:outline-none"
-                    />
-                  ) : (
-                    <span>{act.physicalPercentComplete}%</span>
-                  )}
-                </div>
+
+                  // Read-only formatted cell
+                  const testId =
+                    col.id === 'start'
+                      ? `start-${act.activityCode}`
+                      : col.id === 'finish'
+                        ? `finish-${act.activityCode}`
+                        : col.id === 'totalFloat'
+                          ? `tf-${act.activityCode}`
+                          : col.id === 'finishVariance'
+                            ? `fvar-${act.activityCode}`
+                            : col.id === 'baselineStart'
+                              ? `bls-${act.activityCode}`
+                              : col.id === 'baselineFinish'
+                                ? `blf-${act.activityCode}`
+                                : undefined;
+
+                  return (
+                    <div
+                      key={col.id}
+                      style={{ width: col.width }}
+                      data-testid={testId}
+                      title={cell.text}
+                      className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
+                        def.align,
+                      )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${
+                        col.id === 'totalFloat' && isCrit
+                          ? 'text-critical bg-critical-soft/60 font-semibold'
+                          : toneClass(cell.tone, def.isVariance)
+                      } ${col.id === 'activityCode' ? 'font-semibold' : ''}`}
+                    >
+                      <span className="truncate">{cell.text}</span>
+                    </div>
+                  );
+                })}
 
                 <div
-                  className="w-[80px] shrink-0 px-1.5 font-mono text-[10px] text-text-muted truncate border-e border-app-border h-full flex items-center"
-                  title={preds}
+                  style={{ width: ACTIONS_COL_WIDTH }}
+                  className="shrink-0 px-1 flex items-center justify-center gap-1 h-full"
                 >
-                  {preds || '—'}
-                </div>
-
-                <div className="w-[56px] shrink-0 px-1 flex items-center justify-center gap-1 h-full">
                   <button
                     type="button"
                     data-testid={`inspect-${act.activityCode}`}

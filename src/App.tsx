@@ -25,6 +25,8 @@ export function App() {
     setShortcutsOpen,
     setResetConfirmOpen,
     setInspectorActivityId,
+    setColumnChooserOpen,
+    setPrintModalOpen,
     showToast,
     initPreferences,
   } = useUIStore();
@@ -49,6 +51,8 @@ export function App() {
 
       if (e.key === 'Escape') {
         setInspectorActivityId(null);
+        setColumnChooserOpen(false);
+        setPrintModalOpen(false);
         setShortcutsOpen(false);
         setResetConfirmOpen(false);
         return;
@@ -80,7 +84,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId]);
+  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen]);
 
   if (!initialized || loading) {
     return (

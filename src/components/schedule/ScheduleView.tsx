@@ -2,7 +2,9 @@ import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import { ColumnChooserModal } from './ColumnChooserModal';
 import { GanttChart } from './GanttChart';
+import { GanttPrintModal } from './GanttPrintModal';
 import { GanttToolbar } from './GanttToolbar';
 import { TaskInspectorModal } from './TaskInspectorModal';
 import { WbsGrid } from './WbsGrid';
@@ -169,6 +171,8 @@ export function ScheduleView() {
       </div>
 
       <TaskInspectorModal />
+      <ColumnChooserModal />
+      <GanttPrintModal rows={rows} />
     </div>
   );
 }
