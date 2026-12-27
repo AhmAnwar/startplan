@@ -10,6 +10,8 @@ import {
 import { STEP_TEMPLATES } from '@/engine/stepTemplates';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { CurveSparkline } from '@/components/resources/CurveSparkline';
+import { CalendarEngine } from '@/engine/calendar';
+import { formatDateWithTime } from '@/engine/dateFormat';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { getDictionary } from '@/i18n';
@@ -17,7 +19,7 @@ import type { ConstraintType, DependencyType, NodeType, ResourceCurveId } from '
 import type { ActivityStep } from '@/types/steps';
 
 export function TaskInspectorModal() {
-  const { locale, inspectorActivityId, setInspectorActivityId, showToast } = useUIStore();
+  const { locale, inspectorActivityId, setInspectorActivityId, timeDisplayMode, showToast } = useUIStore();
   const t = getDictionary(locale);
   const {
     project,
@@ -783,40 +785,48 @@ export function TaskInspectorModal() {
           </div>
 
           {/* Computed CPM Summary Strip */}
-          {scheduled && (
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-[11px] p-2.5 rounded-lg bg-app-surface-alt border border-app-border font-mono tabular-nums">
-              <div>
-                <div className="text-text-muted">ES</div>
-                <div className="font-semibold text-text-primary">{scheduled.earlyStart}</div>
-              </div>
-              <div>
-                <div className="text-text-muted">EF</div>
-                <div className="font-semibold text-text-primary">{scheduled.earlyFinish}</div>
-              </div>
-              <div>
-                <div className="text-text-muted">LS</div>
-                <div className="font-semibold text-text-secondary">{scheduled.lateStart}</div>
-              </div>
-              <div>
-                <div className="text-text-muted">LF</div>
-                <div className="font-semibold text-text-secondary">{scheduled.lateFinish}</div>
-              </div>
-              <div>
-                <div className="text-text-muted">TF</div>
-                <div
-                  className={`font-bold ${
-                    scheduled.isCritical ? 'text-critical' : 'text-text-primary'
-                  }`}
-                >
-                  {scheduled.totalFloat}d
+          {scheduled && (() => {
+            const actCalObj =
+              calendars.find((c) => c.id === (activity.calendarId ?? project?.defaultCalendarId)) ??
+              calendars[0];
+            const actCalEng = actCalObj ? new CalendarEngine(actCalObj) : undefined;
+            const fmtD = (iso: string, role: 'start' | 'finish') =>
+              formatDateWithTime(iso, role, timeDisplayMode, actCalEng);
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center text-[11px] p-2.5 rounded-lg bg-app-surface-alt border border-app-border font-mono tabular-nums">
+                <div>
+                  <div className="text-text-muted">ES</div>
+                  <div className="font-semibold text-text-primary text-[10.5px]">{fmtD(scheduled.earlyStart, 'start')}</div>
+                </div>
+                <div>
+                  <div className="text-text-muted">EF</div>
+                  <div className="font-semibold text-text-primary text-[10.5px]">{fmtD(scheduled.earlyFinish, 'finish')}</div>
+                </div>
+                <div>
+                  <div className="text-text-muted">LS</div>
+                  <div className="font-semibold text-text-secondary text-[10.5px]">{fmtD(scheduled.lateStart, 'start')}</div>
+                </div>
+                <div>
+                  <div className="text-text-muted">LF</div>
+                  <div className="font-semibold text-text-secondary text-[10.5px]">{fmtD(scheduled.lateFinish, 'finish')}</div>
+                </div>
+                <div>
+                  <div className="text-text-muted">TF</div>
+                  <div
+                    className={`font-bold ${
+                      scheduled.isCritical ? 'text-critical' : 'text-text-primary'
+                    }`}
+                  >
+                    {scheduled.totalFloat}d
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted">FF</div>
+                  <div className="font-semibold text-text-primary">{scheduled.freeFloat}d</div>
                 </div>
               </div>
-              <div>
-                <div className="text-text-muted">FF</div>
-                <div className="font-semibold text-text-primary">{scheduled.freeFloat}d</div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Predecessors Editor */}
           <div className="space-y-2.5">

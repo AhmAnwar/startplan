@@ -96,6 +96,15 @@ interface ProjectState {
   deleteExchangeRate: (currencyCode: string) => Promise<{ ok: boolean; reason?: string }>;
   changeBaseCurrency: (newBaseCurrency: string) => Promise<void>;
   createBaseline: (name: string, nameAr: string, description?: string) => Promise<Baseline | null>;
+  importBaselineSnapshot: (
+    baseline: Baseline,
+    snapshots: BaselineActivitySnapshot[],
+    setActive: boolean,
+  ) => Promise<void>;
+  applyGlobalChangeCommit: (
+    nextActivities: Activity[],
+    nextAssignments: ResourceAssignment[],
+  ) => Promise<void>;
   renameBaseline: (baselineId: string, name: string, nameAr: string) => Promise<void>;
   setActiveBaseline: (baselineId: string | null) => Promise<void>;
   deleteBaseline: (baselineId: string) => Promise<void>;
@@ -940,6 +949,53 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (snapshots.length) await db.baselineActivities.bulkPut(snapshots);
     });
     return bl;
+  },
+
+  importBaselineSnapshot: async (baseline, snapshots, setActive) => {
+    const state = get();
+    if (!state.project) return;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const blRecord: Baseline = { ...baseline, isActive: setActive };
+    const nextBaselines = state.baselines
+      .map((b) => (setActive ? { ...b, isActive: false } : b))
+      .concat(blRecord);
+    const nextSnapshots = [...state.baselineActivities, ...snapshots];
+    const nextProject = setActive
+      ? { ...state.project, activeBaselineId: blRecord.id, updatedAt: new Date().toISOString() }
+      : state.project;
+
+    set({
+      project: nextProject,
+      baselines: nextBaselines,
+      baselineActivities: nextSnapshots,
+    });
+    await db.transaction('rw', [db.projects, db.baselines, db.baselineActivities], async () => {
+      if (setActive) await db.projects.put(nextProject);
+      await db.baselines.bulkPut(nextBaselines);
+      if (snapshots.length) await db.baselineActivities.bulkPut(snapshots);
+    });
+  },
+
+  applyGlobalChangeCommit: async (nextActivities, nextAssignments) => {
+    const state = get();
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const schedule = runCpmFromState({
+      ...state,
+      activities: nextActivities,
+      assignments: nextAssignments,
+    });
+    set({
+      activities: nextActivities,
+      assignments: nextAssignments,
+      schedule,
+    });
+    await db.transaction('rw', [db.activities, db.assignments], async () => {
+      if (nextActivities.length) await db.activities.bulkPut(nextActivities);
+      if (nextAssignments.length) await db.assignments.bulkPut(nextAssignments);
+    });
   },
 
   renameBaseline: async (baselineId, name, nameAr) => {

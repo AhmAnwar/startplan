@@ -49,6 +49,7 @@ export function WbsGrid({
     columnConfig,
     resizeColumn,
     toggleGroupCollapse,
+    timeDisplayMode,
     showToast,
   } = useUIStore();
   const {
@@ -114,6 +115,7 @@ export function WbsGrid({
         scheduledActivities: schedule?.ok ? schedule.activities : {},
         codeValues: activityCodeValues,
         activityFloatPaths,
+        timeDisplayMode,
       }),
     [
       locale,
@@ -128,6 +130,7 @@ export function WbsGrid({
       activityCodeValues,
       schedule,
       activityFloatPaths,
+      timeDisplayMode,
     ],
   );
 

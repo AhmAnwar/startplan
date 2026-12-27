@@ -9,6 +9,7 @@ import { ColumnChooserModal } from './ColumnChooserModal';
 import { GanttChart } from './GanttChart';
 import { GanttPrintModal } from './GanttPrintModal';
 import { GanttToolbar } from './GanttToolbar';
+import { GlobalChangeModal } from './GlobalChangeModal';
 import { GroupSortFilterModal } from './GroupSortFilterModal';
 import { TaskInspectorModal } from './TaskInspectorModal';
 import { WbsGrid } from './WbsGrid';
@@ -255,6 +256,7 @@ export function ScheduleView() {
       <GanttPrintModal rows={rows} />
       <ActivityCodesModal />
       <GroupSortFilterModal />
+      <GlobalChangeModal />
     </div>
   );
 }

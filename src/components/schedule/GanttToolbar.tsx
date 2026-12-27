@@ -20,6 +20,7 @@ import {
   Table2,
   Tags,
   Trash2,
+  Wand2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
 import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore, type ScheduleViewMode } from '@/store/useUIStore';
+import type { TimeDisplayMode } from '@/engine/dateFormat';
 import { getDictionary } from '@/i18n';
 import type { ScheduleLayout } from '@/types/codes';
 import type { GanttZoom, ScheduleLogicMode } from '@/types/domain';
@@ -90,6 +92,9 @@ export function GanttToolbar({
     setFloatPathBasis,
     scheduleViewMode,
     setScheduleViewMode,
+    timeDisplayMode,
+    setTimeDisplayMode,
+    setGlobalChangeOpen,
     setCollapsedGroupIds,
     showToast,
   } = useUIStore();
@@ -547,6 +552,34 @@ export function GanttToolbar({
           <Tags className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">{isAr ? 'الأكواد' : 'Codes'}</span>
         </button>
+
+        {/* P6 Global Change */}
+        <button
+          type="button"
+          data-testid="open-global-change-btn"
+          onClick={() => setGlobalChangeOpen(true)}
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-[11px] font-semibold text-text-primary cursor-pointer transition-colors"
+        >
+          <Wand2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{isAr ? 'تعديل شامل' : 'Global Change'}</span>
+        </button>
+
+        {/* Date/Time Display Mode */}
+        <select
+          data-testid="time-display-select"
+          value={timeDisplayMode}
+          onChange={(e) => setTimeDisplayMode(e.target.value as TimeDisplayMode)}
+          title={isAr ? 'إظهار الوقت داخل التواريخ' : 'Show / Hide Time in Dates'}
+          className={`h-7 px-1.5 rounded-md border text-[10.5px] font-semibold cursor-pointer focus:outline-none ${
+            timeDisplayMode !== 'hidden'
+              ? 'border-brand bg-brand-soft text-brand'
+              : 'border-app-border bg-app-surface-alt text-text-primary'
+          }`}
+        >
+          <option value="hidden">{isAr ? 'التاريخ فقط' : 'Date Only'}</option>
+          <option value="24h">{isAr ? '24 ساعة' : '24h'}</option>
+          <option value="12h">{isAr ? '12 ساعة' : '12h'}</option>
+        </select>
 
         {/* P6 Group / Sort / Filter */}
         <button

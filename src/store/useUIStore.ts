@@ -10,6 +10,7 @@ import {
 } from '@/types/codes';
 import type { TcpiBasis } from '@/types/evm';
 import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
+import type { TimeDisplayMode } from '@/engine/dateFormat';
 import { applyDocumentDirection, applyThemeMode } from '@/i18n';
 import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository';
 import {
@@ -25,8 +26,22 @@ import {
 const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
 const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
 const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
+const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
+
+function loadPersistedTimeDisplayMode(): TimeDisplayMode {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(TIME_DISPLAY_MODE_STORAGE_KEY)
+        : null;
+    if (raw === '24h' || raw === '12h' || raw === 'hidden') return raw;
+    return 'hidden';
+  } catch {
+    return 'hidden';
+  }
+}
 
 function loadPersistedScheduleViewMode(): ScheduleViewMode {
   try {
@@ -91,6 +106,8 @@ interface UIState {
   filterConfig: FilterConfig;
   collapsedGroupIds: string[];
   scheduleViewMode: ScheduleViewMode;
+  timeDisplayMode: TimeDisplayMode;
+  globalChangeOpen: boolean;
   activeLayoutId: string | null;
   dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
@@ -127,6 +144,8 @@ interface UIState {
   toggleGroupCollapse: (groupId: string) => void;
   setCollapsedGroupIds: (ids: string[]) => void;
   setScheduleViewMode: (mode: ScheduleViewMode) => void;
+  setTimeDisplayMode: (mode: TimeDisplayMode) => void;
+  setGlobalChangeOpen: (open: boolean) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
   setDcmaTab: (tab: 'dcma' | 'oos') => void;
@@ -162,6 +181,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   filterConfig: createDefaultFilterConfig(),
   collapsedGroupIds: [],
   scheduleViewMode: loadPersistedScheduleViewMode(),
+  timeDisplayMode: loadPersistedTimeDisplayMode(),
+  globalChangeOpen: false,
   activeLayoutId: null,
   dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
@@ -235,6 +256,17 @@ export const useUIStore = create<UIState>((set, get) => ({
     }
     set({ scheduleViewMode });
   },
+  setTimeDisplayMode: (timeDisplayMode) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(TIME_DISPLAY_MODE_STORAGE_KEY, timeDisplayMode);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    set({ timeDisplayMode });
+  },
+  setGlobalChangeOpen: (globalChangeOpen) => set({ globalChangeOpen }),
   applyScheduleLayout: (layout) => {
     const visibleSet = new Set(layout.visibleColumns);
     const ordered: WbsColumnState[] = [];

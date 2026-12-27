@@ -15,6 +15,7 @@ import type {
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ScheduledActivity, WBSRollup } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
+import { formatDateWithTime, type TimeDisplayMode } from './dateFormat';
 import { parseISODate } from './dateUtils';
 
 export type WbsColumnId =
@@ -393,6 +394,7 @@ export interface ColumnFormatContext {
   succsByPred: Map<string, string[]>;
   codeValueById: Map<string, ActivityCodeValue>;
   activityFloatPaths?: Record<string, number>;
+  timeDisplayMode?: TimeDisplayMode;
 }
 
 export function buildColumnFormatContext(params: {
@@ -408,6 +410,7 @@ export function buildColumnFormatContext(params: {
   scheduledActivities: Record<string, ScheduledActivity>;
   codeValues?: ActivityCodeValue[];
   activityFloatPaths?: Record<string, number>;
+  timeDisplayMode?: TimeDisplayMode;
 }): ColumnFormatContext {
   const calendarsById = new Map<string, WorkCalendar>();
   const calendarEnginesById = new Map<string, CalendarEngine>();
@@ -482,6 +485,8 @@ export function buildColumnFormatContext(params: {
     predsBySucc,
     succsByPred,
     codeValueById: new Map((params.codeValues ?? []).map((v) => [v.id, v])),
+    activityFloatPaths: params.activityFloatPaths,
+    timeDisplayMode: params.timeDisplayMode,
   };
 }
 
@@ -605,25 +610,25 @@ export function formatActivityCell(
       };
     }
     case 'start':
-      return { text: currentStart ?? '—', tone: 'neutral' };
+      return { text: formatDateWithTime(currentStart, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'neutral' };
     case 'finish':
-      return { text: currentFinish ?? '—', tone: 'neutral' };
+      return { text: formatDateWithTime(currentFinish, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'neutral' };
     case 'earlyStart':
-      return { text: scheduled?.earlyStart ?? '—', tone: 'neutral' };
+      return { text: formatDateWithTime(scheduled?.earlyStart, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'neutral' };
     case 'earlyFinish':
-      return { text: scheduled?.earlyFinish ?? '—', tone: 'neutral' };
+      return { text: formatDateWithTime(scheduled?.earlyFinish, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'neutral' };
     case 'lateStart':
-      return { text: scheduled?.lateStart ?? '—', tone: 'muted' };
+      return { text: formatDateWithTime(scheduled?.lateStart, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
     case 'lateFinish':
-      return { text: scheduled?.lateFinish ?? '—', tone: 'muted' };
+      return { text: formatDateWithTime(scheduled?.lateFinish, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
     case 'actualStart':
-      return { text: act.actualStart ?? '—', tone: act.actualStart ? 'positive' : 'muted' };
+      return { text: formatDateWithTime(act.actualStart, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: act.actualStart ? 'positive' : 'muted' };
     case 'actualFinish':
-      return { text: act.actualFinish ?? '—', tone: act.actualFinish ? 'positive' : 'muted' };
+      return { text: formatDateWithTime(act.actualFinish, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: act.actualFinish ? 'positive' : 'muted' };
     case 'baselineStart':
-      return { text: bl?.startDate ?? '—', tone: 'muted' };
+      return { text: formatDateWithTime(bl?.startDate, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
     case 'baselineFinish':
-      return { text: bl?.finishDate ?? '—', tone: 'muted' };
+      return { text: formatDateWithTime(bl?.finishDate, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
     case 'startVariance': {
       if (!bl || !currentStart) return { text: '—', tone: 'muted' };
       const blEpoch = parseISODate(bl.startDate);

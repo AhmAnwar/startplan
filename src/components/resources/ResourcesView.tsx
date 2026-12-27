@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Users, X } from 'lucide-react';
+import { BarChart3, Plus, Trash2, Users, X } from 'lucide-react';
 import { computeAssignmentCost, createRateMap, getRateToBase } from '@/engine/currency';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
@@ -7,6 +7,7 @@ import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { RateUnit, Resource, ResourceCurveId, ResourceType } from '@/types/domain';
 import { CurveSparkline } from './CurveSparkline';
+import { ResourceDiagramTab } from './ResourceDiagramTab';
 
 function fmtMoney(val: number, currency: string): string {
   return `${val.toLocaleString('en-US', { maximumFractionDigits: 0 })} ${currency}`;
@@ -28,6 +29,7 @@ export function ResourcesView() {
   } = useProjectStore();
   const isAr = locale === 'ar';
 
+  const [subTab, setSubTab] = useState<'sheet' | 'diagram'>('sheet');
   const [assignModalResId, setAssignModalResId] = useState<string | null>(null);
   const [newActId, setNewActId] = useState('');
   const [newPlannedUnits, setNewPlannedUnits] = useState(10);
@@ -166,7 +168,34 @@ export function ResourcesView() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-app-border bg-app-surface overflow-hidden h-8 text-xs">
+            <button
+              type="button"
+              data-testid="resources-subtab-sheet"
+              onClick={() => setSubTab('sheet')}
+              className={`h-full px-3 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'sheet' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>{isAr ? 'جدول الموارد' : 'Resource Sheet'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="resources-subtab-diagram"
+              onClick={() => setSubTab('diagram')}
+              className={`h-full px-3 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'diagram' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>{isAr ? 'مخطط الموارد' : 'Resource Diagram'}</span>
+            </button>
+          </div>
+
+          {subTab === 'sheet' && (
+            <>
           <div className="text-xs px-3 py-1.5 rounded-lg bg-app-surface border border-app-border font-mono tabular-nums">
             <span className="text-text-muted">{isAr ? 'المخطط:' : 'Planned:'} </span>
             <span className="font-bold text-text-primary">{fmtMoney(grandPlannedBase, base)}</span>
@@ -182,8 +211,15 @@ export function ResourcesView() {
             <Plus className="h-3.5 w-3.5" />
             <span>{isAr ? 'إضافة مورد' : 'Add Resource'}</span>
           </button>
+            </>
+          )}
         </div>
       </div>
+
+      {subTab === 'diagram' ? (
+        <ResourceDiagramTab />
+      ) : (
+        <>
 
       {/* Add Resource Form */}
       {showAddForm && (
@@ -478,6 +514,8 @@ export function ResourcesView() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
