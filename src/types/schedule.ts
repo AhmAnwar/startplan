@@ -16,6 +16,8 @@ export interface ScheduledActivity {
   totalFloat: number;
   freeFloat: number;
   isCritical: boolean;
+  /** True when an in-progress activity is held/waiting on an unfinished predecessor under Retained Logic */
+  waitingOnPred?: boolean;
   /** Costs normalized to project base currency */
   plannedCostBase: number;
   actualCostBase: number;

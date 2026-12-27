@@ -23,6 +23,8 @@ export type EVBasis = 'physical' | 'duration';
 
 export type LagCalendarMode = 'predecessor' | 'successor' | 'project';
 
+export type ScheduleLogicMode = 'retained_logic' | 'progress_override' | 'actual_dates';
+
 export type Locale = 'en' | 'ar';
 
 export type ThemeMode = 'light' | 'dark';
@@ -74,6 +76,8 @@ export interface Project {
   eacFormula: EACFormula;
   evBasis: EVBasis;
   lagCalendarMode: LagCalendarMode;
+  /** P6 progress calculation mode (defaults to 'retained_logic') */
+  scheduleLogicMode?: ScheduleLogicMode;
   createdAt: string;
   updatedAt: string;
 }

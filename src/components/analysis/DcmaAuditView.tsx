@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
+import { OutOfSequenceTab } from './OutOfSequenceTab';
 import {
   DEFAULT_DCMA_THRESHOLDS,
   normalizeDcmaThresholds,
@@ -79,7 +80,7 @@ const THRESHOLD_FIELDS: Array<{
 ];
 
 export function DcmaAuditView() {
-  const { locale, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } =
+  const { locale, dcmaTab, setDcmaTab, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } =
     useUIStore();
   const { project, schedule, baselines, getProjectBundle } = useProjectStore();
   const t = getDictionary(locale);
@@ -246,6 +247,38 @@ export function DcmaAuditView() {
         </div>
       </div>
 
+      {/* Sub-Tabs: DCMA 14-Point vs Out-of-Sequence & 3-Mode Logic Comparison */}
+      <div className="flex items-center gap-1 border-b border-app-border">
+        <button
+          type="button"
+          data-testid="dcma-subtab-dcma"
+          onClick={() => setDcmaTab('dcma')}
+          className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+            dcmaTab === 'dcma'
+              ? 'border-brand text-brand'
+              : 'border-transparent text-text-muted hover:text-text-primary'
+          }`}
+        >
+          {isAr ? 'فحص DCMA (14 معياراً)' : 'DCMA 14-Point'}
+        </button>
+        <button
+          type="button"
+          data-testid="dcma-subtab-oos"
+          onClick={() => setDcmaTab('oos')}
+          className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+            dcmaTab === 'oos'
+              ? 'border-brand text-brand'
+              : 'border-transparent text-text-muted hover:text-text-primary'
+          }`}
+        >
+          {isAr ? 'تعارضات التسلسل وأوضاع الجدولة (OOS)' : 'Out-of-Sequence & Logic Modes'}
+        </button>
+      </div>
+
+      {dcmaTab === 'oos' ? (
+        <OutOfSequenceTab />
+      ) : (
+        <>
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div
@@ -533,6 +566,8 @@ export function DcmaAuditView() {
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* Allows instant inline editing right from DCMA offending items */}
       <TaskInspectorModal />

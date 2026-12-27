@@ -21,6 +21,7 @@ import type {
   Project,
   Resource,
   ResourceAssignment,
+  ScheduleLogicMode,
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
@@ -45,6 +46,8 @@ export interface ComputeScheduleInput {
   assignments: ResourceAssignment[];
   exchangeRates: ExchangeRate[];
   criticalFloatThreshold?: number;
+  /** P6 progress logic mode (defaults to project.scheduleLogicMode ?? 'retained_logic') */
+  mode?: ScheduleLogicMode;
 }
 
 /**
@@ -272,13 +275,50 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projectCal;
 
   // 2. Forward Pass (half-open epoch intervals [es, ef))
+  // Supports all 3 P6 Schedule Logic Modes: retained_logic, progress_override, actual_dates
+  const logicMode: ScheduleLogicMode = input.mode ?? project.scheduleLogicMode ?? 'retained_logic';
+  const ddEpoch = project.dataDate ? parseISODate(project.dataDate) : projStartRaw;
   const esMap = new Map<string, number>();
   const efMap = new Map<string, number>();
+  const waitingOnPredMap = new Map<string, boolean>();
+
+  const computeRemainingDur = (act: Activity, origDur: number): number => {
+    if (act.nodeType === 'milestone') return 0;
+    if (act.actualFinish) return 0;
+    if (act.remainingDurationDays !== undefined) {
+      return Math.max(0, Math.round(act.remainingDurationDays));
+    }
+    return Math.max(0, Math.round(origDur * (1 - Math.min(100, Math.max(0, act.durationPercentComplete)) / 100)));
+  };
 
   for (const id of topoOrder) {
     const v = actMap.get(id)!;
     const vCal = getActCal(v);
     const dur = v.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(v.durationDays));
+    const isCompleted = Boolean(v.actualFinish);
+    const isInProgress = Boolean(v.actualStart) && !isCompleted;
+
+    // Actual Dates mode: hard-pin completed activities to recorded actual dates
+    if (logicMode === 'actual_dates' && isCompleted && v.actualFinish) {
+      const afDisplay = parseISODate(v.actualFinish);
+      const asDisplay = v.actualStart ? parseISODate(v.actualStart) : afDisplay;
+      const esPinned = vCal.snapForward(asDisplay);
+      const efPinned = dur > 0 ? vCal.snapForward(afDisplay + 1) : vCal.snapForward(afDisplay);
+      esMap.set(id, esPinned);
+      efMap.set(id, Math.max(esPinned, efPinned));
+      continue;
+    }
+
+    // Progress Override mode: completed activities keep actual finish without predecessor shifting
+    if (logicMode === 'progress_override' && isCompleted && v.actualFinish) {
+      const afDisplay = parseISODate(v.actualFinish);
+      const asDisplay = v.actualStart ? parseISODate(v.actualStart) : afDisplay;
+      const esPinned = vCal.snapForward(asDisplay);
+      const efPinned = dur > 0 ? vCal.snapForward(afDisplay + 1) : vCal.snapForward(afDisplay);
+      esMap.set(id, esPinned);
+      efMap.set(id, Math.max(esPinned, efPinned));
+      continue;
+    }
 
     let es = vCal.snapForward(projStartRaw);
 
@@ -288,41 +328,88 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       es = v.constraintType === 'MSO' ? cEpoch : Math.max(es, cEpoch);
     }
 
-    for (const edge of incoming.get(id) ?? []) {
-      const u = actMap.get(edge.predecessorId)!;
-      const uCal = getActCal(u);
-      const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
-      const uES = esMap.get(u.id)!;
-      const uEF = efMap.get(u.id)!;
-      const lag = Math.round(edge.lagDays);
+    let maxPredReq = -Infinity;
+    let hasUnsatisfiedPred = false;
 
-      let requiredES = es;
-      switch (edge.type) {
-        case 'FS': {
-          const raw = lagCal.addWorkingDays(uEF, lag);
-          requiredES = vCal.snapForward(raw);
-          break;
+    // Progress Override bypasses unsatisfied predecessor edges for in-progress tasks
+    const shouldCheckPreds = !(logicMode === 'progress_override' && isInProgress);
+
+    if (shouldCheckPreds) {
+      for (const edge of incoming.get(id) ?? []) {
+        const u = actMap.get(edge.predecessorId)!;
+        const uCal = getActCal(u);
+        const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
+        const uES = esMap.get(u.id)!;
+        const uEF = efMap.get(u.id)!;
+        const lag = Math.round(edge.lagDays);
+
+        let requiredES = es;
+        switch (edge.type) {
+          case 'FS': {
+            const raw = lagCal.addWorkingDays(uEF, lag);
+            requiredES = vCal.snapForward(raw);
+            if (!u.actualFinish) hasUnsatisfiedPred = true;
+            break;
+          }
+          case 'SS': {
+            const raw = lagCal.addWorkingDays(uES, lag);
+            requiredES = vCal.snapForward(raw);
+            if (!u.actualStart) hasUnsatisfiedPred = true;
+            break;
+          }
+          case 'FF': {
+            const rawFinish = lagCal.addWorkingDays(uEF, lag);
+            const alignedFinish = vCal.snapBoundary(rawFinish);
+            requiredES = vCal.addWorkingDays(alignedFinish, -dur);
+            if (!u.actualFinish) hasUnsatisfiedPred = true;
+            break;
+          }
+          case 'SF': {
+            const rawFinish = lagCal.addWorkingDays(uES, lag);
+            const alignedFinish = vCal.snapBoundary(rawFinish);
+            requiredES = vCal.addWorkingDays(alignedFinish, -dur);
+            if (!u.actualStart) hasUnsatisfiedPred = true;
+            break;
+          }
         }
-        case 'SS': {
-          const raw = lagCal.addWorkingDays(uES, lag);
-          requiredES = vCal.snapForward(raw);
-          break;
-        }
-        case 'FF': {
-          const rawFinish = lagCal.addWorkingDays(uEF, lag);
-          const alignedFinish = vCal.snapBoundary(rawFinish);
-          requiredES = vCal.addWorkingDays(alignedFinish, -dur);
-          break;
-        }
-        case 'SF': {
-          const rawFinish = lagCal.addWorkingDays(uES, lag);
-          const alignedFinish = vCal.snapBoundary(rawFinish);
-          requiredES = vCal.addWorkingDays(alignedFinish, -dur);
-          break;
-        }
+
+        if (requiredES > maxPredReq) maxPredReq = requiredES;
+        if (requiredES > es) es = requiredES;
+      }
+    }
+
+    // Handle in-progress activities distinctly per P6 mode
+    if (isInProgress && v.actualStart) {
+      const actualStartEpoch = vCal.snapForward(parseISODate(v.actualStart));
+      const remDur = computeRemainingDur(v, dur);
+      const ddStart = vCal.snapForward(ddEpoch);
+
+      if (logicMode === 'progress_override') {
+        // Proceed continuously from Data Date ignoring unfinished predecessors
+        const ef = vCal.addWorkingDays(ddStart, remDur);
+        esMap.set(id, actualStartEpoch);
+        efMap.set(id, Math.max(actualStartEpoch, ef));
+        continue;
       }
 
-      if (requiredES > es) es = requiredES;
+      if (logicMode === 'actual_dates') {
+        // Hard-pin ES to recorded actualStart; remaining work starts at max(dataDate, predecessor logic)
+        const remStart = hasUnsatisfiedPred && maxPredReq > ddStart ? maxPredReq : ddStart;
+        const ef = vCal.addWorkingDays(remStart, remDur);
+        esMap.set(id, actualStartEpoch);
+        efMap.set(id, Math.max(actualStartEpoch, ef));
+        if (hasUnsatisfiedPred && maxPredReq > ddStart) waitingOnPredMap.set(id, true);
+        continue;
+      }
+
+      // retained_logic: keep unsatisfied predecessor logic active on remaining work
+      if (hasUnsatisfiedPred && maxPredReq > ddStart) {
+        const ef = vCal.addWorkingDays(maxPredReq, remDur);
+        esMap.set(id, actualStartEpoch);
+        efMap.set(id, Math.max(actualStartEpoch, ef));
+        waitingOnPredMap.set(id, true);
+        continue;
+      }
     }
 
     const ef = vCal.addWorkingDays(es, dur);
@@ -344,6 +431,13 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     const u = actMap.get(id)!;
     const uCal = getActCal(u);
     const dur = u.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(u.durationDays));
+
+    // Actual Dates mode: hard-pin actualized activities in backward pass so recorded actuals never drift
+    if (logicMode === 'actual_dates' && u.actualFinish) {
+      lsMap.set(id, esMap.get(id)!);
+      lfMap.set(id, efMap.get(id)!);
+      continue;
+    }
 
     let lf = uCal.snapBoundary(projectFinishEpoch);
 
@@ -509,6 +603,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       totalFloat,
       freeFloat,
       isCritical,
+      waitingOnPred: waitingOnPredMap.get(act.id) || undefined,
       plannedCostBase: costs.plannedCostBase,
       actualCostBase: costs.actualCostBase,
       remainingCostBase: costs.remainingCostBase,

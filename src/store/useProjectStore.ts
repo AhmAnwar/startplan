@@ -71,7 +71,7 @@ interface ProjectState {
   bootstrap: () => Promise<void>;
   resetToSeed: () => Promise<void>;
   recalculateSchedule: () => void;
-  updateProjectFields: (patch: Partial<Pick<Project, 'name' | 'nameAr' | 'code' | 'startDate' | 'dataDate' | 'baseCurrency' | 'activeBaselineId' | 'defaultCalendarId' | 'eacFormula' | 'evBasis'>>) => Promise<void>;
+  updateProjectFields: (patch: Partial<Pick<Project, 'name' | 'nameAr' | 'code' | 'startDate' | 'dataDate' | 'baseCurrency' | 'activeBaselineId' | 'defaultCalendarId' | 'eacFormula' | 'evBasis' | 'scheduleLogicMode'>>) => Promise<void>;
   upsertCalendar: (calendar: WorkCalendar) => Promise<void>;
   deleteCalendar: (calendarId: string) => Promise<{ ok: boolean; reason?: string }>;
 

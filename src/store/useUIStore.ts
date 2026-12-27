@@ -74,6 +74,7 @@ interface UIState {
   filterConfig: FilterConfig;
   collapsedGroupIds: string[];
   activeLayoutId: string | null;
+  dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
   shortcutsOpen: boolean;
   resetConfirmOpen: boolean;
@@ -106,6 +107,7 @@ interface UIState {
   toggleGroupCollapse: (groupId: string) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
+  setDcmaTab: (tab: 'dcma' | 'oos') => void;
   setTcpiBasis: (basis: TcpiBasis) => void;
   setShortcutsOpen: (open: boolean) => void;
   setResetConfirmOpen: (open: boolean) => void;
@@ -136,6 +138,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   filterConfig: createDefaultFilterConfig(),
   collapsedGroupIds: [],
   activeLayoutId: null,
+  dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
   shortcutsOpen: false,
   resetConfirmOpen: false,
@@ -260,6 +263,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     persistColumns(next);
     set({ columnConfig: next });
   },
+  setDcmaTab: (dcmaTab) => set({ dcmaTab }),
   setTcpiBasis: (tcpiBasis) => {
     try {
       if (typeof window !== 'undefined') {

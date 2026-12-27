@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bookmark,
   Columns3,
   Diamond,
@@ -22,11 +23,13 @@ import {
   listScheduleLayouts,
   saveScheduleLayout,
 } from '@/db/repository';
+import { CalendarEngine } from '@/engine/calendar';
 import { hasActiveFilter, isDefaultWbsGrouping } from '@/engine/groupSortFilter';
+import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { ScheduleLayout } from '@/types/codes';
-import type { GanttZoom } from '@/types/domain';
+import type { GanttZoom, ScheduleLogicMode } from '@/types/domain';
 
 const ZOOM_LEVELS: GanttZoom[] = ['day', 'week', 'month', 'quarter'];
 
@@ -66,10 +69,25 @@ export function GanttToolbar({
     activeLayoutId,
     applyScheduleLayout,
     resetLayoutState,
+    setActiveView,
+    setDcmaTab,
     showToast,
   } = useUIStore();
-  const { schedule } = useProjectStore();
+  const { project, calendars, activities, dependencies, schedule, updateProjectFields } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const oosCount = useMemo(() => {
+    if (!project || !schedule?.ok) return 0;
+    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
+    if (!cal) return 0;
+    return detectOutOfSequence(
+      activities,
+      dependencies,
+      new CalendarEngine(cal),
+      project.dataDate,
+      new Set(schedule.criticalActivityIds),
+    ).length;
+  }, [project, calendars, activities, dependencies, schedule]);
 
   const [layoutsOpen, setLayoutsOpen] = useState(false);
   const [savedLayouts, setSavedLayouts] = useState<ScheduleLayout[]>([]);
@@ -269,6 +287,64 @@ export function GanttToolbar({
         >
           {isAr ? 'ملاءمة' : 'Fit'}
         </button>
+
+        <div className="h-4 w-px bg-app-border mx-0.5" />
+
+        {/* P6 Schedule Logic Mode Switcher + OOS Badge */}
+        {project && (
+          <div className="inline-flex items-center gap-1">
+            <select
+              value={project.scheduleLogicMode ?? 'retained_logic'}
+              data-testid="logic-mode-select"
+              title={isAr ? 'منطق حساب التقدم (P6)' : 'Progress Calculation Mode (P6)'}
+              onChange={(e) => {
+                const next = e.target.value as ScheduleLogicMode;
+                void updateProjectFields({ scheduleLogicMode: next }).then(() => {
+                  const lbl =
+                    next === 'retained_logic'
+                      ? isAr ? 'المنطق المحتفظ به' : 'Retained Logic'
+                      : next === 'progress_override'
+                        ? isAr ? 'تجاوز التقدم' : 'Progress Override'
+                        : isAr ? 'التواريخ الفعلية' : 'Actual Dates';
+                  showToast(isAr ? `تم تفعيل: ${lbl}` : `Switched to: ${lbl}`, 'info');
+                });
+              }}
+              className="h-7 px-1.5 rounded-md border border-app-border bg-app-surface-alt text-[10.5px] font-semibold text-text-primary cursor-pointer focus:outline-none focus:border-brand"
+            >
+              <option value="retained_logic">
+                {isAr ? 'المنطق المحتفظ به' : 'Retained Logic'}
+              </option>
+              <option value="progress_override">
+                {isAr ? 'تجاوز التقدم' : 'Progress Override'}
+              </option>
+              <option value="actual_dates">
+                {isAr ? 'التواريخ الفعلية' : 'Actual Dates'}
+              </option>
+            </select>
+
+            <button
+              type="button"
+              data-testid="oos-badge-btn"
+              onClick={() => {
+                setDcmaTab('oos');
+                setActiveView('dcma');
+              }}
+              title={
+                isAr
+                  ? 'عرض تعارضات التسلسل ومقارنة أوضاع الجدولة'
+                  : 'Inspect Out-of-Sequence progress & compare 3 logic modes'
+              }
+              className={`inline-flex items-center gap-1 h-7 px-1.5 rounded-md border text-[10.5px] font-mono font-bold cursor-pointer transition-colors ${
+                oosCount > 0
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                  : 'border-app-border bg-app-surface-alt text-text-muted hover:text-brand'
+              }`}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>OOS:{oosCount}</span>
+            </button>
+          </div>
+        )}
 
         <div className="h-4 w-px bg-app-border mx-0.5" />
 

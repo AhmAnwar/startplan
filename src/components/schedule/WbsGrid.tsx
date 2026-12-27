@@ -521,6 +521,18 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                             {cell.text}
                           </span>
                         )}
+                        {s?.waitingOnPred && (
+                          <span
+                            title={
+                              isAr
+                                ? 'تعارض تسلسل (OOS): ينتظر اكتمال النشاط السابق (Retained Logic)'
+                                : 'Out-of-Sequence: Waiting on unfinished predecessor (Retained Logic)'
+                            }
+                            className="shrink-0 px-1 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[9px] font-mono font-bold"
+                          >
+                            OOS
+                          </span>
+                        )}
                       </div>
                     );
                   }
