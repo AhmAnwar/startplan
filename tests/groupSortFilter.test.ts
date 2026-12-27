@@ -3,6 +3,9 @@ import { buildSeedProjectBundle } from '@/db/seed';
 import { computeSchedule } from '@/engine/cpm';
 import {
   buildGroupedScheduleRows,
+  computeCollapsedGroupIdsForLevel,
+  computeCollapsedWbsIdsForLevel,
+  computeMaxHierarchyLevel,
   filterActivities,
   sortActivities,
   type GroupSortFilterContext,
@@ -132,5 +135,88 @@ describe('Group, Sort & Filter Engine (groupSortFilter.ts)', () => {
     // Verify multi-field sorting
     const sortedDur = sortActivities(acts, [{ field: 'duration', direction: 'desc' }], ctx);
     expect(sortedDur[0]!.durationDays).toBeGreaterThanOrEqual(sortedDur[sortedDur.length - 1]!.durationDays);
+  });
+
+  it('computes collapseToLevel accurately for multi-level WBS and multi-level Activity Code grouping', () => {
+    const { seed, ctx } = makeCtx();
+
+    // Multi-level WBS: root (1) -> child (2) -> grandchild (3)
+    const nestedWbs = [
+      { id: 'r1', projectId: 'p', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false },
+      { id: 'c1', projectId: 'p', parentId: 'r1', code: '1.1', name: 'Child', nameAr: 'فرع', sortOrder: 2, isCollapsed: false },
+      { id: 'g1', projectId: 'p', parentId: 'c1', code: '1.1.1', name: 'Grand', nameAr: 'حفيد', sortOrder: 3, isCollapsed: false },
+    ];
+    expect(computeMaxHierarchyLevel([{ field: 'wbs', direction: 'asc' }], nestedWbs)).toBe(3);
+
+    const wbsLvl1 = computeCollapsedWbsIdsForLevel(nestedWbs, 1);
+    expect(wbsLvl1.has('r1')).toBe(true);
+    expect(wbsLvl1.has('c1')).toBe(true);
+    expect(wbsLvl1.has('g1')).toBe(true);
+
+    const wbsLvl2 = computeCollapsedWbsIdsForLevel(nestedWbs, 2);
+    expect(wbsLvl2.has('r1')).toBe(false);
+    expect(wbsLvl2.has('c1')).toBe(true);
+    expect(wbsLvl2.has('g1')).toBe(true);
+
+    const wbsLvl3 = computeCollapsedWbsIdsForLevel(nestedWbs, 3);
+    expect(wbsLvl3.has('r1')).toBe(false);
+    expect(wbsLvl3.has('c1')).toBe(false);
+    expect(wbsLvl3.has('g1')).toBe(true);
+
+    // Multi-level Activity Code grouping (Discipline -> Floor)
+    const grpBy = [
+      { field: 'code:ct-disc' as const, direction: 'asc' as const },
+      { field: 'code:ct-floor' as const, direction: 'asc' as const },
+    ];
+    expect(computeMaxHierarchyLevel(grpBy, seed.wbsNodes)).toBe(2);
+
+    const collapsedL1 = computeCollapsedGroupIdsForLevel({
+      activities: seed.activities,
+      groupBy: grpBy,
+      sortBy: [],
+      filterConfig: { logic: 'AND', rules: [], quickPreset: 'all' },
+      ctx,
+      targetLevel: 1,
+    });
+    const rowsL1 = buildGroupedScheduleRows({
+      activities: seed.activities,
+      groupBy: grpBy,
+      sortBy: [],
+      filterConfig: { logic: 'AND', rules: [], quickPreset: 'all' },
+      collapsedGroupIds: new Set(collapsedL1),
+      ctx,
+    });
+    expect(rowsL1.every((r) => r.kind === 'group' && r.depth === 0)).toBe(true);
+
+    const collapsedL2 = computeCollapsedGroupIdsForLevel({
+      activities: seed.activities,
+      groupBy: grpBy,
+      sortBy: [],
+      filterConfig: { logic: 'AND', rules: [], quickPreset: 'all' },
+      ctx,
+      targetLevel: 2,
+    });
+    const rowsL2 = buildGroupedScheduleRows({
+      activities: seed.activities,
+      groupBy: grpBy,
+      sortBy: [],
+      filterConfig: { logic: 'AND', rules: [], quickPreset: 'all' },
+      collapsedGroupIds: new Set(collapsedL2),
+      ctx,
+    });
+    expect(rowsL2.some((r) => r.kind === 'group' && r.depth === 0)).toBe(true);
+    expect(rowsL2.some((r) => r.kind === 'group' && r.depth === 1)).toBe(true);
+    expect(rowsL2.some((r) => r.kind === 'activity')).toBe(false);
+
+    // Expand All clears collapsed IDs -> all activities visible again
+    const rowsExpanded = buildGroupedScheduleRows({
+      activities: seed.activities,
+      groupBy: grpBy,
+      sortBy: [],
+      filterConfig: { logic: 'AND', rules: [], quickPreset: 'all' },
+      collapsedGroupIds: new Set(),
+      ctx,
+    });
+    expect(rowsExpanded.filter((r) => r.kind === 'activity').length).toBe(seed.activities.length);
   });
 });

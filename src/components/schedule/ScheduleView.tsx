@@ -24,6 +24,7 @@ export function ScheduleView() {
     collapsedGroupIds,
     floatPathsMode,
     floatPathBasis,
+    scheduleViewMode,
     showToast,
   } = useUIStore();
   const {
@@ -198,37 +199,55 @@ export function ScheduleView() {
         </div>
       )}
 
-      {/* Split Pane: in LTR Grid is Left & Gantt is Right; in RTL Grid is Right & Gantt is Left automatically! */}
+      {/* Split Pane / Table Only / Gantt Only */}
       <div ref={containerRef} className="flex-1 min-h-0 flex overflow-hidden">
-        <div style={{ width: `${splitPercent}%` }} className="min-w-0 h-full overflow-hidden">
-          <WbsGrid
-            rows={rows}
-            scrollRef={gridScrollRef}
-            onScroll={handleGridScroll}
-            hoveredId={hoveredId}
-            onHoverId={setHoveredId}
-            activityFloatPaths={floatPathsResult?.activityFloatPaths}
-          />
-        </div>
+        {scheduleViewMode !== 'gantt_only' && (
+          <div
+            style={
+              scheduleViewMode === 'table_only'
+                ? { width: '100%' }
+                : { width: `${splitPercent}%` }
+            }
+            className="min-w-0 h-full overflow-hidden"
+            data-testid="schedule-table-pane"
+          >
+            <WbsGrid
+              rows={rows}
+              scrollRef={gridScrollRef}
+              onScroll={handleGridScroll}
+              hoveredId={hoveredId}
+              onHoverId={setHoveredId}
+              activityFloatPaths={floatPathsResult?.activityFloatPaths}
+            />
+          </div>
+        )}
 
         {/* Draggable Splitter Handle */}
-        <div
-          onPointerDown={startResizeSplit}
-          className="w-1.5 shrink-0 bg-app-border hover:bg-brand transition-colors cursor-col-resize relative z-30"
-          title={isAr ? 'اسحب لتغيير حجم اللوحة' : 'Drag to resize panes'}
-        />
-
-        <div className="flex-1 min-w-0 h-full overflow-hidden">
-          <GanttChart
-            rows={rows}
-            scrollRef={ganttScrollRef}
-            onScroll={handleGanttScroll}
-            hoveredId={hoveredId}
-            onHoverId={setHoveredId}
-            fitTrigger={fitTrigger}
-            activityFloatPaths={floatPathsResult?.activityFloatPaths}
+        {scheduleViewMode === 'split' && (
+          <div
+            onPointerDown={startResizeSplit}
+            data-testid="schedule-splitter"
+            className="w-1.5 shrink-0 bg-app-border hover:bg-brand transition-colors cursor-col-resize relative z-30"
+            title={isAr ? 'اسحب لتغيير حجم اللوحة' : 'Drag to resize panes'}
           />
-        </div>
+        )}
+
+        {scheduleViewMode !== 'table_only' && (
+          <div
+            className="flex-1 min-w-0 h-full overflow-hidden"
+            data-testid="schedule-gantt-pane"
+          >
+            <GanttChart
+              rows={rows}
+              scrollRef={ganttScrollRef}
+              onScroll={handleGanttScroll}
+              hoveredId={hoveredId}
+              onHoverId={setHoveredId}
+              fitTrigger={fitTrigger}
+              activityFloatPaths={floatPathsResult?.activityFloatPaths}
+            />
+          </div>
+        )}
       </div>
 
       <TaskInspectorModal />

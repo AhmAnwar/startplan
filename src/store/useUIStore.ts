@@ -24,6 +24,22 @@ import {
 
 const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
 const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
+const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
+
+export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
+
+function loadPersistedScheduleViewMode(): ScheduleViewMode {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(SCHEDULE_VIEW_MODE_STORAGE_KEY)
+        : null;
+    if (raw === 'table_only' || raw === 'gantt_only' || raw === 'split') return raw;
+    return 'split';
+  } catch {
+    return 'split';
+  }
+}
 
 function loadPersistedTcpiBasis(): TcpiBasis {
   try {
@@ -74,6 +90,7 @@ interface UIState {
   sortBy: SortRule[];
   filterConfig: FilterConfig;
   collapsedGroupIds: string[];
+  scheduleViewMode: ScheduleViewMode;
   activeLayoutId: string | null;
   dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
@@ -108,6 +125,8 @@ interface UIState {
   setSortBy: (sortBy: SortRule[]) => void;
   setFilterConfig: (filterConfig: FilterConfig) => void;
   toggleGroupCollapse: (groupId: string) => void;
+  setCollapsedGroupIds: (ids: string[]) => void;
+  setScheduleViewMode: (mode: ScheduleViewMode) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
   setDcmaTab: (tab: 'dcma' | 'oos') => void;
@@ -142,6 +161,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   sortBy: [],
   filterConfig: createDefaultFilterConfig(),
   collapsedGroupIds: [],
+  scheduleViewMode: loadPersistedScheduleViewMode(),
   activeLayoutId: null,
   dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
@@ -204,6 +224,17 @@ export const useUIStore = create<UIState>((set, get) => ({
         ? s.collapsedGroupIds.filter((id) => id !== groupId)
         : [...s.collapsedGroupIds, groupId],
     })),
+  setCollapsedGroupIds: (collapsedGroupIds) => set({ collapsedGroupIds }),
+  setScheduleViewMode: (scheduleViewMode) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(SCHEDULE_VIEW_MODE_STORAGE_KEY, scheduleViewMode);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    set({ scheduleViewMode });
+  },
   applyScheduleLayout: (layout) => {
     const visibleSet = new Set(layout.visibleColumns);
     const ordered: WbsColumnState[] = [];

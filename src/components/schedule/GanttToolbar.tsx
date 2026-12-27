@@ -1,7 +1,10 @@
 import { useMemo, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChartHorizontal,
   Bookmark,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Columns3,
   Diamond,
   Flame,
@@ -9,10 +12,12 @@ import {
   GitCommitHorizontal,
   GitFork,
   Layers,
+  PanelLeft,
   Plus,
   Printer,
   RotateCcw,
   Save,
+  Table2,
   Tags,
   Trash2,
   ZoomIn,
@@ -24,11 +29,18 @@ import {
   saveScheduleLayout,
 } from '@/db/repository';
 import { CalendarEngine } from '@/engine/calendar';
-import { hasActiveFilter, isDefaultWbsGrouping } from '@/engine/groupSortFilter';
+import {
+  computeCollapsedGroupIdsForLevel,
+  computeCollapsedWbsIdsForLevel,
+  computeMaxHierarchyLevel,
+  hasActiveFilter,
+  isDefaultWbsGrouping,
+} from '@/engine/groupSortFilter';
 import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
 import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { useProjectStore } from '@/store/useProjectStore';
-import { useUIStore } from '@/store/useUIStore';
+import { useUIStore, type ScheduleViewMode } from '@/store/useUIStore';
+import { getDictionary } from '@/i18n';
 import type { ScheduleLayout } from '@/types/codes';
 import type { GanttZoom, ScheduleLogicMode } from '@/types/domain';
 
@@ -76,10 +88,68 @@ export function GanttToolbar({
     floatPathBasis,
     setFloatPathsMode,
     setFloatPathBasis,
+    scheduleViewMode,
+    setScheduleViewMode,
+    setCollapsedGroupIds,
     showToast,
   } = useUIStore();
-  const { project, calendars, activities, dependencies, schedule, updateProjectFields } = useProjectStore();
+  const t = getDictionary(locale);
+  const {
+    project,
+    calendars,
+    wbsNodes,
+    activities,
+    dependencies,
+    baselineActivities,
+    activityCodeTypes,
+    activityCodeValues,
+    schedule,
+    updateProjectFields,
+    setAllWbsCollapsed,
+  } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const maxLevel = useMemo(
+    () => computeMaxHierarchyLevel(groupBy, wbsNodes),
+    [groupBy, wbsNodes],
+  );
+
+  const handleExpandAll = async () => {
+    if (isDefaultWbsGrouping(groupBy)) {
+      await setAllWbsCollapsed(new Set());
+    } else {
+      setCollapsedGroupIds([]);
+    }
+  };
+
+  const handleCollapseToLevel = async (level: number) => {
+    if (isDefaultWbsGrouping(groupBy)) {
+      const ids = computeCollapsedWbsIdsForLevel(wbsNodes, level);
+      await setAllWbsCollapsed(ids);
+      return;
+    }
+    if (!project || !schedule?.ok) return;
+    const ids = computeCollapsedGroupIdsForLevel({
+      activities,
+      groupBy,
+      sortBy,
+      filterConfig,
+      ctx: {
+        dataDate: project.dataDate,
+        defaultCalendarId: project.defaultCalendarId,
+        calendars,
+        wbsNodes,
+        scheduledActivities: schedule.activities,
+        wbsRollups: schedule.wbsRollups,
+        baselineActivities,
+        activeBaselineId: project.activeBaselineId,
+        codeTypes: activityCodeTypes,
+        codeValues: activityCodeValues,
+      },
+      targetLevel: level,
+    });
+    setCollapsedGroupIds(ids);
+  };
 
   const oosCount = useMemo(() => {
     if (!project || !schedule?.ok) return 0;
@@ -292,6 +362,79 @@ export function GanttToolbar({
         >
           {isAr ? 'ملاءمة' : 'Fit'}
         </button>
+
+        <div className="h-4 w-px bg-app-border mx-0.5" />
+
+        {/* Expand All / Collapse All / Collapse to Level N */}
+        <div className="inline-flex items-center gap-1" data-testid="hierarchy-collapse-controls">
+          <button
+            type="button"
+            data-testid="expand-all-btn"
+            onClick={() => void handleExpandAll()}
+            title={t.toolbar.expandAll}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-text-primary cursor-pointer transition-colors"
+          >
+            <ChevronsUpDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            data-testid="collapse-all-btn"
+            onClick={() => void handleCollapseToLevel(1)}
+            title={t.toolbar.collapseAll}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-text-primary cursor-pointer transition-colors"
+          >
+            <ChevronsDownUp className="h-3.5 w-3.5" />
+          </button>
+          <select
+            data-testid="collapse-level-select"
+            value=""
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === 'all') void handleExpandAll();
+              else if (val) void handleCollapseToLevel(Number(val));
+            }}
+            title={t.toolbar.collapseLevelLabel}
+            className="h-7 px-1.5 rounded-md border border-app-border bg-app-surface-alt text-[10.5px] font-semibold text-text-primary cursor-pointer focus:outline-none focus:border-brand"
+          >
+            <option value="">{t.toolbar.collapseLevelLabel}</option>
+            {Array.from({ length: maxLevel }, (_, i) => i + 1).map((lv) => (
+              <option key={lv} value={String(lv)}>
+                {`${t.toolbar.levelPrefix} ${lv}`}
+              </option>
+            ))}
+            <option value="all">{t.toolbar.expandAll}</option>
+          </select>
+        </div>
+
+        {/* 3-Mode View Switcher: Split | Table | Gantt */}
+        <div
+          className="inline-flex items-center rounded-md border border-app-border bg-app-surface-alt overflow-hidden h-7"
+          data-testid="schedule-view-mode-switcher"
+        >
+          {(
+            [
+              { id: 'split', label: t.toolbar.viewSplit, Icon: PanelLeft },
+              { id: 'table_only', label: t.toolbar.viewTable, Icon: Table2 },
+              { id: 'gantt_only', label: t.toolbar.viewGantt, Icon: BarChartHorizontal },
+            ] as Array<{ id: ScheduleViewMode; label: string; Icon: typeof PanelLeft }>
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              data-testid={`view-mode-${id}`}
+              onClick={() => setScheduleViewMode(id)}
+              title={label}
+              className={`h-full px-2 inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                scheduleViewMode === id
+                  ? 'bg-brand text-white'
+                  : 'text-text-secondary hover:bg-app-border/50'
+              }`}
+            >
+              <Icon className="h-3 w-3" />
+              <span className="hidden xl:inline">{label}</span>
+            </button>
+          ))}
+        </div>
 
         <div className="h-4 w-px bg-app-border mx-0.5" />
 

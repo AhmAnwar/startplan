@@ -54,6 +54,7 @@ export function GanttChart({
     showLinks,
     showDataDate,
     floatPathsMode,
+    scheduleViewMode,
     selectedActivityId,
     setSelectedActivityId,
     setInspectorActivityId,
@@ -804,7 +805,9 @@ export function GanttChart({
                     ? drag.mode === 'resize'
                       ? `${Math.max(1, drag.initialDuration + drag.deltaDays)}d`
                       : formatISODate(drag.initialEsEpoch + drag.deltaDays)
-                    : act.activityCode}
+                    : scheduleViewMode === 'gantt_only'
+                      ? `${act.activityCode} — ${isAr ? act.nameAr : act.name}`
+                      : act.activityCode}
                 </text>
               </g>
             );

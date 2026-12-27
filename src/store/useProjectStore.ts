@@ -127,6 +127,7 @@ interface ProjectState {
 
   // Phase 3: WBS, Activity, Dependency mutations
   toggleWbsCollapse: (wbsId: string) => Promise<void>;
+  setAllWbsCollapsed: (collapsedIds: Set<string>) => Promise<void>;
   updateActivity: (activityId: string, patch: Partial<Activity>) => Promise<void>;
   addActivity: (wbsId: string, nodeType?: NodeType) => Promise<Activity | null>;
   deleteActivity: (activityId: string) => Promise<void>;
@@ -421,6 +422,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({ wbsNodes: nextNodes });
     const changed = nextNodes.find((w) => w.id === wbsId);
     if (changed) await saveWbsNodesBulk([changed]);
+  },
+
+  setAllWbsCollapsed: async (collapsedIds) => {
+    const current = get().wbsNodes;
+    const changed: WBSNode[] = [];
+    const nextNodes = current.map((w) => {
+      const shouldCollapse = collapsedIds.has(w.id);
+      if (w.isCollapsed === shouldCollapse) return w;
+      const updated = { ...w, isCollapsed: shouldCollapse };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length === 0) return;
+    set({ wbsNodes: nextNodes });
+    await saveWbsNodesBulk(changed);
   },
 
   updateActivity: async (activityId, patch) => {

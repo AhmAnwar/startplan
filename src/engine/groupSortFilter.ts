@@ -492,3 +492,93 @@ export function buildGroupedScheduleRows(params: {
   visit(filtered, 0, 'grp:');
   return rows;
 }
+
+/**
+ * Computes 1-based depth (root = 1, child = 2, ...) for every WBSNode.
+ */
+export function computeWbsDepthMap(wbsNodes: WBSNode[]): {
+  depths: Map<string, number>;
+  maxDepth: number;
+} {
+  const byId = new Map(wbsNodes.map((w) => [w.id, w]));
+  const depths = new Map<string, number>();
+
+  const getDepth = (id: string, visiting = new Set<string>()): number => {
+    const cached = depths.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return 1;
+    visiting.add(id);
+    const node = byId.get(id);
+    if (!node || !node.parentId || !byId.has(node.parentId)) {
+      depths.set(id, 1);
+      return 1;
+    }
+    const d = getDepth(node.parentId, visiting) + 1;
+    depths.set(id, d);
+    return d;
+  };
+
+  let maxDepth = 1;
+  for (const w of wbsNodes) {
+    const d = getDepth(w.id);
+    if (d > maxDepth) maxDepth = d;
+  }
+  return { depths, maxDepth };
+}
+
+/**
+ * Returns the maximum selectable hierarchy level for the active grouping mode.
+ */
+export function computeMaxHierarchyLevel(groupBy: GroupRule[], wbsNodes: WBSNode[]): number {
+  if (isDefaultWbsGrouping(groupBy)) {
+    return wbsNodes.length > 0 ? computeWbsDepthMap(wbsNodes).maxDepth : 1;
+  }
+  return Math.max(1, Math.min(3, groupBy.length));
+}
+
+/**
+ * Returns WBS node IDs that should be collapsed so levels 1..targetLevel remain visible.
+ * Nodes with 1-based depth < targetLevel stay expanded; depth >= targetLevel are collapsed.
+ */
+export function computeCollapsedWbsIdsForLevel(
+  wbsNodes: WBSNode[],
+  targetLevel: number,
+): Set<string> {
+  const { depths } = computeWbsDepthMap(wbsNodes);
+  const collapsed = new Set<string>();
+  for (const w of wbsNodes) {
+    const d = depths.get(w.id) ?? 1;
+    if (d >= targetLevel) collapsed.add(w.id);
+  }
+  return collapsed;
+}
+
+/**
+ * Returns all custom group IDs that should be collapsed so levels 1..targetLevel remain visible.
+ * Walks every active group level regardless of current collapse state.
+ */
+export function computeCollapsedGroupIdsForLevel(params: {
+  activities: Activity[];
+  groupBy: GroupRule[];
+  sortBy: SortRule[];
+  filterConfig: FilterConfig;
+  ctx: GroupSortFilterContext;
+  targetLevel: number;
+}): string[] {
+  const { targetLevel } = params;
+  if (isDefaultWbsGrouping(params.groupBy)) return [];
+  const allExpanded = buildGroupedScheduleRows({
+    ...params,
+    collapsedGroupIds: new Set<string>(),
+  });
+  const collapsed: string[] = [];
+  for (const row of allExpanded) {
+    if (row.kind === 'group') {
+      const level1Based = row.depth + 1;
+      if (level1Based >= targetLevel) {
+        collapsed.push(row.id);
+      }
+    }
+  }
+  return collapsed;
+}

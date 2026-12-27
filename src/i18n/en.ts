@@ -87,7 +87,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.7.1',
+    phase1Badge: 'Production Ready — v2.7.2',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -187,6 +187,15 @@ export const en = {
     remainingDuration: 'Remaining Dur (d)',
     finishBeforeStartError: 'Actual Finish cannot be earlier than Actual Start.',
     afterDataDateWarning: 'DCMA #9 Warning: actual date is after Data Date',
+  },
+  toolbar: {
+    expandAll: 'Expand All',
+    collapseAll: 'Collapse All',
+    collapseLevelLabel: 'Level',
+    levelPrefix: 'Level',
+    viewSplit: 'Split',
+    viewTable: 'Table',
+    viewGantt: 'Gantt',
   },
 } as const;
 

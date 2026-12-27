@@ -87,7 +87,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.7.1',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.7.2',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -187,5 +187,14 @@ export const ar = {
     remainingDuration: 'المدة المتبقية (ي)',
     finishBeforeStartError: 'لا يمكن أن تسبق النهاية الفعلية تاريخ البداية الفعلية.',
     afterDataDateWarning: 'تحذير DCMA #9: التاريخ الفعلي بعد تاريخ البيانات',
+  },
+  toolbar: {
+    expandAll: 'توسيع الكل',
+    collapseAll: 'طي الكل',
+    collapseLevelLabel: 'المستوى',
+    levelPrefix: 'المستوى',
+    viewSplit: 'مقسّم',
+    viewTable: 'الجدول',
+    viewGantt: 'جانت',
   },
 } as const;
