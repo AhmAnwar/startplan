@@ -10,8 +10,11 @@ export function TaskInspectorModal() {
     activities,
     calendars,
     dependencies,
+    activityCodeTypes,
+    activityCodeValues,
     schedule,
     updateActivity,
+    assignActivityCode,
     addDependency,
     updateDependency,
     deleteDependency,
@@ -387,6 +390,43 @@ export function TaskInspectorModal() {
               </button>
             </form>
           </div>
+
+          {/* P6 Activity Codes Assignment */}
+          {activityCodeTypes.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-app-border">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                {isAr ? 'أكواد الأنشطة (Activity Codes)' : 'Activity Codes'}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {activityCodeTypes.map((ct) => {
+                  const opts = activityCodeValues.filter((v) => v.codeTypeId === ct.id);
+                  const currentVal = activity.codeValues?.[ct.id] ?? '';
+                  return (
+                    <label key={ct.id} className="flex flex-col gap-1 text-xs">
+                      <span className="text-[11px] font-medium text-text-secondary">
+                        {isAr ? ct.nameAr : ct.name}
+                      </span>
+                      <select
+                        value={currentVal}
+                        data-testid={`inspector-code-${ct.id}`}
+                        onChange={(e) =>
+                          void assignActivityCode(activity.id, ct.id, e.target.value || null)
+                        }
+                        className="h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
+                      >
+                        <option value="">{isAr ? '— غير مصنّف —' : '— Unassigned —'}</option>
+                        {opts.map((cv) => (
+                          <option key={cv.id} value={cv.id}>
+                            {cv.code} — {isAr ? cv.nameAr : cv.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Successors Read-Only Summary */}
           {successors.length > 0 && (

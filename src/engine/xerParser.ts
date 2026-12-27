@@ -26,6 +26,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
 import type { ScheduleResult } from '@/types/schedule';
 import { extractISODate, formatISODate, parseISODate } from './dateUtils';
@@ -605,10 +606,71 @@ export function parseXer(content: string): ImportResult {
     updatedAt: now,
   };
 
+  // Parse Primavera P6 Activity Codes (ACTVTYPE / ACTVCODE / TASKACTV)
+  const actvTypeRows = tables.get('ACTVTYPE')?.rows ?? [];
+  const actvCodeRows = tables.get('ACTVCODE')?.rows ?? [];
+  const taskActvRows = tables.get('TASKACTV')?.rows ?? [];
+
+  const activityCodeTypes: ActivityCodeType[] = [];
+  const actvTypeIdMap = new Map<string, string>();
+  actvTypeRows.forEach((row, i) => {
+    const p6TypeId = row['actv_code_type_id']?.trim();
+    const typeName = row['actv_code_type']?.trim();
+    if (!p6TypeId || !typeName) return;
+    const localId = `ct-xer-${p6TypeId}`;
+    actvTypeIdMap.set(p6TypeId, localId);
+    activityCodeTypes.push({
+      id: localId,
+      projectId,
+      name: typeName,
+      nameAr: typeName,
+      order: Number(row['seq_num']) || i + 1,
+    });
+  });
+
+  const activityCodeValues: ActivityCodeValue[] = [];
+  const actvCodeIdMap = new Map<string, { typeId: string; valueId: string }>();
+  actvCodeRows.forEach((row, i) => {
+    const p6CodeId = row['actv_code_id']?.trim();
+    const p6TypeId = row['actv_code_type_id']?.trim();
+    const localTypeId = p6TypeId ? actvTypeIdMap.get(p6TypeId) : undefined;
+    if (!p6CodeId || !localTypeId) return;
+    const shortName = row['short_name']?.trim() || p6CodeId;
+    const longName = row['actv_code_name']?.trim() || shortName;
+    const localValId = `cv-xer-${p6CodeId}`;
+    actvCodeIdMap.set(p6CodeId, { typeId: localTypeId, valueId: localValId });
+    activityCodeValues.push({
+      id: localValId,
+      projectId,
+      codeTypeId: localTypeId,
+      code: shortName,
+      name: longName,
+      nameAr: longName,
+      color: row['color']?.trim() || undefined,
+      order: Number(row['seq_num']) || i + 1,
+    });
+  });
+
+  if (taskActvRows.length > 0) {
+    const actByLocalId = new Map(activities.map((a) => [a.id, a]));
+    for (const row of taskActvRows) {
+      const p6TaskId = row['task_id']?.trim();
+      const p6CodeId = row['actv_code_id']?.trim();
+      if (!p6TaskId || !p6CodeId) continue;
+      const mapped = actvCodeIdMap.get(p6CodeId);
+      const localActId = taskIdMap.get(p6TaskId);
+      if (!mapped || !localActId) continue;
+      const act = actByLocalId.get(localActId);
+      if (!act) continue;
+      if (!act.codeValues) act.codeValues = {};
+      act.codeValues[mapped.typeId] = mapped.valueId;
+    }
+  }
+
   diagnostics.push({
     level: 'info',
     code: 'XER_SUMMARY',
-    message: `Imported ${wbsNodes.length} WBS nodes, ${activities.length} tasks, ${dependencies.length} relationships, ${resources.length} resources, and ${assignments.length} assignments (${baseCurrency}).`,
+    message: `Imported ${wbsNodes.length} WBS nodes, ${activities.length} tasks, ${dependencies.length} relationships, ${resources.length} resources, ${assignments.length} assignments, and ${activityCodeTypes.length} activity code types (${baseCurrency}).`,
   });
 
   const baselines: Baseline[] = [];
@@ -625,6 +687,8 @@ export function parseXer(content: string): ImportResult {
       baselines,
       baselineActivities: [],
       baselineAssignments: [],
+      activityCodeTypes,
+      activityCodeValues,
     },
     diagnostics,
   };
@@ -889,6 +953,50 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     ],
     asgRows,
   );
+
+  // Activity Codes (ACTVTYPE / ACTVCODE / TASKACTV)
+  const codeTypes = bundle.activityCodeTypes ?? [];
+  const codeValues = bundle.activityCodeValues ?? [];
+  if (codeTypes.length > 0) {
+    const typeIdToNum = new Map<string, string>();
+    const typeRows: string[][] = [];
+    codeTypes.forEach((ct, i) => {
+      const numId = String(3000 + i);
+      typeIdToNum.set(ct.id, numId);
+      typeRows.push([numId, String(ct.order || i + 1), ct.name, 'AS_Global']);
+    });
+    pushTable('ACTVTYPE', ['actv_code_type_id', 'seq_num', 'actv_code_type', 'actv_code_type_scope'], typeRows);
+
+    const valIdToNum = new Map<string, { numId: string; numTypeId: string }>();
+    const codeRows: string[][] = [];
+    codeValues.forEach((cv, i) => {
+      const numTypeId = typeIdToNum.get(cv.codeTypeId);
+      if (!numTypeId) return;
+      const numId = String(4000 + i);
+      valIdToNum.set(cv.id, { numId, numTypeId });
+      codeRows.push([numId, numTypeId, String(cv.order || i + 1), cv.code, cv.name, cv.color ?? '']);
+    });
+    pushTable(
+      'ACTVCODE',
+      ['actv_code_id', 'actv_code_type_id', 'seq_num', 'short_name', 'actv_code_name', 'color'],
+      codeRows,
+    );
+
+    const taskActvRows: string[][] = [];
+    for (const a of activities) {
+      const numTaskId = actIdToNum.get(a.id);
+      if (!numTaskId || !a.codeValues) continue;
+      for (const [typeId, valId] of Object.entries(a.codeValues)) {
+        const mappedVal = valIdToNum.get(valId);
+        const mappedType = typeIdToNum.get(typeId);
+        if (!mappedVal || !mappedType) continue;
+        taskActvRows.push([numTaskId, mappedType, mappedVal.numId, projNumId]);
+      }
+    }
+    if (taskActvRows.length > 0) {
+      pushTable('TASKACTV', ['task_id', 'actv_code_type_id', 'actv_code_id', 'proj_id'], taskActvRows);
+    }
+  }
 
   lines.push('%E');
   return lines.join('\r\n');

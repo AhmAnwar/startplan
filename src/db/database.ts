@@ -14,6 +14,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { PrintPreset } from '@/types/print';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
 
@@ -30,6 +31,9 @@ export class StartPlanDB extends Dexie {
   baselineActivities!: EntityTable<BaselineActivitySnapshot, 'id'>;
   baselineAssignments!: EntityTable<BaselineAssignmentSnapshot, 'id'>;
   delayEvents!: EntityTable<DelayEvent, 'id'>;
+  activityCodeTypes!: EntityTable<ActivityCodeType, 'id'>;
+  activityCodeValues!: EntityTable<ActivityCodeValue, 'id'>;
+  scheduleLayouts!: EntityTable<ScheduleLayout, 'id'>;
   printPresets!: EntityTable<PrintPreset, 'id'>;
   appSettings!: EntityTable<AppSetting, 'key'>;
 
@@ -100,6 +104,27 @@ export class StartPlanDB extends Dexie {
       baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
       baselineAssignments: 'id, baselineId, assignmentId, activityId',
       delayEvents: 'id, projectId, category, status, startDate',
+      printPresets: 'id, name, updatedAt',
+      appSettings: 'key',
+    });
+
+    this.version(4).stores({
+      projects: 'id, code, updatedAt',
+      calendars: 'id, projectId, isDefault',
+      wbsNodes: 'id, projectId, parentId, [projectId+sortOrder], code',
+      activities: 'id, projectId, wbsId, activityCode, calendarId, [projectId+sortOrder]',
+      dependencies:
+        'id, projectId, predecessorId, successorId, [projectId+predecessorId], [projectId+successorId]',
+      resources: 'id, projectId, code, type',
+      assignments: 'id, projectId, activityId, resourceId, [projectId+activityId]',
+      exchangeRates: 'id, projectId, &[projectId+currencyCode]',
+      baselines: 'id, projectId, isActive, createdAt',
+      baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
+      baselineAssignments: 'id, baselineId, assignmentId, activityId',
+      delayEvents: 'id, projectId, category, status, startDate',
+      activityCodeTypes: 'id, projectId, order',
+      activityCodeValues: 'id, projectId, codeTypeId, order',
+      scheduleLayouts: 'id, name, updatedAt',
       printPresets: 'id, name, updatedAt',
       appSettings: 'key',
     });

@@ -428,7 +428,7 @@ export function GanttChart({
                   className={
                     isSelected
                       ? 'fill-brand/10'
-                      : row.kind === 'wbs'
+                      : row.kind === 'wbs' || row.kind === 'group'
                         ? isHovered
                           ? 'fill-brand-soft/85'
                           : 'fill-brand-soft/35'
@@ -543,13 +543,18 @@ export function GanttChart({
             const y = idx * ROW_HEIGHT;
             const cy = y + ROW_HEIGHT / 2;
 
-            if (row.kind === 'wbs') {
+            if (row.kind === 'wbs' || row.kind === 'group') {
               const r = row.rollup;
               if (!r || r.activityCount === 0) return null;
               const rect = intervalToRect(r.esEpoch, r.efEpoch);
               const pctW = rect.width * (Math.min(100, Math.max(0, r.physicalPercentComplete)) / 100);
               const pctX = isRtl ? rect.x + rect.width - pctW : rect.x;
-              const fillColor = showCritical && r.isCritical ? '#991b1b' : '#1e3a8a';
+              const fillColor =
+                row.kind === 'group' && row.color
+                  ? row.color
+                  : showCritical && r.isCritical
+                    ? '#991b1b'
+                    : '#1e3a8a';
 
               return (
                 <g key={`bar-${row.id}`} onMouseEnter={() => onHoverId(row.id)} onMouseLeave={() => onHoverId(null)}>

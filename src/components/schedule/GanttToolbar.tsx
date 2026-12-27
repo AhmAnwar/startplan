@@ -1,17 +1,31 @@
+import { useEffect, useState } from 'react';
 import {
+  Bookmark,
   Columns3,
   Diamond,
   Flame,
   FolderPlus,
   GitCommitHorizontal,
   GitFork,
+  Layers,
   Plus,
   Printer,
+  RotateCcw,
+  Save,
+  Tags,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  deleteScheduleLayout,
+  listScheduleLayouts,
+  saveScheduleLayout,
+} from '@/db/repository';
+import { hasActiveFilter, isDefaultWbsGrouping } from '@/engine/groupSortFilter';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import type { ScheduleLayout } from '@/types/codes';
 import type { GanttZoom } from '@/types/domain';
 
 const ZOOM_LEVELS: GanttZoom[] = ['day', 'week', 'month', 'quarter'];
@@ -43,25 +57,83 @@ export function GanttToolbar({
     toggleShowDataDate,
     setColumnChooserOpen,
     setPrintModalOpen,
+    setActivityCodesModalOpen,
+    setGroupFilterModalOpen,
+    columnConfig,
+    groupBy,
+    sortBy,
+    filterConfig,
+    activeLayoutId,
+    applyScheduleLayout,
+    resetLayoutState,
+    showToast,
   } = useUIStore();
   const { schedule } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const [layoutsOpen, setLayoutsOpen] = useState(false);
+  const [savedLayouts, setSavedLayouts] = useState<ScheduleLayout[]>([]);
+  const [layoutName, setLayoutName] = useState('');
+
+  useEffect(() => {
+    if (layoutsOpen) {
+      void listScheduleLayouts().then(setSavedLayouts);
+    }
+  }, [layoutsOpen]);
 
   const zoomLabels: Record<GanttZoom, string> = isAr
     ? { day: 'يوم', week: 'أسبوع', month: 'شهر', quarter: 'ربع سنة' }
     : { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' };
 
   const zoomIdx = ZOOM_LEVELS.indexOf(zoom);
+  const activeBadgeCount =
+    (isDefaultWbsGrouping(groupBy) ? 0 : 1) +
+    (hasActiveFilter(filterConfig) ? 1 : 0) +
+    (sortBy.length > 0 ? 1 : 0);
+
+  const handleSaveLayout = async () => {
+    const name = layoutName.trim();
+    if (!name) return;
+    const now = new Date().toISOString();
+    const widths: Record<string, number> = {};
+    const visibleCols: string[] = [];
+    for (const c of columnConfig) {
+      widths[c.id] = c.width;
+      if (c.visible) visibleCols.push(c.id);
+    }
+    const layout: ScheduleLayout = {
+      id: `layout-${Date.now()}`,
+      name,
+      visibleColumns: visibleCols,
+      columnWidths: widths,
+      groupBy,
+      sortBy,
+      filterConfig,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await saveScheduleLayout(layout);
+    setLayoutName('');
+    setSavedLayouts(await listScheduleLayouts());
+    applyScheduleLayout(layout);
+    showToast(isAr ? `تم حفظ التخطيط: ${name}` : `Saved layout: ${name}`, 'success');
+  };
+
+  const handleDeleteLayout = async (id: string) => {
+    await deleteScheduleLayout(id);
+    setSavedLayouts(await listScheduleLayouts());
+    showToast(isAr ? 'تم حذف التخطيط' : 'Layout deleted', 'info');
+  };
 
   return (
-    <div className="h-11 shrink-0 border-b border-app-border bg-app-surface px-3 flex items-center justify-between gap-2 overflow-x-auto">
+    <div className="min-h-11 shrink-0 border-b border-app-border bg-app-surface px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 overflow-visible relative z-30">
       {/* Add Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           onClick={onAddActivity}
           data-testid="add-activity-btn"
-          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer transition-colors"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>{isAr ? 'نشاط' : 'Activity'}</span>
@@ -69,120 +141,106 @@ export function GanttToolbar({
         <button
           type="button"
           onClick={onAddMilestone}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-xs font-medium text-text-primary cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-xs font-medium text-text-primary cursor-pointer transition-colors"
         >
           <Diamond className="h-3 w-3 text-amber-500" />
-          <span>{isAr ? 'معلم' : 'Milestone'}</span>
+          <span className="hidden sm:inline">{isAr ? 'معلم' : 'Milestone'}</span>
         </button>
         <button
           type="button"
           onClick={onAddWbs}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-xs font-medium text-text-primary cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-xs font-medium text-text-primary cursor-pointer transition-colors"
         >
           <FolderPlus className="h-3.5 w-3.5 text-brand" />
-          <span>{isAr ? 'مرحلة WBS' : 'WBS'}</span>
+          <span className="hidden sm:inline">{isAr ? 'مرحلة' : 'WBS'}</span>
         </button>
 
-        <div className="h-4 w-px bg-app-border mx-1" />
-
-        {/* Live Schedule Summary Pill */}
         {schedule?.ok && (
-          <div className="hidden xl:flex items-center gap-2 text-[11px] px-2.5 py-1 rounded bg-app-surface-alt border border-app-border text-text-secondary tabular-nums">
-            <span className="font-mono font-semibold text-text-primary">
-              {schedule.projectStart}
-            </span>
+          <div className="hidden 2xl:flex items-center gap-1.5 text-[10.5px] px-2 py-0.5 rounded bg-app-surface-alt border border-app-border text-text-secondary tabular-nums ms-1">
+            <span className="font-mono font-semibold text-text-primary">{schedule.projectStart}</span>
             <span>→</span>
-            <span className="font-mono font-semibold text-brand">
-              {schedule.projectFinish}
-            </span>
-            <span className="text-text-muted">·</span>
-            <span className="font-mono font-bold text-text-primary">
-              {schedule.projectDurationDays}
-              {isAr ? 'ي' : 'd'}
-            </span>
-            <span className="text-text-muted">·</span>
-            <span className="text-critical font-semibold">
-              {schedule.criticalActivityIds.length} {isAr ? 'حرج' : 'crit'}
-            </span>
+            <span className="font-mono font-semibold text-brand">{schedule.projectFinish}</span>
+            <span className="text-critical font-semibold">· {schedule.criticalActivityIds.length} {isAr ? 'حرج' : 'crit'}</span>
           </div>
         )}
       </div>
 
-      {/* Overlay Toggles + Zoom */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Overlay Toggles + P6 Tools + Zoom */}
+      <div className="flex flex-wrap items-center gap-1 shrink-0">
         <button
           type="button"
           onClick={toggleShowCritical}
-          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+          title={isAr ? 'المسار الحرج' : 'Critical'}
+          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
             showCritical
               ? 'bg-critical/10 text-critical border-critical/30'
               : 'bg-app-surface-alt text-text-muted border-app-border'
           }`}
         >
           <Flame className="h-3 w-3" />
-          <span className="hidden sm:inline">{isAr ? 'المسار الحرج' : 'Critical'}</span>
+          <span className="hidden lg:inline">{isAr ? 'حرج' : 'Crit'}</span>
         </button>
 
         <button
           type="button"
           onClick={toggleShowBaseline}
-          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+          title={isAr ? 'خط الأساس' : 'Baseline'}
+          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
             showBaseline
               ? 'bg-baseline/10 text-baseline border-baseline/30'
               : 'bg-app-surface-alt text-text-muted border-app-border'
           }`}
         >
           <GitCommitHorizontal className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{isAr ? 'خط الأساس' : 'Baseline'}</span>
+          <span className="hidden xl:inline">{isAr ? 'الأساس' : 'BL'}</span>
         </button>
 
         <button
           type="button"
           onClick={toggleShowLinks}
-          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+          title={isAr ? 'العلاقات' : 'Links'}
+          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
             showLinks
               ? 'bg-brand-soft text-brand border-brand/30'
               : 'bg-app-surface-alt text-text-muted border-app-border'
           }`}
         >
           <GitFork className="h-3 w-3" />
-          <span className="hidden md:inline">{isAr ? 'العلاقات' : 'Links'}</span>
         </button>
 
         <button
           type="button"
           onClick={toggleShowDataDate}
-          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+          title={isAr ? 'تاريخ البيانات' : 'Data Date'}
+          className={`inline-flex items-center gap-1 h-7 px-1.5 rounded-md text-[10.5px] font-bold border cursor-pointer transition-colors ${
             showDataDate
               ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
               : 'bg-app-surface-alt text-text-muted border-app-border'
           }`}
         >
-          <span className="hidden md:inline">{isAr ? 'تاريخ البيانات' : 'Data Date'}</span>
-          <span className="md:hidden">DD</span>
+          DD
         </button>
 
-        <div className="h-4 w-px bg-app-border mx-1" />
+        <div className="h-4 w-px bg-app-border mx-0.5" />
 
         {/* Zoom Controls */}
         <button
           type="button"
           onClick={() => zoomIdx > 0 && setZoom(ZOOM_LEVELS[zoomIdx - 1]!)}
           disabled={zoomIdx <= 0}
-          title={isAr ? 'تكبير' : 'Zoom In'}
-          className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 disabled:opacity-40 cursor-pointer"
+          className="h-7 w-6 inline-flex items-center justify-center rounded border border-app-border bg-app-surface-alt hover:bg-app-border/60 disabled:opacity-40 cursor-pointer"
         >
-          <ZoomIn className="h-3.5 w-3.5" />
+          <ZoomIn className="h-3 w-3" />
         </button>
 
-        <div className="flex items-center rounded-md border border-app-border overflow-hidden">
+        <div className="hidden md:flex items-center rounded-md border border-app-border overflow-hidden">
           {ZOOM_LEVELS.map((z) => (
             <button
               key={z}
               type="button"
               onClick={() => setZoom(z)}
               data-testid={`zoom-${z}`}
-              className={`h-7 px-2 text-[11px] font-medium cursor-pointer transition-colors ${
+              className={`h-7 px-1.5 text-[10.5px] font-medium cursor-pointer transition-colors ${
                 zoom === z
                   ? 'bg-brand text-white'
                   : 'bg-app-surface-alt text-text-secondary hover:bg-app-border/50'
@@ -199,40 +257,171 @@ export function GanttToolbar({
             zoomIdx < ZOOM_LEVELS.length - 1 && setZoom(ZOOM_LEVELS[zoomIdx + 1]!)
           }
           disabled={zoomIdx >= ZOOM_LEVELS.length - 1}
-          title={isAr ? 'تصغير' : 'Zoom Out'}
-          className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 disabled:opacity-40 cursor-pointer"
+          className="h-7 w-6 inline-flex items-center justify-center rounded border border-app-border bg-app-surface-alt hover:bg-app-border/60 disabled:opacity-40 cursor-pointer"
         >
-          <ZoomOut className="h-3.5 w-3.5" />
+          <ZoomOut className="h-3 w-3" />
         </button>
 
         <button
           type="button"
           onClick={onFitView}
-          className="h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-[11px] font-medium text-text-secondary cursor-pointer hidden lg:inline-flex items-center"
+          className="h-7 px-1.5 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/60 text-[10.5px] font-medium text-text-secondary cursor-pointer hidden xl:inline-flex items-center"
         >
           {isAr ? 'ملاءمة' : 'Fit'}
         </button>
 
-        <div className="h-4 w-px bg-app-border mx-1" />
+        <div className="h-4 w-px bg-app-border mx-0.5" />
+
+        {/* P6 Activity Codes */}
+        <button
+          type="button"
+          data-testid="open-codes-btn"
+          onClick={() => setActivityCodesModalOpen(true)}
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-[11px] font-semibold text-text-primary cursor-pointer transition-colors"
+        >
+          <Tags className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{isAr ? 'الأكواد' : 'Codes'}</span>
+        </button>
+
+        {/* P6 Group / Sort / Filter */}
+        <button
+          type="button"
+          data-testid="open-gsf-btn"
+          onClick={() => setGroupFilterModalOpen(true)}
+          className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+            activeBadgeCount > 0
+              ? 'border-brand bg-brand-soft text-brand'
+              : 'border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-text-primary'
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{isAr ? 'تجميع / فلتر' : 'Group / Filter'}</span>
+          {activeBadgeCount > 0 && (
+            <span className="inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-full bg-brand text-white text-[9.5px] font-mono font-bold">
+              {activeBadgeCount}
+            </span>
+          )}
+        </button>
+
+        {/* Saved Layouts Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            data-testid="open-layouts-btn"
+            onClick={() => setLayoutsOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+              layoutsOpen || activeLayoutId
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-text-primary'
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">{isAr ? 'التخطيطات' : 'Layouts'}</span>
+          </button>
+
+          {layoutsOpen && (
+            <div
+              data-testid="layouts-dropdown"
+              className="absolute end-0 top-9 w-72 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-3 space-y-2.5 z-50 text-xs"
+            >
+              <div className="font-bold text-text-primary flex items-center justify-between">
+                <span>{isAr ? 'التخطيطات المحفوظة (P6 Layouts)' : 'Saved Schedule Layouts'}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetLayoutState();
+                    setLayoutsOpen(false);
+                    showToast(isAr ? 'تمت استعادة عرض WBS الافتراضي' : 'Reset to default WBS layout', 'info');
+                  }}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-text-muted hover:text-brand cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{isAr ? 'افتراضي' : 'Reset'}</span>
+                </button>
+              </div>
+
+              <div className="flex gap-1.5">
+                <input
+                  value={layoutName}
+                  data-testid="layout-name-input"
+                  onChange={(e) => setLayoutName(e.target.value)}
+                  placeholder={isAr ? 'اسم التخطيط الجديد...' : 'Save current view as...'}
+                  className="flex-1 h-7 px-2 rounded border border-app-border bg-app-surface-alt text-xs focus:outline-none focus:border-brand"
+                />
+                <button
+                  type="button"
+                  data-testid="layout-save-btn"
+                  onClick={() => void handleSaveLayout()}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
+                >
+                  <Save className="h-3 w-3" />
+                  <span>{isAr ? 'حفظ' : 'Save'}</span>
+                </button>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {savedLayouts.length === 0 ? (
+                  <p className="text-center py-4 text-[11px] text-text-muted">
+                    {isAr ? 'لا توجد تخطيطات محفوظة بعد' : 'No saved layouts yet'}
+                  </p>
+                ) : (
+                  savedLayouts.map((ly) => (
+                    <div
+                      key={ly.id}
+                      data-testid={`saved-layout-${ly.id}`}
+                      className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border ${
+                        activeLayoutId === ly.id
+                          ? 'border-brand bg-brand-soft/60'
+                          : 'border-app-border bg-app-surface-alt'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyScheduleLayout(ly);
+                          setLayoutsOpen(false);
+                          showToast(isAr ? `تم تحميل التخطيط: ${ly.name}` : `Loaded layout: ${ly.name}`, 'success');
+                        }}
+                        className="flex-1 text-start cursor-pointer min-w-0"
+                      >
+                        <div className="font-semibold text-text-primary truncate">{ly.name}</div>
+                        <div className="text-[10px] text-text-muted">
+                          {ly.visibleColumns.length} cols · {ly.groupBy.length} grp · {ly.filterConfig.rules.length} flt
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteLayout(ly.id)}
+                        className="p-1 text-text-muted hover:text-critical cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"
           data-testid="open-columns-btn"
           onClick={() => setColumnChooserOpen(true)}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-[11px] font-semibold text-text-primary cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand text-[11px] font-semibold text-text-primary cursor-pointer transition-colors"
         >
           <Columns3 className="h-3.5 w-3.5" />
-          <span>{isAr ? 'الأعمدة' : 'Columns'}</span>
+          <span className="hidden lg:inline">{isAr ? 'الأعمدة' : 'Columns'}</span>
         </button>
 
         <button
           type="button"
           data-testid="open-print-btn"
           onClick={() => setPrintModalOpen(true)}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-brand/40 bg-brand-soft hover:bg-brand hover:text-white text-[11px] font-semibold text-brand cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-brand/40 bg-brand-soft hover:bg-brand hover:text-white text-[11px] font-semibold text-brand cursor-pointer transition-colors"
         >
           <Printer className="h-3.5 w-3.5" />
-          <span>{isAr ? 'طباعة / PDF' : 'Print / PDF'}</span>
+          <span className="hidden sm:inline">{isAr ? 'طباعة / PDF' : 'Print / PDF'}</span>
         </button>
       </div>
     </div>

@@ -12,6 +12,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ScheduledActivity, WBSRollup } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
 import { parseISODate } from './dateUtils';
@@ -53,7 +54,9 @@ export type WbsColumnId =
   | 'budgetedCost'
   | 'actualCost'
   | 'remainingCost'
-  | 'costVariance';
+  | 'costVariance'
+  // Dynamic P6 Activity Code columns
+  | `code:${string}`;
 
 export type WbsColumnGroup =
   | 'identity'
@@ -62,7 +65,8 @@ export type WbsColumnGroup =
   | 'baseline'
   | 'status'
   | 'logic'
-  | 'costs';
+  | 'costs'
+  | 'codes';
 
 export type WbsColumnPresetId =
   | 'default'
@@ -110,6 +114,7 @@ export const WBS_COLUMN_GROUP_LABELS: Record<WbsColumnGroup, { en: string; ar: s
   status: { en: 'Float & Status', ar: 'السماح والحالة' },
   logic: { en: 'Logic Links', ar: 'العلاقات المنطقية' },
   costs: { en: 'Costs (Base)', ar: 'التكاليف (العملة الأساسية)' },
+  codes: { en: 'Activity Codes', ar: 'أكواد الأنشطة' },
 };
 
 export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
@@ -242,7 +247,7 @@ export function buildColumnConfigFromPreset(presetId: WbsColumnPresetId): WbsCol
 
   for (const id of preset.columns) {
     const def = WBS_COLUMN_MAP[id];
-    result.push({ id, visible: true, width: def.defaultWidth });
+    result.push({ id, visible: true, width: def?.defaultWidth ?? 108 });
   }
   for (const def of WBS_COLUMN_DEFS) {
     if (!visibleSet.has(def.id)) {
@@ -264,7 +269,35 @@ export function getDefaultColumnConfig(): WbsColumnState[] {
  * - Clamps widths to >= minWidth
  * - Appends any newly introduced columns as hidden
  */
-export function normalizeColumnConfig(raw: unknown): WbsColumnState[] {
+export function getColumnDef(
+  id: WbsColumnId,
+  codeTypes: ActivityCodeType[] = [],
+): WbsColumnDef | undefined {
+  const staticDef = WBS_COLUMN_MAP[id];
+  if (staticDef) return staticDef;
+  if (id.startsWith('code:')) {
+    const typeId = id.slice(5);
+    const ct = codeTypes.find((t) => t.id === typeId);
+    if (!ct) return undefined;
+    return {
+      id,
+      group: 'codes',
+      labelEn: ct.name,
+      labelAr: ct.nameAr,
+      shortLabelEn: ct.name,
+      shortLabelAr: ct.nameAr,
+      defaultWidth: 108,
+      minWidth: 64,
+      align: 'left',
+    };
+  }
+  return undefined;
+}
+
+export function normalizeColumnConfig(
+  raw: unknown,
+  codeTypes: ActivityCodeType[] = [],
+): WbsColumnState[] {
   if (!Array.isArray(raw) || raw.length === 0) return getDefaultColumnConfig();
 
   const seen = new Set<WbsColumnId>();
@@ -274,7 +307,21 @@ export function normalizeColumnConfig(raw: unknown): WbsColumnState[] {
     if (!entry || typeof entry !== 'object') continue;
     const obj = entry as Record<string, unknown>;
     const id = obj['id'] as WbsColumnId;
-    const def = WBS_COLUMN_MAP[id];
+    if (typeof id !== 'string') continue;
+    // Allow persisted code:* columns even before codeTypes finishes loading from IndexedDB
+    const def = WBS_COLUMN_MAP[id] ?? (id.startsWith('code:')
+      ? getColumnDef(id, codeTypes) ?? {
+          id,
+          group: 'codes' as const,
+          labelEn: id.slice(5),
+          labelAr: id.slice(5),
+          shortLabelEn: id.slice(5),
+          shortLabelAr: id.slice(5),
+          defaultWidth: 108,
+          minWidth: 64,
+          align: 'left' as const,
+        }
+      : undefined);
     if (!def || seen.has(id)) continue;
     seen.add(id);
 
@@ -291,6 +338,12 @@ export function normalizeColumnConfig(raw: unknown): WbsColumnState[] {
       out.push({ id: def.id, visible: Boolean(def.locked), width: def.defaultWidth });
     }
   }
+  for (const ct of codeTypes) {
+    const cid: WbsColumnId = `code:${ct.id}`;
+    if (!seen.has(cid)) {
+      out.push({ id: cid, visible: false, width: 108 });
+    }
+  }
 
   // Ensure at least one visible column (locked `name`)
   if (!out.some((c) => c.visible)) {
@@ -299,8 +352,16 @@ export function normalizeColumnConfig(raw: unknown): WbsColumnState[] {
   return out;
 }
 
-export function getVisibleColumns(config: WbsColumnState[]): WbsColumnState[] {
-  return config.filter((c) => c.visible && Boolean(WBS_COLUMN_MAP[c.id]));
+export function getVisibleColumns(
+  config: WbsColumnState[],
+  codeTypes: ActivityCodeType[] = [],
+): WbsColumnState[] {
+  return config.filter((c) => {
+    if (!c.visible) return false;
+    if (WBS_COLUMN_MAP[c.id]) return true;
+    if (c.id.startsWith('code:')) return codeTypes.length === 0 || Boolean(getColumnDef(c.id, codeTypes));
+    return false;
+  });
 }
 
 export interface FormattedColumnCell {
@@ -322,6 +383,7 @@ export interface ColumnFormatContext {
   scheduledByActivityId: Map<string, ScheduledActivity>;
   predsBySucc: Map<string, string[]>;
   succsByPred: Map<string, string[]>;
+  codeValueById: Map<string, ActivityCodeValue>;
 }
 
 export function buildColumnFormatContext(params: {
@@ -335,6 +397,7 @@ export function buildColumnFormatContext(params: {
   baselineActivities: BaselineActivitySnapshot[];
   activeBaselineId: string | null;
   scheduledActivities: Record<string, ScheduledActivity>;
+  codeValues?: ActivityCodeValue[];
 }): ColumnFormatContext {
   const calendarsById = new Map<string, WorkCalendar>();
   const calendarEnginesById = new Map<string, CalendarEngine>();
@@ -408,6 +471,7 @@ export function buildColumnFormatContext(params: {
     scheduledByActivityId,
     predsBySucc,
     succsByPred,
+    codeValueById: new Map((params.codeValues ?? []).map((v) => [v.id, v])),
   };
 }
 
@@ -485,6 +549,14 @@ export function formatActivityCell(
   const eng = getEngineForActivity(act, ctx);
   const currentStart = act.actualStart ?? scheduled?.earlyStart;
   const currentFinish = act.actualFinish ?? scheduled?.earlyFinish;
+
+  if (colId.startsWith('code:')) {
+    const typeId = colId.slice(5);
+    const valId = act.codeValues?.[typeId];
+    const cv = valId ? ctx.codeValueById.get(valId) : undefined;
+    if (!cv) return { text: '—', tone: 'muted' };
+    return { text: `${cv.code} — ${isAr ? cv.nameAr : cv.name}`, tone: 'neutral' };
+  }
 
   switch (colId) {
     case 'activityCode':
@@ -615,6 +687,8 @@ export function formatActivityCell(
         numericValue: cv,
       };
     }
+    default:
+      return { text: '—', tone: 'muted' };
   }
 }
 
@@ -648,6 +722,10 @@ export function formatWbsCell(
     }
     return hasAny ? { minStart, maxFinish, plannedSum } : null;
   };
+
+  if (colId.startsWith('code:')) {
+    return { text: '', tone: 'muted' };
+  }
 
   switch (colId) {
     case 'activityCode':
@@ -749,5 +827,7 @@ export function formatWbsCell(
         tone: cv < 0 ? 'negative' : cv > 0 ? 'positive' : 'neutral',
       };
     }
+    default:
+      return { text: '—', tone: 'muted' };
   }
 }

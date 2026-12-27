@@ -4,14 +4,16 @@
  */
 
 import type { JsonBackupEnvelope, ProjectBundle } from '@/types/io';
+import type { ScheduleLayout } from '@/types/codes';
 import type { PrintPreset } from '@/types/print';
 
 export const BACKUP_APP_ID = 'StartPlan' as const;
-export const BACKUP_SCHEMA_VERSION = 3 as const;
+export const BACKUP_SCHEMA_VERSION = 4 as const;
 
 export function serializeJsonBackup(
   projects: ProjectBundle[],
   printPresets: PrintPreset[] = [],
+  scheduleLayouts: ScheduleLayout[] = [],
 ): string {
   const envelope: JsonBackupEnvelope = {
     app: BACKUP_APP_ID,
@@ -20,8 +22,11 @@ export function serializeJsonBackup(
     projects: projects.map((b) => ({
       ...b,
       delayEvents: b.delayEvents ?? [],
+      activityCodeTypes: b.activityCodeTypes ?? [],
+      activityCodeValues: b.activityCodeValues ?? [],
     })),
     printPresets,
+    scheduleLayouts,
   };
   return JSON.stringify(envelope, null, 2);
 }
@@ -59,10 +64,10 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
     return { ok: false, error: `Unsupported backup source (expected app="${BACKUP_APP_ID}").` };
   }
   const version = parsed['schemaVersion'];
-  if (version !== 1 && version !== 2 && version !== 3) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
     return {
       ok: false,
-      error: `Unsupported schemaVersion "${String(version)}" (expected 1, 2, or 3).`,
+      error: `Unsupported schemaVersion "${String(version)}" (expected 1, 2, 3, or 4).`,
     };
   }
   if (typeof parsed['exportedAt'] !== 'string') {
@@ -74,6 +79,12 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
   }
   if (parsed['printPresets'] === undefined) {
     parsed['printPresets'] = [];
+  }
+  if (parsed['scheduleLayouts'] !== undefined && !isArray(parsed['scheduleLayouts'])) {
+    return { ok: false, error: 'Invalid "scheduleLayouts" field (expected an array).' };
+  }
+  if (parsed['scheduleLayouts'] === undefined) {
+    parsed['scheduleLayouts'] = [];
   }
 
   const projects = parsed['projects'];
@@ -121,16 +132,22 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
       return { ok: false, error: `Project bundle #${i + 1} must contain at least one WorkCalendar.` };
     }
 
-    if ((version === 2 || version === 3) && !isArray(bundle['delayEvents'])) {
+    if ((version === 2 || version === 3 || version === 4) && !isArray(bundle['delayEvents'])) {
       return {
         ok: false,
         error: `Project bundle #${i + 1} is missing array "delayEvents" for schema v${version}.`,
       };
     }
 
-    // Backward-compatible migration for v1 backups
+    // Backward-compatible migration for v1/v2/v3 backups
     if (bundle['delayEvents'] === undefined) {
       bundle['delayEvents'] = [];
+    }
+    if (bundle['activityCodeTypes'] === undefined) {
+      bundle['activityCodeTypes'] = [];
+    }
+    if (bundle['activityCodeValues'] === undefined) {
+      bundle['activityCodeValues'] = [];
     }
     for (const act of bundle['activities'] as Array<Record<string, unknown>>) {
       if (act && act['priority'] === undefined) act['priority'] = 0;

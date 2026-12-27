@@ -12,6 +12,18 @@ export interface WbsScheduleRow {
   rollup: WBSRollup | undefined;
 }
 
+export interface GroupScheduleRow {
+  kind: 'group';
+  id: string;
+  depth: number;
+  label: string;
+  labelAr: string;
+  color?: string;
+  isCollapsed: boolean;
+  activityCount: number;
+  rollup: WBSRollup;
+}
+
 export interface ActivityScheduleRow {
   kind: 'activity';
   id: string;
@@ -20,7 +32,7 @@ export interface ActivityScheduleRow {
   scheduled: ScheduledActivity | undefined;
 }
 
-export type ScheduleRow = WbsScheduleRow | ActivityScheduleRow;
+export type ScheduleRow = WbsScheduleRow | GroupScheduleRow | ActivityScheduleRow;
 
 /**
  * Produces the exact flattened display order shared by WbsGrid and GanttChart
@@ -31,6 +43,7 @@ export function buildScheduleRows(
   activities: Activity[],
   wbsRollups: Record<string, WBSRollup>,
   scheduledActivities: Record<string, ScheduledActivity>,
+  allowedActivityIds?: Set<string>,
 ): ScheduleRow[] {
   const childWbs = new Map<string | null, WBSNode[]>();
   const childActs = new Map<string, Activity[]>();
@@ -46,6 +59,7 @@ export function buildScheduleRows(
   }
 
   for (const a of activities) {
+    if (allowedActivityIds && !allowedActivityIds.has(a.id)) continue;
     const list = childActs.get(a.wbsId);
     if (list) list.push(a);
     else childActs.set(a.wbsId, [a]);
@@ -54,9 +68,18 @@ export function buildScheduleRows(
     list.sort((a, b) => a.sortOrder - b.sortOrder);
   }
 
+  const hasMatchingDescendant = (wbsId: string): boolean => {
+    if ((childActs.get(wbsId)?.length ?? 0) > 0) return true;
+    for (const sub of childWbs.get(wbsId) ?? []) {
+      if (hasMatchingDescendant(sub.id)) return true;
+    }
+    return false;
+  };
+
   const rows: ScheduleRow[] = [];
 
   const visitWbs = (node: WBSNode, depth: number) => {
+    if (allowedActivityIds && !hasMatchingDescendant(node.id)) return;
     rows.push({
       kind: 'wbs',
       id: node.id,

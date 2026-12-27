@@ -13,6 +13,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
+import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { PrintPreset } from '@/types/print';
 
 export const APP_SETTING_KEYS = {
@@ -65,6 +66,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     exchangeRates,
     baselines,
     delayEvents,
+    activityCodeTypes,
+    activityCodeValues,
   ] = await Promise.all([
     db.calendars.where('projectId').equals(projectId).toArray(),
     db.wbsNodes.where('projectId').equals(projectId).sortBy('sortOrder'),
@@ -75,6 +78,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     db.exchangeRates.where('projectId').equals(projectId).toArray(),
     db.baselines.where('projectId').equals(projectId).toArray(),
     db.delayEvents.where('projectId').equals(projectId).toArray(),
+    db.activityCodeTypes.where('projectId').equals(projectId).sortBy('order'),
+    db.activityCodeValues.where('projectId').equals(projectId).sortBy('order'),
   ]);
 
   const baselineIds = baselines.map((b) => b.id);
@@ -99,6 +104,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     baselineActivities,
     baselineAssignments,
     delayEvents,
+    activityCodeTypes,
+    activityCodeValues,
   };
 }
 
@@ -118,6 +125,8 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       db.baselineActivities,
       db.baselineAssignments,
       db.delayEvents,
+      db.activityCodeTypes,
+      db.activityCodeValues,
     ],
     async () => {
       const pid = bundle.project.id;
@@ -130,6 +139,8 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
         db.assignments.where('projectId').equals(pid).delete(),
         db.exchangeRates.where('projectId').equals(pid).delete(),
         db.delayEvents.where('projectId').equals(pid).delete(),
+        db.activityCodeTypes.where('projectId').equals(pid).delete(),
+        db.activityCodeValues.where('projectId').equals(pid).delete(),
       ]);
 
       const existingBaselines = await db.baselines.where('projectId').equals(pid).toArray();
@@ -159,6 +170,12 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       }
       if (bundle.delayEvents && bundle.delayEvents.length) {
         await db.delayEvents.bulkPut(bundle.delayEvents);
+      }
+      if (bundle.activityCodeTypes && bundle.activityCodeTypes.length) {
+        await db.activityCodeTypes.bulkPut(bundle.activityCodeTypes);
+      }
+      if (bundle.activityCodeValues && bundle.activityCodeValues.length) {
+        await db.activityCodeValues.bulkPut(bundle.activityCodeValues);
       }
     },
   );
@@ -230,6 +247,48 @@ export async function replacePrintPresets(presets: PrintPreset[]): Promise<void>
     await db.printPresets.clear();
     if (presets.length > 0) {
       await db.printPresets.bulkPut(presets);
+    }
+  });
+}
+
+export async function saveActivityCodeTypesBulk(types: ActivityCodeType[]): Promise<void> {
+  if (types.length === 0) return;
+  await db.activityCodeTypes.bulkPut(types);
+}
+
+export async function deleteActivityCodeTypeRecord(typeId: string): Promise<void> {
+  await db.transaction('rw', [db.activityCodeTypes, db.activityCodeValues], async () => {
+    await db.activityCodeTypes.delete(typeId);
+    await db.activityCodeValues.where('codeTypeId').equals(typeId).delete();
+  });
+}
+
+export async function saveActivityCodeValuesBulk(values: ActivityCodeValue[]): Promise<void> {
+  if (values.length === 0) return;
+  await db.activityCodeValues.bulkPut(values);
+}
+
+export async function deleteActivityCodeValueRecord(valueId: string): Promise<void> {
+  await db.activityCodeValues.delete(valueId);
+}
+
+export async function listScheduleLayouts(): Promise<ScheduleLayout[]> {
+  return db.scheduleLayouts.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function saveScheduleLayout(layout: ScheduleLayout): Promise<void> {
+  await db.scheduleLayouts.put(layout);
+}
+
+export async function deleteScheduleLayout(layoutId: string): Promise<void> {
+  await db.scheduleLayouts.delete(layoutId);
+}
+
+export async function replaceScheduleLayouts(layouts: ScheduleLayout[]): Promise<void> {
+  await db.transaction('rw', [db.scheduleLayouts], async () => {
+    await db.scheduleLayouts.clear();
+    if (layouts.length > 0) {
+      await db.scheduleLayouts.bulkPut(layouts);
     }
   });
 }

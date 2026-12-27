@@ -17,7 +17,7 @@ import {
   listPrintPresets,
   savePrintPreset,
 } from '@/db/repository';
-import { WBS_COLUMN_MAP, getVisibleColumns } from '@/engine/columnDefs';
+import { getColumnDef, getVisibleColumns } from '@/engine/columnDefs';
 import { formatISODate } from '@/engine/dateUtils';
 import {
   PRINT_TOKENS,
@@ -106,6 +106,8 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
     dependencies,
     baselineActivities,
     baselines,
+    activityCodeTypes,
+    activityCodeValues,
     schedule,
   } = useProjectStore();
   const isAr = locale === 'ar';
@@ -126,7 +128,10 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
     setPreviewPageIdx(0);
   }, [printModalOpen]);
 
-  const visibleColumns = useMemo(() => getVisibleColumns(columnConfig), [columnConfig]);
+  const visibleColumns = useMemo(
+    () => getVisibleColumns(columnConfig, activityCodeTypes),
+    [columnConfig, activityCodeTypes],
+  );
 
   const plan = useMemo(() => {
     if (!project || !schedule?.ok) return null;
@@ -139,6 +144,8 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
       dependencies,
       baselineActivities,
       baselines,
+      activityCodeTypes,
+      activityCodeValues,
       schedule,
       rows,
       visibleColumns,
@@ -153,6 +160,8 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
     dependencies,
     baselineActivities,
     baselines,
+    activityCodeTypes,
+    activityCodeValues,
     schedule,
     rows,
     visibleColumns,
@@ -288,6 +297,8 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
         dependencies,
         baselineActivities,
         baselines,
+        activityCodeTypes,
+        activityCodeValues,
         schedule,
         rows,
         visibleColumns,
@@ -880,7 +891,8 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
                   </div>
                   <div className="space-y-1">
                     {visibleColumns.map((col, idx) => {
-                      const def = WBS_COLUMN_MAP[col.id];
+                      const def = getColumnDef(col.id, activityCodeTypes);
+                      if (!def) return null;
                       return (
                         <div
                           key={col.id}
@@ -1072,13 +1084,19 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
                                     ? isAr
                                       ? row.wbs.nameAr
                                       : row.wbs.name
-                                    : isAr
-                                      ? row.activity.nameAr
-                                      : row.activity.name
+                                    : row.kind === 'group'
+                                      ? isAr
+                                        ? row.labelAr
+                                        : row.label
+                                      : isAr
+                                        ? row.activity.nameAr
+                                        : row.activity.name
                                   : c.id === 'activityCode'
                                     ? row.kind === 'wbs'
                                       ? row.wbs.code
-                                      : row.activity.activityCode
+                                      : row.kind === 'group'
+                                        ? ''
+                                        : row.activity.activityCode
                                     : '·'}
                               </div>
                             ))}

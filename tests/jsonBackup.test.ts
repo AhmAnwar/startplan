@@ -9,11 +9,22 @@ import {
 } from '@/engine/exporters/jsonBackup';
 import { createDefaultPrintPreset } from '@/engine/exporters/ganttPdfLayout';
 
-describe('JSON Backup & Restore (v1/v2 backward compatibility + v3 full round-trip)', () => {
-  it('round-trips a full v3 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, and printPresets', () => {
+describe('JSON Backup & Restore (v1/v2/v3 backward compatibility + v4 full round-trip)', () => {
+  it('round-trips a full v4 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, printPresets, activityCodes, and scheduleLayouts', () => {
     const seed = buildSeedProjectBundle();
     const preset = { ...createDefaultPrintPreset('en'), id: 'p-test-1', name: 'Company A3' };
-    const json = serializeJsonBackup([seed], [preset]);
+    const layout = {
+      id: 'ly-test-1',
+      name: 'Critical Civil',
+      visibleColumns: ['activityCode', 'name', 'code:ct-disc'],
+      columnWidths: { activityCode: 80, name: 220, 'code:ct-disc': 110 },
+      groupBy: [{ field: 'code:ct-disc' as const, direction: 'asc' as const }],
+      sortBy: [],
+      filterConfig: { logic: 'AND' as const, rules: [], quickPreset: 'critical' as const },
+      createdAt: '2026-12-27T00:00:00.000Z',
+      updatedAt: '2026-12-27T00:00:00.000Z',
+    };
+    const json = serializeJsonBackup([seed], [preset], [layout]);
     const parsed = parseAndValidateJsonBackup(json);
 
     expect(parsed.ok).toBe(true);
@@ -21,10 +32,14 @@ describe('JSON Backup & Restore (v1/v2 backward compatibility + v3 full round-tr
 
     expect(parsed.envelope.app).toBe(BACKUP_APP_ID);
     expect(parsed.envelope.schemaVersion).toBe(BACKUP_SCHEMA_VERSION);
-    expect(BACKUP_SCHEMA_VERSION).toBe(3);
+    expect(BACKUP_SCHEMA_VERSION).toBe(4);
     expect(parsed.envelope.projects.length).toBe(1);
     expect(parsed.envelope.printPresets?.length).toBe(1);
     expect(parsed.envelope.printPresets?.[0]?.name).toBe('Company A3');
+    expect(parsed.envelope.scheduleLayouts?.length).toBe(1);
+    expect(parsed.envelope.scheduleLayouts?.[0]?.name).toBe('Critical Civil');
+    expect(parsed.envelope.projects[0]?.activityCodeTypes?.length).toBe(4);
+    expect(parsed.envelope.projects[0]?.activityCodeValues?.length).toBeGreaterThanOrEqual(10);
 
     const restored = parsed.envelope.projects[0]!;
     expect(restored.project.code).toBe(seed.project.code);
@@ -84,6 +99,25 @@ describe('JSON Backup & Restore (v1/v2 backward compatibility + v3 full round-tr
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.envelope.printPresets).toEqual([]);
+    expect(parsed.envelope.scheduleLayouts).toEqual([]);
+  });
+
+  it('restores legacy v3 JSON backups cleanly with empty activityCodes and scheduleLayouts', () => {
+    const seed = buildSeedProjectBundle();
+    const { activityCodeTypes: _t, activityCodeValues: _v, ...v3Bundle } = seed;
+    const v3Json = JSON.stringify({
+      app: 'StartPlan',
+      schemaVersion: 3,
+      exportedAt: '2026-12-24T00:00:00.000Z',
+      projects: [{ ...v3Bundle, delayEvents: [] }],
+      printPresets: [],
+    });
+    const parsed = parseAndValidateJsonBackup(v3Json);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.envelope.projects[0]?.activityCodeTypes).toEqual([]);
+    expect(parsed.envelope.projects[0]?.activityCodeValues).toEqual([]);
+    expect(parsed.envelope.scheduleLayouts).toEqual([]);
   });
 
   it('rejects corrupted JSON, wrong app identifier, wrong schemaVersion, or missing calendars', () => {

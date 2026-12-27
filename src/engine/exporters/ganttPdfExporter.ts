@@ -34,6 +34,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type {
   GanttPdfLayoutPlan,
   GanttPdfPageSlice,
@@ -476,6 +477,8 @@ export interface GenerateGanttPdfInput {
   dependencies: Dependency[];
   baselineActivities: BaselineActivitySnapshot[];
   baselines: Baseline[];
+  activityCodeTypes?: ActivityCodeType[];
+  activityCodeValues?: ActivityCodeValue[];
   schedule: ScheduleResult;
   rows: ScheduleRow[];
   visibleColumns: WbsColumnState[];
@@ -507,6 +510,7 @@ export function buildGanttPdfPlan(input: Omit<GenerateGanttPdfInput, 'onProgress
     rowCount: input.rows.length,
     rangeStartEpoch: startEpoch,
     rangeEndEpoch: endEpoch,
+    codeTypes: input.activityCodeTypes,
   });
 }
 
@@ -572,6 +576,7 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
     baselineActivities,
     activeBaselineId: project.activeBaselineId,
     scheduledActivities: schedule.activities,
+    codeValues: input.activityCodeValues,
   });
 
   const printDate = formatISODate(Math.floor(Date.now() / 86_400_000));
@@ -689,8 +694,8 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
       const ry = bodyY + rIdx * plan.rowHeightMm;
       const rh = plan.rowHeightMm;
 
-      if (row.kind === 'wbs') {
-        doc.setFillColor(239, 246, 255);
+      if (row.kind === 'wbs' || row.kind === 'group') {
+        doc.setFillColor(row.kind === 'group' ? 241 : 239, row.kind === 'group' ? 245 : 246, row.kind === 'group' ? 249 : 255);
         if (slice.includeGrid) doc.rect(gridX, ry, slice.gridWidthMm, rh, 'F');
         doc.rect(timelineX, ry, slice.timelineWidthMm, rh, 'F');
       } else if (rIdx % 2 === 1) {
@@ -715,7 +720,25 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
           const cell =
             row.kind === 'wbs'
               ? formatWbsCell(colId, row.wbs, row.rollup, fmtCtx)
-              : formatActivityCell(colId, row.activity, row.scheduled, fmtCtx);
+              : row.kind === 'group'
+                ? {
+                    text:
+                      colId === 'name'
+                        ? `${isAr ? row.labelAr : row.label} (${row.activityCount})`
+                        : colId === 'duration'
+                          ? `${row.rollup.durationDays}${isAr ? 'ي' : 'd'}`
+                          : colId === 'start' || colId === 'earlyStart'
+                            ? row.rollup.earlyStart
+                            : colId === 'finish' || colId === 'earlyFinish'
+                              ? row.rollup.earlyFinish
+                              : colId === 'physicalPercent'
+                                ? `${Math.round(row.rollup.physicalPercentComplete)}%`
+                                : colId === 'totalFloat'
+                                  ? String(row.rollup.totalFloat)
+                                  : '',
+                    tone: 'neutral' as CellTone,
+                  }
+                : formatActivityCell(colId, row.activity, row.scheduled, fmtCtx);
 
           if (preset.showGridLines) {
             doc.setDrawColor(226, 232, 240);
@@ -723,13 +746,14 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
             doc.line(colX, ry, colX, ry + rh);
           }
 
+          const isSummaryRow = row.kind === 'wbs' || row.kind === 'group';
           if (colId === 'name') {
             const indentMm = Math.min(8, row.depth * 2.2);
             const nameX = isAr ? colX : colX + indentMm;
             const nameW = Math.max(4, col.widthMm - indentMm);
             drawTextInBox(doc, cell.text, nameX, ry, nameW, rh, {
-              fontSizePt: row.kind === 'wbs' ? 6.5 : 6.1,
-              bold: row.kind === 'wbs',
+              fontSizePt: isSummaryRow ? 6.5 : 6.1,
+              bold: isSummaryRow,
               align: isAr ? 'right' : 'left',
               color: toneRgb(cell.tone),
               isRtl: isAr,
@@ -737,7 +761,7 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
           } else {
             drawTextInBox(doc, cell.text, colX, ry, col.widthMm, rh, {
               fontSizePt: 5.8,
-              bold: row.kind === 'wbs' || colId === 'activityCode',
+              bold: isSummaryRow || colId === 'activityCode',
               align: isAr && col.align === 'left' ? 'right' : col.align,
               color: toneRgb(cell.tone),
               isRtl: isAr,
@@ -748,14 +772,15 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
       }
 
       // Gantt bar / diamond / rollup bracket
-      if (row.kind === 'wbs' && row.rollup) {
+      if ((row.kind === 'wbs' || row.kind === 'group') && row.rollup) {
         const sE = row.rollup.esEpoch;
         const fE = row.rollup.efEpoch;
         if (fE >= slice.rangeStartEpoch && sE <= slice.rangeEndEpoch) {
           const bx = dateToX(sE);
           const bx2 = dateToX(fE);
           const bw = Math.max(1, bx2 - bx);
-          doc.setFillColor(30, 58, 138);
+          const grpRgb = row.kind === 'group' && row.color ? hexToRgb(row.color, [30, 58, 138]) : [30, 58, 138] as [number, number, number];
+          doc.setFillColor(grpRgb[0], grpRgb[1], grpRgb[2]);
           doc.rect(bx, ry + rh * 0.28, bw, rh * 0.22, 'F');
           doc.triangle(bx, ry + rh * 0.5, bx + 1.2, ry + rh * 0.5, bx, ry + rh * 0.72, 'F');
           doc.triangle(bx2, ry + rh * 0.5, bx2 - 1.2, ry + rh * 0.5, bx2, ry + rh * 0.72, 'F');

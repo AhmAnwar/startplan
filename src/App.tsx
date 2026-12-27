@@ -28,6 +28,8 @@ export function App() {
     setInspectorActivityId,
     setColumnChooserOpen,
     setPrintModalOpen,
+    setActivityCodesModalOpen,
+    setGroupFilterModalOpen,
     showToast,
     initPreferences,
   } = useUIStore();
@@ -54,6 +56,8 @@ export function App() {
         setInspectorActivityId(null);
         setColumnChooserOpen(false);
         setPrintModalOpen(false);
+        setActivityCodesModalOpen(false);
+        setGroupFilterModalOpen(false);
         setShortcutsOpen(false);
         setResetConfirmOpen(false);
         return;
@@ -85,7 +89,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen]);
+  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen]);
 
   if (!initialized || loading) {
     return (

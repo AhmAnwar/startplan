@@ -114,6 +114,8 @@ export interface Activity {
   constraintDate?: ISODateString;
   /** Manual leveling priority (higher = scheduled earlier when Total Float ties) */
   priority?: number;
+  /** P6 Activity Code assignments mapping codeTypeId -> valueId */
+  codeValues?: Record<string, string>;
   notes?: string;
   sortOrder: number;
 }

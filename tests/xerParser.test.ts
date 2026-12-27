@@ -37,6 +37,9 @@ describe('Primavera P6 (.xer) Parser & Serializer', () => {
     expect(xerText).toContain('%T\tTASKPRED');
     expect(xerText).toContain('%T\tRSRC');
     expect(xerText).toContain('%T\tTASKRSRC');
+    expect(xerText).toContain('%T\tACTVTYPE');
+    expect(xerText).toContain('%T\tACTVCODE');
+    expect(xerText).toContain('%T\tTASKACTV');
     expect(xerText).toContain('%E');
 
     const reimported = parseXer(xerText);
@@ -48,6 +51,15 @@ describe('Primavera P6 (.xer) Parser & Serializer', () => {
     expect(b.resources.length).toBe(seed.resources.length);
     expect(b.assignments.length).toBe(seed.assignments.length);
     expect(b.calendars.length).toBe(seed.calendars.length);
+    expect(b.activityCodeTypes?.length).toBe(seed.activityCodeTypes?.length);
+    expect(b.activityCodeValues?.length).toBe(seed.activityCodeValues?.length);
+
+    // Check exact Activity Code assignments round-tripped 100%
+    const discType = b.activityCodeTypes!.find((t) => t.name === 'Discipline')!;
+    const origA3020Check = b.activities.find((a) => a.activityCode === 'A3020')!;
+    const assignedDiscValId = origA3020Check.codeValues?.[discType.id];
+    const assignedDiscVal = b.activityCodeValues!.find((v) => v.id === assignedDiscValId);
+    expect(assignedDiscVal?.code).toBe('CIV');
 
     // Check exact durations, dependency types/lags, and resource costs match
     const origA3020 = seed.activities.find((a) => a.activityCode === 'A3020')!;

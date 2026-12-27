@@ -9,10 +9,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  WBS_COLUMN_MAP,
   buildColumnFormatContext,
   formatActivityCell,
   formatWbsCell,
+  getColumnDef,
   getVisibleColumns,
   type CellTone,
   type WbsColumnId,
@@ -39,6 +39,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
     setInspectorActivityId,
     columnConfig,
     resizeColumn,
+    toggleGroupCollapse,
     showToast,
   } = useUIStore();
   const {
@@ -48,6 +49,8 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
     activities,
     dependencies,
     baselineActivities,
+    activityCodeTypes,
+    activityCodeValues,
     schedule,
     toggleWbsCollapse,
     updateActivity,
@@ -65,7 +68,10 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
   } | null>(null);
   const [draftValue, setDraftValue] = useState('');
 
-  const visibleCols = useMemo(() => getVisibleColumns(columnConfig), [columnConfig]);
+  const visibleCols = useMemo(
+    () => getVisibleColumns(columnConfig, activityCodeTypes),
+    [columnConfig, activityCodeTypes],
+  );
 
   const totalWidth = useMemo(
     () => visibleCols.reduce((sum, c) => sum + c.width, 0) + ACTIONS_COL_WIDTH,
@@ -85,6 +91,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
         baselineActivities,
         activeBaselineId: project?.activeBaselineId ?? null,
         scheduledActivities: schedule?.ok ? schedule.activities : {},
+        codeValues: activityCodeValues,
       }),
     [
       locale,
@@ -96,6 +103,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
       activities,
       dependencies,
       baselineActivities,
+      activityCodeValues,
       schedule,
     ],
   );
@@ -217,7 +225,8 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
           className="sticky top-0 z-20 flex items-center border-b border-app-border-strong bg-app-surface-alt text-[11px] font-bold text-text-muted uppercase tracking-wide"
         >
           {visibleCols.map((col) => {
-            const def = WBS_COLUMN_MAP[col.id];
+            const def = getColumnDef(col.id, activityCodeTypes);
+            if (!def) return null;
             return (
               <div
                 key={col.id}
@@ -252,6 +261,89 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
             const isHovered = hoveredId === row.id;
             const indentPx = row.depth * 14;
 
+            if (row.kind === 'group') {
+              const r = row.rollup;
+              return (
+                <div
+                  key={row.id}
+                  data-testid={`group-row-${row.id}`}
+                  style={{ height: ROW_HEIGHT }}
+                  onMouseEnter={() => onHoverId(row.id)}
+                  onMouseLeave={() => onHoverId(null)}
+                  className={`flex items-center border-b border-app-border text-xs font-bold transition-colors ${
+                    isHovered ? 'bg-brand-soft/90' : 'bg-app-surface-alt'
+                  } text-text-primary`}
+                >
+                  {visibleCols.map((col) => {
+                    const def = getColumnDef(col.id, activityCodeTypes);
+                    if (!def) return null;
+
+                    if (col.id === 'name') {
+                      return (
+                        <div
+                          key={col.id}
+                          style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                          className="shrink-0 px-2 border-e border-app-border/60 h-full flex items-center gap-1.5 overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupCollapse(row.id)}
+                            className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-brand/15 cursor-pointer"
+                          >
+                            {row.isCollapsed ? (
+                              <CollapseChevron className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          {row.color && (
+                            <span
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: row.color }}
+                            />
+                          )}
+                          <span className="truncate">{isAr ? row.labelAr : row.label}</span>
+                          <span className="text-[10px] font-mono text-text-muted shrink-0">
+                            ({row.activityCount})
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const valText =
+                      col.id === 'duration'
+                        ? `${r.durationDays}${isAr ? 'ي' : 'd'}`
+                        : col.id === 'start' || col.id === 'earlyStart'
+                          ? r.earlyStart || '—'
+                          : col.id === 'finish' || col.id === 'earlyFinish'
+                            ? r.earlyFinish || '—'
+                            : col.id === 'totalFloat'
+                              ? String(r.totalFloat)
+                              : col.id === 'physicalPercent'
+                                ? `${Math.round(r.physicalPercentComplete)}%`
+                                : col.id === 'budgetedCost'
+                                  ? `${Math.round(r.plannedCostBase).toLocaleString('en-US')} ${project?.baseCurrency ?? 'USD'}`
+                                  : col.id === 'actualCost'
+                                    ? `${Math.round(r.actualCostBase).toLocaleString('en-US')} ${project?.baseCurrency ?? 'USD'}`
+                                    : '';
+
+                    return (
+                      <div
+                        key={col.id}
+                        style={{ width: col.width }}
+                        className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
+                          def.align,
+                        )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} text-text-secondary`}
+                      >
+                        <span className="truncate">{valText}</span>
+                      </div>
+                    );
+                  })}
+                  <div style={{ width: ACTIONS_COL_WIDTH }} className="shrink-0 h-full" />
+                </div>
+              );
+            }
+
             if (row.kind === 'wbs') {
               return (
                 <div
@@ -264,7 +356,8 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                   } text-text-primary`}
                 >
                   {visibleCols.map((col) => {
-                    const def = WBS_COLUMN_MAP[col.id];
+                    const def = getColumnDef(col.id, activityCodeTypes);
+                    if (!def) return null;
                     const cell = formatWbsCell(col.id, row.wbs, row.rollup, fmtCtx);
 
                     if (col.id === 'name') {
@@ -384,7 +477,8 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                 }`}
               >
                 {visibleCols.map((col) => {
-                  const def = WBS_COLUMN_MAP[col.id];
+                  const def = getColumnDef(col.id, activityCodeTypes);
+                  if (!def) return null;
                   const cell = formatActivityCell(col.id, act, s, fmtCtx);
 
                   // Inline-editable Name

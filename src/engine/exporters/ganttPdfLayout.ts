@@ -5,6 +5,7 @@
  */
 
 import type { GanttZoom, Locale } from '@/types/domain';
+import type { ActivityCodeType } from '@/types/codes';
 import type {
   GanttPdfLayoutPlan,
   GanttPdfPageSlice,
@@ -15,7 +16,7 @@ import type {
   PrintPreset,
   PrintZoneConfig,
 } from '@/types/print';
-import { WBS_COLUMN_MAP, type WbsColumnState } from '@/engine/columnDefs';
+import { getColumnDef, type WbsColumnState } from '@/engine/columnDefs';
 
 /** Standard portrait dimensions in millimeters */
 export const PAPER_DIMENSIONS_MM: Record<PaperSize, { width: number; height: number }> = {
@@ -260,6 +261,7 @@ export interface ComputeLayoutParams {
   rangeEndEpoch: number; // exclusive
   rowHeightMm?: number;
   tableHeaderHeightMm?: number;
+  codeTypes?: ActivityCodeType[];
 }
 
 /**
@@ -295,13 +297,17 @@ export function computeGanttPdfLayout(params: ComputeLayoutParams): GanttPdfLayo
   // Convert active pixel column widths to mm (1px ≈ 0.22mm compact print scale)
   const pxToMm = 0.21;
   const rawColumns: PdfColumnSlice[] = visibleColumns.map((col) => {
-    const def = WBS_COLUMN_MAP[col.id];
-    const label = locale === 'ar' ? def.shortLabelAr : def.shortLabelEn;
+    const def = getColumnDef(col.id, params.codeTypes ?? []);
+    const label = def
+      ? locale === 'ar'
+        ? def.shortLabelAr
+        : def.shortLabelEn
+      : col.id.replace(/^code:/, '');
     return {
       id: col.id,
       label,
       widthMm: Math.max(9, col.width * pxToMm),
-      align: def.align,
+      align: def?.align ?? 'left',
     };
   });
 

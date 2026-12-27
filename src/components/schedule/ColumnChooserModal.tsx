@@ -13,14 +13,16 @@ import {
 import {
   WBS_COLUMN_DEFS,
   WBS_COLUMN_GROUP_LABELS,
-  WBS_COLUMN_MAP,
   WBS_COLUMN_PRESETS,
   buildColumnConfigFromPreset,
+  getColumnDef,
   getDefaultColumnConfig,
+  normalizeColumnConfig,
   type WbsColumnGroup,
   type WbsColumnId,
   type WbsColumnState,
 } from '@/engine/columnDefs';
+import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 
 const GROUP_ORDER: WbsColumnGroup[] = [
@@ -31,6 +33,7 @@ const GROUP_ORDER: WbsColumnGroup[] = [
   'status',
   'logic',
   'costs',
+  'codes',
 ];
 
 export function ColumnChooserModal() {
@@ -42,9 +45,12 @@ export function ColumnChooserModal() {
     setColumnConfig,
     showToast,
   } = useUIStore();
+  const { activityCodeTypes } = useProjectStore();
   const isAr = locale === 'ar';
 
-  const [draft, setDraft] = useState<WbsColumnState[]>(columnConfig);
+  const [draft, setDraft] = useState<WbsColumnState[]>(() =>
+    normalizeColumnConfig(columnConfig, activityCodeTypes),
+  );
   const [search, setSearch] = useState('');
   const [selectedAvailable, setSelectedAvailable] = useState<WbsColumnId | null>(null);
   const [selectedVisible, setSelectedVisible] = useState<WbsColumnId | null>(null);
@@ -52,39 +58,42 @@ export function ColumnChooserModal() {
 
   useEffect(() => {
     if (columnChooserOpen) {
-      setDraft(columnConfig);
+      setDraft(normalizeColumnConfig(columnConfig, activityCodeTypes));
       setSearch('');
       setSelectedAvailable(null);
       setSelectedVisible(null);
     }
-  }, [columnChooserOpen, columnConfig]);
+  }, [columnChooserOpen, columnConfig, activityCodeTypes]);
 
   const q = search.trim().toLowerCase();
 
   const visibleList = useMemo(() => draft.filter((c) => c.visible), [draft]);
   const hiddenList = useMemo(() => {
-    const filtered = draft.filter((c) => !c.visible);
+    const filtered = draft.filter((c) => !c.visible && Boolean(getColumnDef(c.id, activityCodeTypes)));
     if (!q) return filtered;
     return filtered.filter((c) => {
-      const def = WBS_COLUMN_MAP[c.id];
+      const def = getColumnDef(c.id, activityCodeTypes);
+      if (!def) return false;
       return (
         def.labelEn.toLowerCase().includes(q) ||
         def.labelAr.toLowerCase().includes(q) ||
         def.id.toLowerCase().includes(q)
       );
     });
-  }, [draft, q]);
+  }, [draft, q, activityCodeTypes]);
 
   const groupedHidden = useMemo(() => {
     const map = new Map<WbsColumnGroup, WbsColumnState[]>();
     for (const c of hiddenList) {
-      const g = WBS_COLUMN_MAP[c.id].group;
+      const def = getColumnDef(c.id, activityCodeTypes);
+      if (!def) continue;
+      const g = def.group;
       const list = map.get(g);
       if (list) list.push(c);
       else map.set(g, [c]);
     }
     return map;
-  }, [hiddenList]);
+  }, [hiddenList, activityCodeTypes]);
 
   if (!columnChooserOpen) return null;
 
@@ -101,8 +110,8 @@ export function ColumnChooserModal() {
   };
 
   const moveToHidden = (id: WbsColumnId) => {
-    const def = WBS_COLUMN_MAP[id];
-    if (def.locked) return;
+    const def = getColumnDef(id, activityCodeTypes);
+    if (def?.locked) return;
     setDraft((prev) => {
       const target = prev.find((c) => c.id === id);
       if (!target || !target.visible) return prev;
@@ -247,7 +256,8 @@ export function ColumnChooserModal() {
                     </div>
                     <div className="space-y-0.5 mt-0.5">
                       {items.map((col) => {
-                        const def = WBS_COLUMN_MAP[col.id];
+                        const def = getColumnDef(col.id, activityCodeTypes);
+                        if (!def) return null;
                         const active = selectedAvailable === col.id;
                         return (
                           <button
@@ -299,7 +309,7 @@ export function ColumnChooserModal() {
             </button>
             <button
               type="button"
-              disabled={!selectedVisible || Boolean(WBS_COLUMN_MAP[selectedVisible].locked)}
+              disabled={!selectedVisible || Boolean(getColumnDef(selectedVisible, activityCodeTypes)?.locked)}
               data-testid="col-remove-btn"
               onClick={() => selectedVisible && moveToHidden(selectedVisible)}
               title={isAr ? 'إخفاء العمود المحدد' : 'Hide selected column'}
@@ -344,7 +354,8 @@ export function ColumnChooserModal() {
             </div>
             <div className="flex-1 min-h-[240px] max-h-[380px] overflow-y-auto p-1.5 space-y-1">
               {visibleList.map((col) => {
-                const def = WBS_COLUMN_MAP[col.id];
+                const def = getColumnDef(col.id, activityCodeTypes);
+                if (!def) return null;
                 const active = selectedVisible === col.id;
                 return (
                   <div

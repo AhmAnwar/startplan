@@ -12,6 +12,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from './domain';
+import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from './codes';
 import type { PrintPreset } from './print';
 
 export interface ProjectBundle {
@@ -27,14 +28,17 @@ export interface ProjectBundle {
   baselineActivities: BaselineActivitySnapshot[];
   baselineAssignments: BaselineAssignmentSnapshot[];
   delayEvents?: DelayEvent[];
+  activityCodeTypes?: ActivityCodeType[];
+  activityCodeValues?: ActivityCodeValue[];
 }
 
 export interface JsonBackupEnvelope {
   app: 'StartPlan';
-  schemaVersion: 1 | 2 | 3;
+  schemaVersion: 1 | 2 | 3 | 4;
   exportedAt: string;
   projects: ProjectBundle[];
   printPresets?: PrintPreset[];
+  scheduleLayouts?: ScheduleLayout[];
 }
 
 export interface ImportDiagnostic {

@@ -14,12 +14,18 @@ import type {
 } from '@/types/domain';
 import {
   APP_SETTING_KEYS,
+  deleteActivityCodeTypeRecord,
+  deleteActivityCodeValueRecord,
   getSetting,
   listProjects,
   listPrintPresets,
+  listScheduleLayouts,
   loadProjectBundle,
   replacePrintPresets,
+  replaceScheduleLayouts,
   saveActivitiesBulk,
+  saveActivityCodeTypesBulk,
+  saveActivityCodeValuesBulk,
   saveAssignmentsBulk,
   saveCalendarsBulk,
   saveDelayEventsBulk,
@@ -38,6 +44,7 @@ import { useHistoryStore } from './useHistoryStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { ProjectBundle } from '@/types/io';
 import type { PrintPreset } from '@/types/print';
 
@@ -57,6 +64,8 @@ interface ProjectState {
   baselineActivities: BaselineActivitySnapshot[];
   baselineAssignments: BaselineAssignmentSnapshot[];
   delayEvents: DelayEvent[];
+  activityCodeTypes: ActivityCodeType[];
+  activityCodeValues: ActivityCodeValue[];
   schedule: ScheduleComputation | null;
 
   bootstrap: () => Promise<void>;
@@ -81,12 +90,22 @@ interface ProjectState {
   applyLeveledActivities: (activities: Activity[]) => Promise<void>;
   upsertDelayEvent: (event: DelayEvent) => Promise<void>;
   deleteDelayEvent: (eventId: string) => Promise<void>;
+  upsertActivityCodeType: (codeType: ActivityCodeType) => Promise<void>;
+  deleteActivityCodeType: (typeId: string) => Promise<void>;
+  upsertActivityCodeValue: (codeValue: ActivityCodeValue) => Promise<void>;
+  deleteActivityCodeValue: (valueId: string) => Promise<void>;
+  assignActivityCode: (activityId: string, codeTypeId: string, valueId: string | null) => Promise<void>;
+  bulkAssignActivityCode: (activityIds: string[], codeTypeId: string, valueId: string | null) => Promise<void>;
   getProjectBundle: () => ProjectBundle | null;
   importBundle: (bundle: ProjectBundle) => Promise<void>;
   undo: () => Promise<boolean>;
   redo: () => Promise<boolean>;
   exportBackupJson: () => Promise<string>;
-  restoreBackupProjects: (projects: ProjectBundle[], printPresets?: PrintPreset[]) => Promise<void>;
+  restoreBackupProjects: (
+    projects: ProjectBundle[],
+    printPresets?: PrintPreset[],
+    scheduleLayouts?: ScheduleLayout[],
+  ) => Promise<void>;
 
   // Phase 3: WBS, Activity, Dependency mutations
   toggleWbsCollapse: (wbsId: string) => Promise<void>;
@@ -147,6 +166,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   baselineActivities: [],
   baselineAssignments: [],
   delayEvents: [],
+  activityCodeTypes: [],
+  activityCodeValues: [],
   schedule: null,
 
   recalculateSchedule: () => {
@@ -195,6 +216,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           bundle.delayEvents = freshSeed.delayEvents;
           await db.delayEvents.bulkPut(bundle.delayEvents);
         }
+        if (
+          (!bundle.activityCodeTypes || bundle.activityCodeTypes.length === 0) &&
+          freshSeed.activityCodeTypes?.length
+        ) {
+          bundle.activityCodeTypes = freshSeed.activityCodeTypes;
+          bundle.activityCodeValues = freshSeed.activityCodeValues ?? [];
+          const seedMap = new Map(freshSeed.activities.map((a) => [a.activityCode, a.codeValues]));
+          bundle.activities = bundle.activities.map((a) => {
+            if (a.codeValues && Object.keys(a.codeValues).length > 0) return a;
+            const cv = seedMap.get(a.activityCode);
+            return cv ? { ...a, codeValues: { ...cv } } : a;
+          });
+          await saveActivityCodeTypesBulk(bundle.activityCodeTypes);
+          await saveActivityCodeValuesBulk(bundle.activityCodeValues);
+          await saveActivitiesBulk(bundle.activities);
+        }
       }
 
       const schedule = runCpmFromState(bundle);
@@ -214,6 +251,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         baselineActivities: bundle.baselineActivities,
         baselineAssignments: bundle.baselineAssignments,
         delayEvents: bundle.delayEvents ?? [],
+        activityCodeTypes: bundle.activityCodeTypes ?? [],
+        activityCodeValues: bundle.activityCodeValues ?? [],
         schedule,
       });
     } catch (err) {
@@ -244,6 +283,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: seed.baselineActivities,
       baselineAssignments: seed.baselineAssignments,
       delayEvents: seed.delayEvents ?? [],
+      activityCodeTypes: seed.activityCodeTypes ?? [],
+      activityCodeValues: seed.activityCodeValues ?? [],
       schedule,
     });
   },
@@ -904,6 +945,87 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     await db.delayEvents.delete(eventId);
   },
 
+  upsertActivityCodeType: async (codeType) => {
+    const state = get();
+    const exists = state.activityCodeTypes.some((t) => t.id === codeType.id);
+    const next = exists
+      ? state.activityCodeTypes.map((t) => (t.id === codeType.id ? codeType : t))
+      : [...state.activityCodeTypes, codeType];
+    set({ activityCodeTypes: next.sort((a, b) => a.order - b.order) });
+    await saveActivityCodeTypesBulk([codeType]);
+  },
+
+  deleteActivityCodeType: async (typeId) => {
+    const state = get();
+    const nextTypes = state.activityCodeTypes.filter((t) => t.id !== typeId);
+    const nextVals = state.activityCodeValues.filter((v) => v.codeTypeId !== typeId);
+    const nextActs = state.activities.map((a) => {
+      if (!a.codeValues || !(typeId in a.codeValues)) return a;
+      const copy = { ...a.codeValues };
+      delete copy[typeId];
+      return { ...a, codeValues: copy };
+    });
+    set({ activityCodeTypes: nextTypes, activityCodeValues: nextVals, activities: nextActs });
+    await deleteActivityCodeTypeRecord(typeId);
+    await saveActivitiesBulk(nextActs.filter((a) => state.activities.find((o) => o.id === a.id) !== a));
+  },
+
+  upsertActivityCodeValue: async (codeValue) => {
+    const state = get();
+    const exists = state.activityCodeValues.some((v) => v.id === codeValue.id);
+    const next = exists
+      ? state.activityCodeValues.map((v) => (v.id === codeValue.id ? codeValue : v))
+      : [...state.activityCodeValues, codeValue];
+    set({ activityCodeValues: next.sort((a, b) => a.order - b.order) });
+    await saveActivityCodeValuesBulk([codeValue]);
+  },
+
+  deleteActivityCodeValue: async (valueId) => {
+    const state = get();
+    const nextVals = state.activityCodeValues.filter((v) => v.id !== valueId);
+    const changed: Activity[] = [];
+    const nextActs = state.activities.map((a) => {
+      if (!a.codeValues) return a;
+      let hit = false;
+      const copy = { ...a.codeValues };
+      for (const [k, v] of Object.entries(copy)) {
+        if (v === valueId) {
+          delete copy[k];
+          hit = true;
+        }
+      }
+      if (!hit) return a;
+      const updated = { ...a, codeValues: copy };
+      changed.push(updated);
+      return updated;
+    });
+    set({ activityCodeValues: nextVals, activities: nextActs });
+    await deleteActivityCodeValueRecord(valueId);
+    if (changed.length > 0) await saveActivitiesBulk(changed);
+  },
+
+  assignActivityCode: async (activityId, codeTypeId, valueId) => {
+    await get().bulkAssignActivityCode([activityId], codeTypeId, valueId);
+  },
+
+  bulkAssignActivityCode: async (activityIds, codeTypeId, valueId) => {
+    if (activityIds.length === 0) return;
+    const state = get();
+    const idSet = new Set(activityIds);
+    const changed: Activity[] = [];
+    const nextActs = state.activities.map((a) => {
+      if (!idSet.has(a.id)) return a;
+      const copy = { ...(a.codeValues ?? {}) };
+      if (valueId) copy[codeTypeId] = valueId;
+      else delete copy[codeTypeId];
+      const updated = { ...a, codeValues: copy };
+      changed.push(updated);
+      return updated;
+    });
+    set({ activities: nextActs });
+    if (changed.length > 0) await saveActivitiesBulk(changed);
+  },
+
   getProjectBundle: () => {
     const state = get();
     if (!state.project) return null;
@@ -920,6 +1042,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: state.baselineActivities,
       baselineAssignments: state.baselineAssignments,
       delayEvents: state.delayEvents,
+      activityCodeTypes: state.activityCodeTypes,
+      activityCodeValues: state.activityCodeValues,
     };
   },
 
@@ -943,6 +1067,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: bundle.baselineActivities,
       baselineAssignments: bundle.baselineAssignments,
       delayEvents: bundle.delayEvents ?? [],
+      activityCodeTypes: bundle.activityCodeTypes ?? [],
+      activityCodeValues: bundle.activityCodeValues ?? [],
       schedule,
     });
   },
@@ -966,6 +1092,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: restored.baselineActivities,
       baselineAssignments: restored.baselineAssignments,
       delayEvents: restored.delayEvents ?? [],
+      activityCodeTypes: restored.activityCodeTypes ?? [],
+      activityCodeValues: restored.activityCodeValues ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -991,6 +1119,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: restored.baselineActivities,
       baselineAssignments: restored.baselineAssignments,
       delayEvents: restored.delayEvents ?? [],
+      activityCodeTypes: restored.activityCodeTypes ?? [],
+      activityCodeValues: restored.activityCodeValues ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -1008,11 +1138,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const cur = get().getProjectBundle();
       if (cur) bundles.push(cur);
     }
-    const presets = await listPrintPresets();
-    return serializeJsonBackup(bundles, presets);
+    const [presets, layouts] = await Promise.all([
+      listPrintPresets(),
+      listScheduleLayouts(),
+    ]);
+    return serializeJsonBackup(bundles, presets, layouts);
   },
 
-  restoreBackupProjects: async (projects, printPresets) => {
+  restoreBackupProjects: async (projects, printPresets, scheduleLayouts) => {
     await db.transaction(
       'rw',
       [
@@ -1028,6 +1161,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         db.baselineActivities,
         db.baselineAssignments,
         db.delayEvents,
+        db.activityCodeTypes,
+        db.activityCodeValues,
       ],
       async () => {
         await Promise.all([
@@ -1043,6 +1178,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           db.baselineActivities.clear(),
           db.baselineAssignments.clear(),
           db.delayEvents.clear(),
+          db.activityCodeTypes.clear(),
+          db.activityCodeValues.clear(),
         ]);
       },
     );
@@ -1052,6 +1189,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
     if (printPresets !== undefined) {
       await replacePrintPresets(printPresets);
+    }
+    if (scheduleLayouts !== undefined) {
+      await replaceScheduleLayouts(scheduleLayouts);
     }
     const primary = projects[0]!;
     await setSetting(APP_SETTING_KEYS.activeProjectId, primary.project.id);
@@ -1071,6 +1211,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       baselineActivities: primary.baselineActivities,
       baselineAssignments: primary.baselineAssignments,
       delayEvents: primary.delayEvents ?? [],
+      activityCodeTypes: primary.activityCodeTypes ?? [],
+      activityCodeValues: primary.activityCodeValues ?? [],
       schedule,
     });
   },

@@ -1,5 +1,13 @@
 import { create } from 'zustand';
 import type { ActiveView, GanttZoom, Locale, ThemeMode } from '@/types/domain';
+import {
+  createDefaultFilterConfig,
+  createDefaultGroupBy,
+  type FilterConfig,
+  type GroupRule,
+  type ScheduleLayout,
+  type SortRule,
+} from '@/types/codes';
 import type { TcpiBasis } from '@/types/evm';
 import { applyDocumentDirection, applyThemeMode } from '@/i18n';
 import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository';
@@ -58,7 +66,14 @@ interface UIState {
   inspectorActivityId: string | null;
   columnChooserOpen: boolean;
   printModalOpen: boolean;
+  activityCodesModalOpen: boolean;
+  groupFilterModalOpen: boolean;
   columnConfig: WbsColumnState[];
+  groupBy: GroupRule[];
+  sortBy: SortRule[];
+  filterConfig: FilterConfig;
+  collapsedGroupIds: string[];
+  activeLayoutId: string | null;
   tcpiBasis: TcpiBasis;
   shortcutsOpen: boolean;
   resetConfirmOpen: boolean;
@@ -79,10 +94,18 @@ interface UIState {
   setInspectorActivityId: (id: string | null) => void;
   setColumnChooserOpen: (open: boolean) => void;
   setPrintModalOpen: (open: boolean) => void;
+  setActivityCodesModalOpen: (open: boolean) => void;
+  setGroupFilterModalOpen: (open: boolean) => void;
   setColumnConfig: (config: WbsColumnState[]) => void;
   applyColumnPreset: (presetId: WbsColumnPresetId) => void;
   resetColumnConfig: () => void;
   resizeColumn: (colId: WbsColumnId, width: number) => void;
+  setGroupBy: (groupBy: GroupRule[]) => void;
+  setSortBy: (sortBy: SortRule[]) => void;
+  setFilterConfig: (filterConfig: FilterConfig) => void;
+  toggleGroupCollapse: (groupId: string) => void;
+  applyScheduleLayout: (layout: ScheduleLayout) => void;
+  resetLayoutState: () => void;
   setTcpiBasis: (basis: TcpiBasis) => void;
   setShortcutsOpen: (open: boolean) => void;
   setResetConfirmOpen: (open: boolean) => void;
@@ -105,7 +128,14 @@ export const useUIStore = create<UIState>((set, get) => ({
   inspectorActivityId: null,
   columnChooserOpen: false,
   printModalOpen: false,
+  activityCodesModalOpen: false,
+  groupFilterModalOpen: false,
   columnConfig: loadPersistedColumns(),
+  groupBy: createDefaultGroupBy(),
+  sortBy: [],
+  filterConfig: createDefaultFilterConfig(),
+  collapsedGroupIds: [],
+  activeLayoutId: null,
   tcpiBasis: loadPersistedTcpiBasis(),
   shortcutsOpen: false,
   resetConfirmOpen: false,
@@ -153,6 +183,60 @@ export const useUIStore = create<UIState>((set, get) => ({
   setInspectorActivityId: (inspectorActivityId) => set({ inspectorActivityId }),
   setColumnChooserOpen: (columnChooserOpen) => set({ columnChooserOpen }),
   setPrintModalOpen: (printModalOpen) => set({ printModalOpen }),
+  setActivityCodesModalOpen: (activityCodesModalOpen) => set({ activityCodesModalOpen }),
+  setGroupFilterModalOpen: (groupFilterModalOpen) => set({ groupFilterModalOpen }),
+  setGroupBy: (groupBy) => set({ groupBy: groupBy.slice(0, 3), collapsedGroupIds: [] }),
+  setSortBy: (sortBy) => set({ sortBy }),
+  setFilterConfig: (filterConfig) => set({ filterConfig }),
+  toggleGroupCollapse: (groupId) =>
+    set((s) => ({
+      collapsedGroupIds: s.collapsedGroupIds.includes(groupId)
+        ? s.collapsedGroupIds.filter((id) => id !== groupId)
+        : [...s.collapsedGroupIds, groupId],
+    })),
+  applyScheduleLayout: (layout) => {
+    const visibleSet = new Set(layout.visibleColumns);
+    const ordered: WbsColumnState[] = [];
+    for (const id of layout.visibleColumns) {
+      const colId = id as WbsColumnId;
+      ordered.push({
+        id: colId,
+        visible: true,
+        width: layout.columnWidths[id] ?? WBS_COLUMN_MAP[colId]?.defaultWidth ?? 108,
+      });
+    }
+    for (const c of get().columnConfig) {
+      if (!visibleSet.has(c.id)) {
+        ordered.push({
+          id: c.id,
+          visible: false,
+          width: layout.columnWidths[c.id] ?? c.width,
+        });
+      }
+    }
+    const normalized = normalizeColumnConfig(ordered);
+    persistColumns(normalized);
+    set({
+      columnConfig: normalized,
+      groupBy: layout.groupBy.length > 0 ? layout.groupBy : createDefaultGroupBy(),
+      sortBy: layout.sortBy ?? [],
+      filterConfig: layout.filterConfig ?? createDefaultFilterConfig(),
+      collapsedGroupIds: [],
+      activeLayoutId: layout.id,
+    });
+  },
+  resetLayoutState: () => {
+    const def = getDefaultColumnConfig();
+    persistColumns(def);
+    set({
+      columnConfig: def,
+      groupBy: createDefaultGroupBy(),
+      sortBy: [],
+      filterConfig: createDefaultFilterConfig(),
+      collapsedGroupIds: [],
+      activeLayoutId: null,
+    });
+  },
   setColumnConfig: (next) => {
     const normalized = normalizeColumnConfig(next);
     persistColumns(normalized);
@@ -170,7 +254,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   resizeColumn: (colId, width) => {
     const def = WBS_COLUMN_MAP[colId];
-    const clamped = Math.max(def.minWidth, Math.min(520, Math.round(width)));
+    const minW = def?.minWidth ?? 64;
+    const clamped = Math.max(minW, Math.min(520, Math.round(width)));
     const next = get().columnConfig.map((c) => (c.id === colId ? { ...c, width: clamped } : c));
     persistColumns(next);
     set({ columnConfig: next });

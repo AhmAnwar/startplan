@@ -109,7 +109,11 @@ export function ImportExportView() {
         showToast(validated.error, 'error');
         return;
       }
-      await restoreBackupProjects(validated.envelope.projects, validated.envelope.printPresets);
+      await restoreBackupProjects(
+        validated.envelope.projects,
+        validated.envelope.printPresets,
+        validated.envelope.scheduleLayouts,
+      );
       const count = validated.envelope.projects[0]?.activities.length ?? 0;
       setDiagnostics([
         {

@@ -11,6 +11,7 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ProjectBundle } from '@/types/io';
 import { computeSchedule } from '@/engine/cpm';
 
@@ -345,6 +346,77 @@ export function buildSeedProjectBundle(): ProjectBundle {
     },
   ];
 
+  // 4 pre-seeded P6 Activity Code Types for construction grouping & filtering
+  const activityCodeTypes: ActivityCodeType[] = [
+    { id: 'ct-bldg', projectId: SEED_PROJECT_ID, name: 'Building', nameAr: 'المبنى', color: '#2563eb', order: 1 },
+    { id: 'ct-floor', projectId: SEED_PROJECT_ID, name: 'Floor', nameAr: 'الطابق', color: '#7c3aed', order: 2 },
+    { id: 'ct-disc', projectId: SEED_PROJECT_ID, name: 'Discipline', nameAr: 'التخصص', color: '#0891b2', order: 3 },
+    { id: 'ct-sub', projectId: SEED_PROJECT_ID, name: 'Subcontractor', nameAr: 'المقاول الباطن', color: '#d97706', order: 4 },
+  ];
+
+  const activityCodeValues: ActivityCodeValue[] = [
+    // Building
+    { id: 'cv-b1', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-bldg', code: 'B1', name: 'Main Tower', nameAr: 'البرج الرئيسي', color: '#2563eb', order: 1 },
+    { id: 'cv-b2', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-bldg', code: 'B2', name: 'Annex / Podium', nameAr: 'الملحق / البوديوم', color: '#3b82f6', order: 2 },
+    // Floor
+    { id: 'cv-b0', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-floor', code: 'B0', name: 'Substructure', nameAr: 'الأساسات والبدروم', color: '#64748b', order: 1 },
+    { id: 'cv-gf', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-floor', code: 'GF', name: 'Ground Floor', nameAr: 'الدور الأرضي', color: '#7c3aed', order: 2 },
+    { id: 'cv-f1', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-floor', code: 'F1', name: 'First / Typical', nameAr: 'الدور الأول / المتكرر', color: '#8b5cf6', order: 3 },
+    { id: 'cv-rf', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-floor', code: 'RF', name: 'Roof Level', nameAr: 'منسوب السطح', color: '#a855f7', order: 4 },
+    // Discipline
+    { id: 'cv-civ', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-disc', code: 'CIV', name: 'Civil / Structural', nameAr: 'مدني / إنشائي', color: '#dc2626', order: 1 },
+    { id: 'cv-arc', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-disc', code: 'ARC', name: 'Architectural', nameAr: 'معماري / تشطيبات', color: '#059669', order: 2 },
+    { id: 'cv-mep', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-disc', code: 'MEP', name: 'Mechanical / Electrical', nameAr: 'كهروميكانيكي (MEP)', color: '#0284c7', order: 3 },
+    { id: 'cv-gen', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-disc', code: 'GEN', name: 'General / Approvals', nameAr: 'عام / اعتمادات', color: '#6b7280', order: 4 },
+    // Subcontractor
+    { id: 'cv-gc', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-sub', code: 'GC', name: 'Main Contractor', nameAr: 'المقاول الرئيسي', color: '#1d4ed8', order: 1 },
+    { id: 'cv-sc-str', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-sub', code: 'SC-STR', name: 'Structure Sub', nameAr: 'مقاول الهيكل الخرساني', color: '#b91c1c', order: 2 },
+    { id: 'cv-sc-mep', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-sub', code: 'SC-MEP', name: 'MEP Sub', nameAr: 'مقاول الكهروميكانيك', color: '#0369a1', order: 3 },
+    { id: 'cv-sc-fin', projectId: SEED_PROJECT_ID, codeTypeId: 'ct-sub', code: 'SC-FIN', name: 'Finishing Sub', nameAr: 'مقاول التشطيبات', color: '#047857', order: 4 },
+  ];
+
+  // Assign realistic code values across all 30+ sample activities
+  const codeMapByActCode: Record<string, Record<string, string>> = {
+    A1000: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
+    A1010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
+    A1020: { 'ct-bldg': 'cv-b2', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
+    A1030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-gc' },
+    A2010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2050: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2060: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A2070: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3050: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3060: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-rf', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A3070: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-rf', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
+    A4010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A4020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A4030: { 'ct-bldg': 'cv-b2', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A4040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-rf', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A5010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A5020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A5030: { 'ct-bldg': 'cv-b2', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A5040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-rf', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A6010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A6020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A6030: { 'ct-bldg': 'cv-b2', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A6040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-arc', 'ct-sub': 'cv-sc-fin' },
+    A6050: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-f1', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A7010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-rf', 'ct-disc': 'cv-mep', 'ct-sub': 'cv-sc-mep' },
+    A7020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
+    A7030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
+  };
+  for (const act of activities) {
+    const mapped = codeMapByActCode[act.activityCode];
+    if (mapped) act.codeValues = { ...mapped };
+  }
+
   return {
     project,
     calendars,
@@ -358,5 +430,7 @@ export function buildSeedProjectBundle(): ProjectBundle {
     baselineActivities,
     baselineAssignments: [],
     delayEvents,
+    activityCodeTypes,
+    activityCodeValues,
   };
 }

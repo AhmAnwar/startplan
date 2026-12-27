@@ -1,20 +1,36 @@
 import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { buildGroupedScheduleRows } from '@/engine/groupSortFilter';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import { ActivityCodesModal } from './ActivityCodesModal';
 import { ColumnChooserModal } from './ColumnChooserModal';
 import { GanttChart } from './GanttChart';
 import { GanttPrintModal } from './GanttPrintModal';
 import { GanttToolbar } from './GanttToolbar';
+import { GroupSortFilterModal } from './GroupSortFilterModal';
 import { TaskInspectorModal } from './TaskInspectorModal';
 import { WbsGrid } from './WbsGrid';
-import { buildScheduleRows } from './scheduleRows';
 
 export function ScheduleView() {
-  const { locale, selectedActivityId, setSelectedActivityId, showToast } = useUIStore();
   const {
+    locale,
+    selectedActivityId,
+    setSelectedActivityId,
+    groupBy,
+    sortBy,
+    filterConfig,
+    collapsedGroupIds,
+    showToast,
+  } = useUIStore();
+  const {
+    project,
+    calendars,
     wbsNodes,
     activities,
+    baselineActivities,
+    activityCodeTypes,
+    activityCodeValues,
     schedule,
     addActivity,
     addWbsNode,
@@ -31,9 +47,40 @@ export function ScheduleView() {
   const syncingRef = useRef<'grid' | 'gantt' | null>(null);
 
   const rows = useMemo(() => {
-    if (!schedule?.ok) return [];
-    return buildScheduleRows(wbsNodes, activities, schedule.wbsRollups, schedule.activities);
-  }, [wbsNodes, activities, schedule]);
+    if (!schedule?.ok || !project) return [];
+    return buildGroupedScheduleRows({
+      activities,
+      groupBy,
+      sortBy,
+      filterConfig,
+      collapsedGroupIds: new Set(collapsedGroupIds),
+      ctx: {
+        dataDate: project.dataDate,
+        defaultCalendarId: project.defaultCalendarId,
+        calendars,
+        wbsNodes,
+        scheduledActivities: schedule.activities,
+        wbsRollups: schedule.wbsRollups,
+        baselineActivities,
+        activeBaselineId: project.activeBaselineId,
+        codeTypes: activityCodeTypes,
+        codeValues: activityCodeValues,
+      },
+    });
+  }, [
+    project,
+    calendars,
+    wbsNodes,
+    activities,
+    baselineActivities,
+    activityCodeTypes,
+    activityCodeValues,
+    schedule,
+    groupBy,
+    sortBy,
+    filterConfig,
+    collapsedGroupIds,
+  ]);
 
   // Synchronized vertical scroll between WBS Grid and Gantt SVG
   const handleGridScroll = () => {
@@ -173,6 +220,8 @@ export function ScheduleView() {
       <TaskInspectorModal />
       <ColumnChooserModal />
       <GanttPrintModal rows={rows} />
+      <ActivityCodesModal />
+      <GroupSortFilterModal />
     </div>
   );
 }
