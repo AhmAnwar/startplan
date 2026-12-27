@@ -20,6 +20,7 @@ export function TaskInspectorModal() {
   const { locale, inspectorActivityId, setInspectorActivityId, showToast } = useUIStore();
   const t = getDictionary(locale);
   const {
+    project,
     activities,
     calendars,
     dependencies,
@@ -45,6 +46,7 @@ export function TaskInspectorModal() {
   const [newType, setNewType] = useState<DependencyType>('FS');
   const [newLag, setNewLag] = useState(0);
   const [cycleError, setCycleError] = useState<string | null>(null);
+  const [actualDateError, setActualDateError] = useState<string | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(STEP_TEMPLATES[0]!.id);
 
   const stepsForActivity = useMemo(
@@ -68,6 +70,110 @@ export function TaskInspectorModal() {
   const availablePreds = activities.filter((a) => a.id !== activity.id);
   const totalStepWeight = computeStepsTotalWeight(stepsForActivity);
   const computedStepPct = computePhysicalPercentFromSteps(stepsForActivity);
+
+  const dataDate = project?.dataDate ?? '';
+  const currentStatus: 'not_started' | 'in_progress' | 'completed' = activity.actualFinish
+    ? 'completed'
+    : activity.actualStart
+      ? 'in_progress'
+      : 'not_started';
+  const isMilestone = activity.nodeType === 'milestone' || activity.durationDays === 0;
+  const computedRemDur = activity.actualFinish
+    ? 0
+    : activity.remainingDurationDays !== undefined
+      ? activity.remainingDurationDays
+      : Math.max(
+          0,
+          Math.round(activity.durationDays * (1 - Math.min(100, Math.max(0, activity.durationPercentComplete)) / 100)),
+        );
+  const dcmaInvalidDateHint =
+    (Boolean(activity.actualStart) && Boolean(dataDate) && activity.actualStart! > dataDate) ||
+    (Boolean(activity.actualFinish) && Boolean(dataDate) && activity.actualFinish! > dataDate);
+
+  const handleStatusChange = async (next: 'not_started' | 'in_progress' | 'completed') => {
+    setActualDateError(null);
+    if (next === 'not_started') {
+      await updateActivity(activity.id, {
+        actualStart: undefined,
+        actualFinish: undefined,
+        physicalPercentComplete: 0,
+        durationPercentComplete: 0,
+        remainingDurationDays: isMilestone ? 0 : activity.durationDays,
+      });
+      return;
+    }
+    if (next === 'in_progress') {
+      const defStart = activity.actualStart ?? scheduled?.earlyStart ?? dataDate;
+      await updateActivity(activity.id, {
+        actualStart: defStart || undefined,
+        actualFinish: undefined,
+        remainingDurationDays: isMilestone ? 0 : Math.max(1, computedRemDur || activity.durationDays),
+      });
+      return;
+    }
+    // completed
+    const defStart = activity.actualStart ?? scheduled?.earlyStart ?? dataDate;
+    const defFinish = isMilestone
+      ? defStart
+      : (activity.actualFinish ?? scheduled?.earlyFinish ?? dataDate);
+    await updateActivity(activity.id, {
+      actualStart: defStart || undefined,
+      actualFinish: defFinish && defStart && defFinish < defStart ? defStart : (defFinish || undefined),
+      physicalPercentComplete: 100,
+      durationPercentComplete: 100,
+      remainingDurationDays: 0,
+    });
+  };
+
+  const handleActualStartChange = async (val: string) => {
+    setActualDateError(null);
+    if (!val) {
+      await updateActivity(activity.id, {
+        actualStart: undefined,
+        actualFinish: isMilestone ? undefined : activity.actualFinish,
+      });
+      return;
+    }
+    if (activity.actualFinish && activity.actualFinish < val) {
+      setActualDateError(t.actuals.finishBeforeStartError);
+      return;
+    }
+    await updateActivity(activity.id, {
+      actualStart: val,
+      ...(isMilestone && currentStatus === 'completed' ? { actualFinish: val } : {}),
+    });
+  };
+
+  const handleActualFinishChange = async (val: string) => {
+    setActualDateError(null);
+    if (!val) {
+      await updateActivity(activity.id, {
+        actualFinish: undefined,
+      });
+      return;
+    }
+    if (activity.actualStart && val < activity.actualStart) {
+      setActualDateError(t.actuals.finishBeforeStartError);
+      return;
+    }
+    await updateActivity(activity.id, {
+      actualStart: activity.actualStart ?? val,
+      actualFinish: val,
+      physicalPercentComplete: 100,
+      durationPercentComplete: 100,
+      remainingDurationDays: 0,
+    });
+  };
+
+  const handleRemainingDurationChange = async (raw: number) => {
+    const rem = Math.max(0, Math.round(Number.isFinite(raw) ? raw : 0));
+    const orig = Math.max(1, activity.durationDays || 1);
+    const durPct = Math.max(0, Math.min(100, Math.round((1 - rem / orig) * 100)));
+    await updateActivity(activity.id, {
+      remainingDurationDays: rem,
+      durationPercentComplete: durPct,
+    });
+  };
 
   const handleApplyTemplate = async () => {
     const tpl = STEP_TEMPLATES.find((x) => x.id === selectedTemplateId);
@@ -554,6 +660,126 @@ export function TaskInspectorModal() {
                 className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-40"
               />
             </label>
+          </div>
+
+          {/* Status & Actuals Card */}
+          <div
+            className="rounded-lg border border-app-border bg-app-surface-alt/70 p-3.5 space-y-3 text-xs"
+            data-testid="status-actuals-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                {t.actuals.sectionTitle}
+              </h3>
+              <div className="inline-flex rounded-md border border-app-border bg-app-surface overflow-hidden">
+                {(['not_started', 'in_progress', 'completed'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    data-testid={`status-btn-${st}`}
+                    onClick={() => void handleStatusChange(st)}
+                    className={`h-7 px-2.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                      currentStatus === st
+                        ? st === 'completed'
+                          ? 'bg-positive text-white'
+                          : st === 'in_progress'
+                            ? 'bg-brand text-white'
+                            : 'bg-app-border-strong text-text-primary'
+                        : 'text-text-secondary hover:bg-app-surface-alt'
+                    }`}
+                  >
+                    {st === 'not_started'
+                      ? t.actuals.notStarted
+                      : st === 'in_progress'
+                        ? t.actuals.inProgress
+                        : t.actuals.completed}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="space-y-1">
+                <span className="font-semibold text-text-secondary">{t.actuals.actualStart}</span>
+                <div className="flex gap-1">
+                  <input
+                    type="date"
+                    data-testid="actual-start-input"
+                    value={activity.actualStart ?? ''}
+                    onChange={(e) => void handleActualStartChange(e.target.value)}
+                    className="flex-1 h-8 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-xs"
+                  />
+                  {activity.actualStart && (
+                    <button
+                      type="button"
+                      data-testid="clear-actual-start-btn"
+                      onClick={() => void handleActualStartChange('')}
+                      title={t.common.close}
+                      className="h-8 w-7 inline-flex items-center justify-center rounded border border-app-border bg-app-surface text-text-muted hover:text-critical cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              <label className="space-y-1">
+                <span className="font-semibold text-text-secondary">{t.actuals.actualFinish}</span>
+                <div className="flex gap-1">
+                  <input
+                    type="date"
+                    data-testid="actual-finish-input"
+                    value={activity.actualFinish ?? ''}
+                    onChange={(e) => void handleActualFinishChange(e.target.value)}
+                    className="flex-1 h-8 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-xs"
+                  />
+                  {activity.actualFinish && (
+                    <button
+                      type="button"
+                      data-testid="clear-actual-finish-btn"
+                      onClick={() => void handleActualFinishChange('')}
+                      title={t.common.close}
+                      className="h-8 w-7 inline-flex items-center justify-center rounded border border-app-border bg-app-surface text-text-muted hover:text-critical cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              <label className="space-y-1">
+                <span className="font-semibold text-text-secondary">{t.actuals.remainingDuration}</span>
+                <input
+                  type="number"
+                  min={0}
+                  data-testid="remaining-duration-input"
+                  disabled={currentStatus === 'completed' || isMilestone || activity.nodeType === 'loe'}
+                  value={computedRemDur}
+                  onChange={(e) => void handleRemainingDurationChange(Number(e.target.value))}
+                  className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface font-mono text-xs disabled:opacity-50"
+                />
+              </label>
+            </div>
+
+            {actualDateError && (
+              <div
+                role="alert"
+                data-testid="actual-date-error"
+                className="flex items-center gap-1.5 text-[11px] font-semibold text-critical"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{actualDateError}</span>
+              </div>
+            )}
+            {dcmaInvalidDateHint && (
+              <div
+                data-testid="actual-date-dcma-warning"
+                className="flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{t.actuals.afterDataDateWarning} ({dataDate})</span>
+              </div>
+            )}
           </div>
 
           {/* Computed CPM Summary Strip */}

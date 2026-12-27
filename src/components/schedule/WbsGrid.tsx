@@ -681,6 +681,11 @@ export function WbsGrid({
                       style={{ width: col.width }}
                       data-testid={testId}
                       title={cell.text}
+                      onDoubleClick={
+                        col.id === 'actualStart' || col.id === 'actualFinish' || col.id === 'status'
+                          ? () => setInspectorActivityId(act.id)
+                          : undefined
+                      }
                       className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
                         def.align,
                       )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${

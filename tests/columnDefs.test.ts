@@ -12,8 +12,8 @@ import {
 } from '@/engine/columnDefs';
 
 describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts)', () => {
-  it('defines all 31 P6-style columns with locked name column', () => {
-    expect(WBS_COLUMN_DEFS.length).toBe(31);
+  it('defines all 34 P6-style columns with locked name column', () => {
+    expect(WBS_COLUMN_DEFS.length).toBe(34);
     const nameDef = WBS_COLUMN_DEFS.find((d) => d.id === 'name');
     expect(nameDef?.locked).toBe(true);
 

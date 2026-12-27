@@ -87,7 +87,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.7',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.7.1',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -176,5 +176,16 @@ export const ar = {
     colWeight: 'الوزن',
     colPercent: 'نسبة الإنجاز %',
     emptyState: 'لا توجد خطوات بعد. طبّق أحد قوالب التنفيذ أعلاه أو أضف خطوة مخصصة.',
+  },
+  actuals: {
+    sectionTitle: 'الحالة والتواريخ الفعلية',
+    notStarted: 'لم يبدأ',
+    inProgress: 'قيد التنفيذ',
+    completed: 'مكتمل',
+    actualStart: 'البداية الفعلية',
+    actualFinish: 'النهاية الفعلية',
+    remainingDuration: 'المدة المتبقية (ي)',
+    finishBeforeStartError: 'لا يمكن أن تسبق النهاية الفعلية تاريخ البداية الفعلية.',
+    afterDataDateWarning: 'تحذير DCMA #9: التاريخ الفعلي بعد تاريخ البيانات',
   },
 } as const;

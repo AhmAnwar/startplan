@@ -35,6 +35,8 @@ export type WbsColumnId =
   | 'earlyFinish'
   | 'lateStart'
   | 'lateFinish'
+  | 'actualStart'
+  | 'actualFinish'
   // Baseline & Variance
   | 'baselineStart'
   | 'baselineFinish'
@@ -44,6 +46,7 @@ export type WbsColumnId =
   | 'totalFloat'
   | 'freeFloat'
   | 'floatPath'
+  | 'status'
   | 'critical'
   | 'physicalPercent'
   | 'durationPercent'
@@ -138,6 +141,8 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'earlyFinish', group: 'dates', labelEn: 'Early Finish', labelAr: 'النهاية المبكرة', shortLabelEn: 'EF', shortLabelAr: 'ن.مبكرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
   { id: 'lateStart', group: 'dates', labelEn: 'Late Start', labelAr: 'البداية المتأخرة', shortLabelEn: 'LS', shortLabelAr: 'ب.متأخرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
   { id: 'lateFinish', group: 'dates', labelEn: 'Late Finish', labelAr: 'النهاية المتأخرة', shortLabelEn: 'LF', shortLabelAr: 'ن.متأخرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
+  { id: 'actualStart', group: 'dates', labelEn: 'Actual Start', labelAr: 'البداية الفعلية', shortLabelEn: 'AS', shortLabelAr: 'ب.فعلية', defaultWidth: 88, minWidth: 76, align: 'center', mono: true },
+  { id: 'actualFinish', group: 'dates', labelEn: 'Actual Finish', labelAr: 'النهاية الفعلية', shortLabelEn: 'AF', shortLabelAr: 'ن.فعلية', defaultWidth: 88, minWidth: 76, align: 'center', mono: true },
 
   // Baseline & Variance (4)
   { id: 'baselineStart', group: 'baseline', labelEn: 'Baseline Start', labelAr: 'بداية الأساس', shortLabelEn: 'BL Start', shortLabelAr: 'ب.أساس', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
@@ -149,6 +154,7 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'totalFloat', group: 'status', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
   { id: 'freeFloat', group: 'status', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
   { id: 'floatPath', group: 'status', labelEn: 'Float Path', labelAr: 'مسار السماح', shortLabelEn: 'Path', shortLabelAr: 'المسار', defaultWidth: 56, minWidth: 44, align: 'center', mono: true },
+  { id: 'status', group: 'status', labelEn: 'Activity Status', labelAr: 'حالة النشاط', shortLabelEn: 'Status', shortLabelAr: 'الحالة', defaultWidth: 88, minWidth: 68, align: 'center' },
   { id: 'critical', group: 'status', labelEn: 'Critical', labelAr: 'حرج', shortLabelEn: 'Crit', shortLabelAr: 'حرج', defaultWidth: 54, minWidth: 44, align: 'center' },
   { id: 'physicalPercent', group: 'status', labelEn: 'Physical %', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 58, minWidth: 44, align: 'center', mono: true, editable: 'percent' },
   { id: 'durationPercent', group: 'status', labelEn: 'Duration %', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 58, minWidth: 44, align: 'center', mono: true },
@@ -610,6 +616,10 @@ export function formatActivityCell(
       return { text: scheduled?.lateStart ?? '—', tone: 'muted' };
     case 'lateFinish':
       return { text: scheduled?.lateFinish ?? '—', tone: 'muted' };
+    case 'actualStart':
+      return { text: act.actualStart ?? '—', tone: act.actualStart ? 'positive' : 'muted' };
+    case 'actualFinish':
+      return { text: act.actualFinish ?? '—', tone: act.actualFinish ? 'positive' : 'muted' };
     case 'baselineStart':
       return { text: bl?.startDate ?? '—', tone: 'muted' };
     case 'baselineFinish':
@@ -651,6 +661,15 @@ export function formatActivityCell(
         tone: pathNum === 1 ? 'critical' : pathNum ? 'neutral' : 'muted',
         numericValue: pathNum,
       };
+    }
+    case 'status': {
+      if (act.actualFinish) {
+        return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
+      }
+      if (act.actualStart) {
+        return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
+      }
+      return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
     }
     case 'critical':
       return {

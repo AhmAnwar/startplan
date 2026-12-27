@@ -87,7 +87,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.7',
+    phase1Badge: 'Production Ready — v2.7.1',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -176,6 +176,17 @@ export const en = {
     colWeight: 'Weight',
     colPercent: '% Complete',
     emptyState: 'No steps added yet. Apply a construction template above or add a custom step.',
+  },
+  actuals: {
+    sectionTitle: 'Status & Actuals',
+    notStarted: 'Not Started',
+    inProgress: 'In Progress',
+    completed: 'Completed',
+    actualStart: 'Actual Start',
+    actualFinish: 'Actual Finish',
+    remainingDuration: 'Remaining Dur (d)',
+    finishBeforeStartError: 'Actual Finish cannot be earlier than Actual Start.',
+    afterDataDateWarning: 'DCMA #9 Warning: actual date is after Data Date',
   },
 } as const;
 
