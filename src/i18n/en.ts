@@ -87,7 +87,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.8',
+    phase1Badge: 'Production Ready — v2.8.1',
     dbName: 'DB: StartPlanDB',
   },
   common: {

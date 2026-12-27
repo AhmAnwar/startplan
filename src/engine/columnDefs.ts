@@ -124,7 +124,7 @@ export const WBS_COLUMN_GROUP_LABELS: Record<WbsColumnGroup, { en: string; ar: s
 
 export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   // Identity & WBS (4)
-  { id: 'activityCode', group: 'identity', labelEn: 'Activity ID', labelAr: 'رمز النشاط', shortLabelEn: 'ID', shortLabelAr: 'الرمز', defaultWidth: 78, minWidth: 60, align: 'left', mono: true },
+  { id: 'activityCode', group: 'identity', labelEn: 'Activity ID', labelAr: 'رمز النشاط', shortLabelEn: 'ID', shortLabelAr: 'الرمز', defaultWidth: 128, minWidth: 68, align: 'left', mono: true },
   { id: 'name', group: 'identity', labelEn: 'WBS / Activity Name', labelAr: 'هيكل تجزئة العمل / النشاط', shortLabelEn: 'WBS / Activity Name', shortLabelAr: 'النشاط / المرحلة', defaultWidth: 230, minWidth: 140, align: 'left', locked: true, editable: 'name' },
   { id: 'wbsCode', group: 'identity', labelEn: 'WBS Code', labelAr: 'رمز WBS', shortLabelEn: 'WBS', shortLabelAr: 'WBS', defaultWidth: 72, minWidth: 52, align: 'center', mono: true },
   { id: 'calendar', group: 'identity', labelEn: 'Calendar', labelAr: 'التقويم', shortLabelEn: 'Cal', shortLabelAr: 'التقويم', defaultWidth: 112, minWidth: 72, align: 'left' },

@@ -63,7 +63,7 @@ export function RibbonBar() {
               </span>
             )}
           </div>
-          <p className="text-xs text-text-muted truncate max-w-[260px] md:max-w-[380px]">
+          <p className="text-xs text-text-muted truncate max-w-[180px] lg:max-w-[210px] xl:max-w-[300px]">
             {project ? (locale === 'ar' ? project.nameAr : project.name) : t.app.tagline}
           </p>
         </div>
@@ -71,18 +71,27 @@ export function RibbonBar() {
 
       {/* Center Project Metadata Pills */}
       {project && (
-        <div className="hidden lg:flex items-center gap-2 text-xs">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-app-surface-alt border border-app-border">
-            <CalendarDays className="h-3.5 w-3.5 text-brand" />
-            <span className="text-text-muted">{t.ribbon.dataDate}:</span>
-            <span className="font-mono font-medium text-text-primary tabular-nums">
+        <div className="hidden lg:flex items-center gap-1.5 text-[11px] min-w-0 shrink">
+          <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-app-surface-alt border border-app-border whitespace-nowrap shrink-0">
+            <CalendarDays className="h-3.5 w-3.5 text-brand shrink-0" />
+            <span className="text-text-muted hidden xl:inline">{t.ribbon.dataDate}:</span>
+            <span dir="ltr" className="font-mono font-semibold text-text-primary tabular-nums">
               {project.dataDate}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-app-surface-alt border border-app-border">
-            <GitBranch className="h-3.5 w-3.5 text-baseline" />
-            <span className="text-text-muted">{t.ribbon.baseline}:</span>
-            <span className="font-medium text-text-primary">
+          <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-app-surface-alt border border-app-border whitespace-nowrap min-w-0">
+            <GitBranch className="h-3.5 w-3.5 text-baseline shrink-0" />
+            <span className="text-text-muted hidden xl:inline">{t.ribbon.baseline}:</span>
+            <span
+              className="font-medium text-text-primary truncate max-w-[135px] xl:max-w-[190px]"
+              title={
+                activeBaseline
+                  ? locale === 'ar'
+                    ? activeBaseline.nameAr
+                    : activeBaseline.name
+                  : t.ribbon.noBaseline
+              }
+            >
               {activeBaseline
                 ? locale === 'ar'
                   ? activeBaseline.nameAr
@@ -90,9 +99,9 @@ export function RibbonBar() {
                 : t.ribbon.noBaseline}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-app-surface-alt border border-app-border">
-            <Layers className="h-3.5 w-3.5 text-positive" />
-            <span className="text-text-muted">{t.ribbon.baseCurrency}:</span>
+          <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-app-surface-alt border border-app-border whitespace-nowrap shrink-0">
+            <Layers className="h-3.5 w-3.5 text-positive shrink-0" />
+            <span className="text-text-muted hidden xl:inline">{t.ribbon.baseCurrency}:</span>
             <span className="font-mono font-semibold text-text-primary">
               {project.baseCurrency}
             </span>

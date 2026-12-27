@@ -328,7 +328,7 @@ export function WbsGrid({
                               style={{ backgroundColor: row.color }}
                             />
                           )}
-                          <span className="truncate">{isAr ? row.labelAr : row.label}</span>
+                          <span className="truncate" title={isAr ? row.labelAr : row.label}>{isAr ? row.labelAr : row.label}</span>
                           <span className="text-[10px] font-mono text-text-muted shrink-0">
                             ({row.activityCount})
                           </span>
@@ -357,6 +357,7 @@ export function WbsGrid({
                       <div
                         key={col.id}
                         style={{ width: col.width }}
+                        title={valText || undefined}
                         className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
                           def.align,
                         )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} text-text-secondary`}
@@ -625,6 +626,7 @@ export function WbsGrid({
                       <div
                         key={col.id}
                         style={{ width: col.width }}
+                        title={cell.text}
                         data-testid={
                           editableField === 'duration' ? `dur-${act.activityCode}` : undefined
                         }

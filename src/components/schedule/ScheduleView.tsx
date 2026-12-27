@@ -228,7 +228,7 @@ export function ScheduleView() {
           <div
             onPointerDown={startResizeSplit}
             data-testid="schedule-splitter"
-            className="w-1.5 shrink-0 bg-app-border hover:bg-brand transition-colors cursor-col-resize relative z-30"
+            className="w-1.5 shrink-0 bg-app-border hover:bg-brand transition-colors cursor-col-resize relative z-20"
             title={isAr ? 'اسحب لتغيير حجم اللوحة' : 'Drag to resize panes'}
           />
         )}

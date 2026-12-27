@@ -187,21 +187,21 @@ export function DcmaAuditView() {
   return (
     <div className="h-full overflow-y-auto p-5 space-y-4" data-testid="dcma-view">
       {/* Header & Actions */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold text-text-primary flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-brand" />
-            <span>{t.dcma.title}</span>
+            <ShieldCheck className="h-5 w-5 text-brand shrink-0" />
+            <span className="truncate">{t.dcma.title}</span>
           </h1>
           <p className="text-xs text-text-muted mt-0.5">{t.dcma.subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs shrink-0">
           <button
             type="button"
             data-testid="dcma-thresholds-toggle"
             onClick={() => setShowThresholds((v) => !v)}
-            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md border font-medium cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               showThresholds
                 ? 'border-brand bg-brand-soft text-brand'
                 : 'border-app-border bg-app-surface text-text-primary hover:border-brand'
@@ -218,32 +218,36 @@ export function DcmaAuditView() {
               setRunVersion((v) => v + 1);
               showToast(isAr ? 'تم إعادة تشغيل فحص DCMA' : 'Re-ran DCMA 14-Point Audit', 'info');
             }}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-app-border bg-app-surface hover:border-brand text-text-primary font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border bg-app-surface hover:border-brand text-text-primary font-medium cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{t.dcma.rerun}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="dcma-export-excel-btn"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>Excel</span>
-          </button>
+          {dcmaTab === 'dcma' && (
+            <>
+              <button
+                type="button"
+                data-testid="dcma-export-excel-btn"
+                onClick={handleExportExcel}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Excel</span>
+              </button>
 
-          <button
-            type="button"
-            disabled={exportingPdf}
-            data-testid="dcma-export-pdf-btn"
-            onClick={() => void handleExportPdf()}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>{exportingPdf ? '...' : 'PDF'}</span>
-          </button>
+              <button
+                type="button"
+                disabled={exportingPdf}
+                data-testid="dcma-export-pdf-btn"
+                onClick={() => void handleExportPdf()}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>{exportingPdf ? '...' : 'PDF'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 

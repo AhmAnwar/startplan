@@ -159,13 +159,13 @@ export function OutOfSequenceTab() {
 
               <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-app-border/70">
                 <div>
-                  <div className="text-[10px] text-text-muted">{isAr ? 'نهاية المشروع' : 'Project Finish'}</div>
+                  <div className="text-[10px] text-text-muted whitespace-nowrap">{isAr ? 'نهاية المشروع' : 'Project Finish'}</div>
                   <div dir="ltr" className="font-mono font-bold text-text-primary text-start whitespace-nowrap">
                     {m.projectFinishDate}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-text-muted">{isAr ? 'الفرق عن المحتفظ به' : 'Δ vs Retained'}</div>
+                  <div className="text-[10px] text-text-muted whitespace-nowrap">{isAr ? 'الفرق عن المحتفظ به' : 'Δ vs Retained'}</div>
                   <div
                     dir="ltr"
                     className={`font-mono font-bold text-start ${
@@ -193,7 +193,7 @@ export function OutOfSequenceTab() {
                 </div>
               </div>
 
-              {!isActive && (
+              {!isActive ? (
                 <button
                   type="button"
                   data-testid={`apply-mode-${m.mode}`}
@@ -202,6 +202,11 @@ export function OutOfSequenceTab() {
                 >
                   {isAr ? `تطبيق ${meta.label}` : `Apply ${meta.label}`}
                 </button>
+              ) : (
+                <div className="w-full h-7 rounded-md border border-brand/30 bg-brand-soft text-brand text-[11px] font-semibold inline-flex items-center justify-center gap-1">
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{isAr ? 'الوضع المُطبّق حالياً' : 'Currently Applied'}</span>
+                </div>
               )}
             </div>
           );

@@ -136,9 +136,9 @@ export function EvmDashboard() {
     <div className="h-full overflow-y-auto p-5 space-y-5" data-testid="evm-dashboard">
       {/* Header & Controls */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-bold text-text-primary flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-brand" />
+            <TrendingUp className="h-5 w-5 text-brand shrink-0" />
             <span>{isAr ? 'لوحة القيمة المكتسبة والتدفق النقدي (EVM)' : 'Executive Cost & EVM Dashboard'}</span>
           </h1>
           <p className="text-xs text-text-muted mt-0.5">

@@ -155,10 +155,10 @@ export function ScheduleCompareView() {
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5" data-testid="compare-view">
       {/* Header & Source Selector */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold text-text-primary flex items-center gap-2">
-            <Diff className="h-5 w-5 text-brand" />
+            <Diff className="h-5 w-5 text-brand shrink-0" />
             <span>{isAr ? 'مقارنة الجداول الزمنية وتدقيق التحديثات' : 'Schedule Comparison & P6 Update Audit'}</span>
           </h1>
           <p className="text-xs text-text-muted mt-0.5">
@@ -168,27 +168,27 @@ export function ScheduleCompareView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-md border border-app-border overflow-hidden text-xs">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
+          <div className="flex rounded-md border border-app-border overflow-hidden text-xs shrink-0">
             <button
               type="button"
               data-testid="compare-mode-baseline"
               onClick={() => setSourceMode('baseline')}
-              className={`h-8 px-3 font-medium cursor-pointer ${
+              className={`h-8 px-2.5 font-medium cursor-pointer whitespace-nowrap ${
                 sourceMode === 'baseline' ? 'bg-brand text-white' : 'bg-app-surface text-text-secondary'
               }`}
             >
-              {isAr ? 'مقابل خط الأساس' : 'vs Active Baseline'}
+              {isAr ? 'مقابل خط الأساس' : 'vs Baseline'}
             </button>
             <button
               type="button"
               data-testid="compare-mode-xer"
               onClick={() => setSourceMode('xer')}
-              className={`h-8 px-3 font-medium cursor-pointer ${
+              className={`h-8 px-2.5 font-medium cursor-pointer whitespace-nowrap ${
                 sourceMode === 'xer' ? 'bg-brand text-white' : 'bg-app-surface text-text-secondary'
               }`}
             >
-              {isAr ? 'مقارنة ملفَّي XER' : 'Compare Two .XER'}
+              {isAr ? 'مقارنة ملفَّي XER' : 'Two .XER'}
             </button>
           </div>
 
@@ -198,7 +198,7 @@ export function ScheduleCompareView() {
                 type="button"
                 data-testid="compare-export-xlsx"
                 onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-app-border-strong bg-app-surface hover:bg-emerald-600 hover:text-white text-xs font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface hover:bg-emerald-600 hover:text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 <span>.XLSX</span>
@@ -208,7 +208,7 @@ export function ScheduleCompareView() {
                 data-testid="compare-export-pdf"
                 disabled={exportingPdf}
                 onClick={() => void handleExportPdf()}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-app-border-strong bg-app-surface hover:bg-critical hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface hover:bg-critical hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <FileText className="h-3.5 w-3.5" />
                 <span>{exportingPdf ? '...' : 'PDF'}</span>

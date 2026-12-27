@@ -77,7 +77,7 @@ export function SidebarNav() {
           <span className="h-2 w-2 rounded-full bg-positive inline-block" />
           <span className="font-medium text-text-secondary">{t.app.offlineReady}</span>
         </div>
-        <p className="font-mono text-[10px]">{t.status.dbName}</p>
+        <p className="font-mono text-[10.5px] text-text-secondary/90">{t.status.dbName}</p>
       </div>
     </aside>
   );
