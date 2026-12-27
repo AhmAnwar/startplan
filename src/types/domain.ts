@@ -34,6 +34,7 @@ export type ActiveView =
   | 'resources'
   | 'leveling'
   | 'evm'
+  | 'dcma'
   | 'compare'
   | 'tia'
   | 'calendars'

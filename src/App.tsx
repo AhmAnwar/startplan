@@ -7,6 +7,7 @@ import { EvmDashboard } from '@/components/evm/EvmDashboard';
 import { BaselinesView } from '@/components/settings/BaselinesView';
 import { ImportExportView } from '@/components/io/ImportExportView';
 import { ScheduleCompareView } from '@/components/analysis/ScheduleCompareView';
+import { DcmaAuditView } from '@/components/analysis/DcmaAuditView';
 import { TiaView } from '@/components/analysis/TiaView';
 import { CalendarsView } from '@/components/settings/CalendarsView';
 import { ShortcutsModal } from '@/components/common/ShortcutsModal';
@@ -114,6 +115,7 @@ export function App() {
       {activeView === 'resources' && <ResourcesView />}
       {activeView === 'leveling' && <ResourceLevelingView />}
       {activeView === 'evm' && <EvmDashboard />}
+      {activeView === 'dcma' && <DcmaAuditView />}
       {activeView === 'compare' && <ScheduleCompareView />}
       {activeView === 'tia' && <TiaView />}
       {activeView === 'calendars' && <CalendarsView />}

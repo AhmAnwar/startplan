@@ -13,6 +13,7 @@ export const ar = {
     resources: 'الموارد',
     leveling: 'موازنة الموارد',
     evm: 'التكاليف والقيمة المكتسبة',
+    dcma: 'فحص جودة الجدول',
     compare: 'مقارنة الجداول',
     tia: 'تحليل الأثر الزمني (TIA)',
     calendars: 'التقاويم والعملات',
@@ -86,7 +87,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.1',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.2',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -108,5 +109,16 @@ export const ar = {
     tcpiCompletedHint: 'نشاط مكتمل — لا يوجد عمل متبقٍ',
     tcpiBudgetExhaustedHint: 'تم استنفاد الموازنة (AC >= BAC)',
     tcpiNoRemainingFundsHint: 'لا توجد مخصصات متبقية (AC >= EAC)',
+  },
+  dcma: {
+    title: 'فحص جودة الجدول الزمني (معيار DCMA 14-Point)',
+    subtitle: 'تقييم استشاري شامل للمنطق والسماح والمدد والموارد وخط الأساس مع اختبار محاكاة غير تدميري للمسار الحرج.',
+    overallScore: 'نسبة جودة الجدول',
+    editThresholds: 'تعديل الحدود',
+    thresholdsTitle: 'حدود معايير DCMA القابلة للتعديل (محفوظة محلياً)',
+    resetDefaults: 'استعادة القيم الرسمية لـ DCMA',
+    thresholdsResetToast: 'تمت استعادة حدود DCMA الرسمية',
+    rerun: 'إعادة الفحص',
+    scorecardTitle: 'جدول التقييم ذو الـ 14 معياراً (اضغط على أي صف للتفاصيل)',
   },
 } as const;

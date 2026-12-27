@@ -6,6 +6,7 @@ import {
   FileDown,
   GanttChartSquare,
   GitCompareArrows,
+  ShieldCheck,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
@@ -16,13 +17,14 @@ import { useUIStore } from '@/store/useUIStore';
 const NAV_ITEMS: Array<{
   id: ActiveView;
   icon: typeof GanttChartSquare;
-  labelKey: 'schedule' | 'resources' | 'leveling' | 'evm' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
+  labelKey: 'schedule' | 'resources' | 'leveling' | 'evm' | 'dcma' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
   phase?: number;
 }> = [
   { id: 'schedule', icon: GanttChartSquare, labelKey: 'schedule' },
   { id: 'resources', icon: Users, labelKey: 'resources' },
   { id: 'leveling', icon: SlidersHorizontal, labelKey: 'leveling' },
   { id: 'evm', icon: BarChart3, labelKey: 'evm' },
+  { id: 'dcma', icon: ShieldCheck, labelKey: 'dcma' },
   { id: 'compare', icon: Diff, labelKey: 'compare' },
   { id: 'tia', icon: Clock4, labelKey: 'tia' },
   { id: 'calendars', icon: CalendarClock, labelKey: 'calendars' },

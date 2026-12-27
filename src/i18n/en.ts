@@ -13,6 +13,7 @@ export const en = {
     resources: 'Resources',
     leveling: 'Resource Leveling',
     evm: 'Cost & EVM',
+    dcma: 'Schedule Health (DCMA)',
     compare: 'Compare Schedules',
     tia: 'Time Impact (TIA)',
     calendars: 'Calendars & FX',
@@ -86,7 +87,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.1',
+    phase1Badge: 'Production Ready — v2.2',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -108,6 +109,17 @@ export const en = {
     tcpiCompletedHint: 'Activity completed — no remaining work',
     tcpiBudgetExhaustedHint: 'Budget exhausted (AC >= BAC)',
     tcpiNoRemainingFundsHint: 'No remaining forecast funds (AC >= EAC)',
+  },
+  dcma: {
+    title: 'DCMA 14-Point Schedule Quality Assessment',
+    subtitle: 'Industry-standard logic, float, duration, resource, and baseline health checks with non-destructive Critical Path Test.',
+    overallScore: 'Overall Health',
+    editThresholds: 'Edit Thresholds',
+    thresholdsTitle: 'Editable DCMA Thresholds (Persisted Locally)',
+    resetDefaults: 'Reset to Official DCMA Defaults',
+    thresholdsResetToast: 'Thresholds reset to official DCMA defaults',
+    rerun: 'Re-Run Audit',
+    scorecardTitle: '14-Point Scorecard (Click any row to inspect)',
   },
 } as const;
 
