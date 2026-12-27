@@ -27,6 +27,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
+import type { ActivityStep } from '@/types/steps';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
 import type { ScheduleResult } from '@/types/schedule';
 import { extractISODate, formatISODate, parseISODate } from './dateUtils';
@@ -427,6 +428,7 @@ export function parseXer(content: string): ImportResult {
 
     const taskType = tr['task_type'] ?? 'TT_Task';
     const isMilestone = taskType === 'TT_Mile' || taskType === 'TT_FinMile';
+    const isLoe = taskType === 'TT_LOE';
     const targetHrs = toNum(tr['target_drtn_hr_cnt'], 0);
     const remainHrs = toNum(tr['remain_drtn_hr_cnt'], targetHrs);
     const durationDays = isMilestone ? 0 : Math.max(0, Math.round(targetHrs / calHours));
@@ -458,7 +460,7 @@ export function parseXer(content: string): ImportResult {
       activityCode: tr['task_code']?.trim() || `A${idx + 1}`,
       name: tr['task_name']?.trim() || tr['task_code']?.trim() || `Task ${idx + 1}`,
       nameAr: tr['task_name']?.trim() || tr['task_code']?.trim() || `نشاط ${idx + 1}`,
-      nodeType: isMilestone ? 'milestone' : 'task',
+      nodeType: isMilestone ? 'milestone' : isLoe ? 'loe' : 'task',
       milestoneType: isMilestone ? (taskType === 'TT_Mile' ? 'start' : 'finish') : undefined,
       durationDays,
       calendarId: origCalId ? (calIdMap.get(origCalId) ?? null) : null,
@@ -667,10 +669,30 @@ export function parseXer(content: string): ImportResult {
     }
   }
 
+  // Parse Primavera P6 Activity Steps (TASKPROC)
+  const procRows = tables.get('TASKPROC')?.rows ?? [];
+  const activitySteps: ActivityStep[] = [];
+  procRows.forEach((row, i) => {
+    const p6TaskId = row['task_id']?.trim();
+    const localActId = p6TaskId ? taskIdMap.get(p6TaskId) : undefined;
+    if (!localActId) return;
+    const pct = Math.max(0, Math.min(100, toNum(row['complete_pct'], row['complete_flag'] === 'Y' ? 100 : 0)));
+    const completed = row['complete_flag'] === 'Y' || pct >= 100;
+    activitySteps.push({
+      id: `step-xer-${row['proc_id']?.trim() || i + 1}`,
+      activityId: localActId,
+      order: toNum(row['seq_num'], i + 1),
+      name: row['proc_name']?.trim() || `Step ${i + 1}`,
+      weight: Math.max(0, toNum(row['proc_wt'], 1)),
+      percentComplete: completed ? 100 : pct,
+      completed,
+    });
+  });
+
   diagnostics.push({
     level: 'info',
     code: 'XER_SUMMARY',
-    message: `Imported ${wbsNodes.length} WBS nodes, ${activities.length} tasks, ${dependencies.length} relationships, ${resources.length} resources, ${assignments.length} assignments, and ${activityCodeTypes.length} activity code types (${baseCurrency}).`,
+    message: `Imported ${wbsNodes.length} WBS nodes, ${activities.length} tasks, ${dependencies.length} relationships, ${resources.length} resources, ${assignments.length} assignments, ${activityCodeTypes.length} activity code types, and ${activitySteps.length} activity steps (${baseCurrency}).`,
   });
 
   const baselines: Baseline[] = [];
@@ -689,6 +711,7 @@ export function parseXer(content: string): ImportResult {
       baselineAssignments: [],
       activityCodeTypes,
       activityCodeValues,
+      activitySteps,
     },
     diagnostics,
   };
@@ -809,7 +832,9 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         ? a.milestoneType === 'start'
           ? 'TT_Mile'
           : 'TT_FinMile'
-        : 'TT_Task';
+        : a.nodeType === 'loe'
+          ? 'TT_LOE'
+          : 'TT_Task';
     const targetHrs = a.nodeType === 'milestone' ? 0 : a.durationDays * hrs;
     const remainHrs =
       a.nodeType === 'milestone'
@@ -995,6 +1020,33 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     }
     if (taskActvRows.length > 0) {
       pushTable('TASKACTV', ['task_id', 'actv_code_type_id', 'actv_code_id', 'proj_id'], taskActvRows);
+    }
+  }
+
+  // Activity Steps (TASKPROC)
+  const steps = bundle.activitySteps ?? [];
+  if (steps.length > 0) {
+    const procRows: string[][] = [];
+    steps.forEach((st, i) => {
+      const numTaskId = actIdToNum.get(st.activityId);
+      if (!numTaskId) return;
+      procRows.push([
+        String(15000 + i),
+        numTaskId,
+        projNumId,
+        String(st.order || i + 1),
+        st.name,
+        st.completed ? 'Y' : 'N',
+        String(st.weight),
+        String(st.completed ? 100 : st.percentComplete),
+      ]);
+    });
+    if (procRows.length > 0) {
+      pushTable(
+        'TASKPROC',
+        ['proc_id', 'task_id', 'proj_id', 'seq_num', 'proc_name', 'complete_flag', 'proc_wt', 'complete_pct'],
+        procRows,
+      );
     }
   }
 

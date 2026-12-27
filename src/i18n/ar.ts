@@ -87,7 +87,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.5',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.6',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -163,5 +163,18 @@ export const ar = {
     activityDeltasTab: 'تغيرات الأنشطة',
     resourceDeltasTab: 'تغيرات الموارد',
     reconciliationTitle: 'تحذير مطابقة: القيم الحالية أقل من الفترات المقفلة',
+  },
+  steps: {
+    tabLabel: 'خطوات النشاط',
+    activityTypeLabel: 'نوع النشاط',
+    loeDerivedDurHint: 'يتم حساب مدة نشاط LOE تلقائياً من تواريخ الأنشطة الحاكمة لبدايته ونهايته',
+    drivePhysicalLabel: 'حساب الإنجاز الفعلي من الخطوات',
+    drivePhysicalHint: 'يحسب نسبة الإنجاز الفعلي تلقائياً كمتوسط مرجّح لأوزان الخطوات أدناه',
+    applyTemplateBtn: 'تطبيق القالب',
+    addStepBtn: 'إضافة خطوة',
+    colStepName: 'اسم الخطوة',
+    colWeight: 'الوزن',
+    colPercent: 'نسبة الإنجاز %',
+    emptyState: 'لا توجد خطوات بعد. طبّق أحد قوالب التنفيذ أعلاه أو أضف خطوة مخصصة.',
   },
 } as const;

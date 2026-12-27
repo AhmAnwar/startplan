@@ -23,11 +23,13 @@ import {
   listScheduleLayouts,
   loadProjectBundle,
   reopenFinancialPeriodRecord,
+  replaceActivityStepsForActivity,
   replacePrintPresets,
   replaceScheduleLayouts,
   saveActivitiesBulk,
   saveActivityCodeTypesBulk,
   saveActivityCodeValuesBulk,
+  saveActivityStepsBulk,
   saveAssignmentsBulk,
   saveCalendarsBulk,
   saveDelayEventsBulk,
@@ -43,6 +45,7 @@ import {
 } from '@/db/repository';
 import { db } from '@/db/database';
 import { computeSchedule, validateNewDependency } from '@/engine/cpm';
+import { computePhysicalPercentFromSteps } from '@/engine/steps';
 import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
@@ -50,6 +53,7 @@ import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
+import type { ActivityStep } from '@/types/steps';
 import type { ProjectBundle } from '@/types/io';
 import type { PrintPreset } from '@/types/print';
 
@@ -73,6 +77,7 @@ interface ProjectState {
   activityCodeValues: ActivityCodeValue[];
   financialPeriods: FinancialPeriod[];
   periodSnapshots: PeriodPerformanceSnapshot[];
+  activitySteps: ActivityStep[];
   schedule: ScheduleComputation | null;
 
   bootstrap: () => Promise<void>;
@@ -107,6 +112,8 @@ interface ProjectState {
   deleteFinancialPeriod: (periodId: string) => Promise<void>;
   storePeriodSnapshot: (period: FinancialPeriod, snapshot: PeriodPerformanceSnapshot) => Promise<void>;
   reopenFinancialPeriod: (period: FinancialPeriod) => Promise<void>;
+  replaceActivitySteps: (activityId: string, steps: ActivityStep[], forceDrive?: boolean) => Promise<void>;
+  setDrivePhysicalFromSteps: (activityId: string, enabled: boolean) => Promise<void>;
   getProjectBundle: () => ProjectBundle | null;
   importBundle: (bundle: ProjectBundle) => Promise<void>;
   undo: () => Promise<boolean>;
@@ -181,6 +188,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   activityCodeValues: [],
   financialPeriods: [],
   periodSnapshots: [],
+  activitySteps: [],
   schedule: null,
 
   recalculateSchedule: () => {
@@ -245,6 +253,31 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           await saveActivityCodeValuesBulk(bundle.activityCodeValues);
           await saveActivitiesBulk(bundle.activities);
         }
+        // Seed LOE activity & sample activity steps seamlessly on older DBs
+        const hasLoe = bundle.activities.some((a) => a.nodeType === 'loe');
+        if (!hasLoe) {
+          const loeAct = freshSeed.activities.find((a) => a.nodeType === 'loe');
+          if (loeAct) {
+            bundle.activities = [...bundle.activities, loeAct];
+            await saveActivitiesBulk([loeAct]);
+            const loeDeps = freshSeed.dependencies.filter(
+              (d) => d.predecessorId === loeAct.id || d.successorId === loeAct.id,
+            );
+            if (loeDeps.length > 0) {
+              bundle.dependencies = [...bundle.dependencies, ...loeDeps];
+              await saveDependenciesBulk(loeDeps);
+            }
+            const loeAsgs = freshSeed.assignments.filter((a) => a.activityId === loeAct.id);
+            if (loeAsgs.length > 0) {
+              bundle.assignments = [...bundle.assignments, ...loeAsgs];
+              await saveAssignmentsBulk(loeAsgs);
+            }
+          }
+        }
+        if ((!bundle.activitySteps || bundle.activitySteps.length === 0) && freshSeed.activitySteps?.length) {
+          bundle.activitySteps = freshSeed.activitySteps;
+          await saveActivityStepsBulk(bundle.activitySteps);
+        }
       }
 
       const schedule = runCpmFromState(bundle);
@@ -268,6 +301,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         activityCodeValues: bundle.activityCodeValues ?? [],
         financialPeriods: bundle.financialPeriods ?? [],
         periodSnapshots: bundle.periodSnapshots ?? [],
+        activitySteps: bundle.activitySteps ?? [],
         schedule,
       });
     } catch (err) {
@@ -302,6 +336,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: seed.activityCodeValues ?? [],
       financialPeriods: seed.financialPeriods ?? [],
       periodSnapshots: seed.periodSnapshots ?? [],
+      activitySteps: seed.activitySteps ?? [],
       schedule,
     });
   },
@@ -443,11 +478,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       projectId: state.project.id,
       wbsId,
       activityCode: `A${num}`,
-      name: nodeType === 'milestone' ? 'New Milestone' : 'New Activity',
-      nameAr: nodeType === 'milestone' ? 'معلم رئيسي جديد' : 'نشاط جديد',
+      name:
+        nodeType === 'milestone'
+          ? 'New Milestone'
+          : nodeType === 'loe'
+            ? 'New Level of Effort'
+            : 'New Activity',
+      nameAr:
+        nodeType === 'milestone'
+          ? 'معلم رئيسي جديد'
+          : nodeType === 'loe'
+            ? 'نشاط جهدي جديد (LOE)'
+            : 'نشاط جديد',
       nodeType,
       milestoneType: nodeType === 'milestone' ? 'finish' : undefined,
-      durationDays: nodeType === 'milestone' ? 0 : 5,
+      durationDays: nodeType === 'milestone' ? 0 : nodeType === 'loe' ? 10 : 5,
       calendarId: null,
       durationPercentComplete: 0,
       physicalPercentComplete: 0,
@@ -476,6 +521,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       (d) => d.predecessorId !== activityId && d.successorId !== activityId,
     );
     const nextAssignments = state.assignments.filter((a) => a.activityId !== activityId);
+    const nextSteps = state.activitySteps.filter((s) => s.activityId !== activityId);
     const nextState = {
       ...state,
       activities: nextActivities,
@@ -486,20 +532,26 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activities: nextActivities,
       dependencies: nextDeps,
       assignments: nextAssignments,
+      activitySteps: nextSteps,
       schedule: runCpmFromState(nextState),
     });
 
-    await db.transaction('rw', [db.activities, db.dependencies, db.assignments], async () => {
-      await db.activities.delete(activityId);
-      const removedDepIds = state.dependencies
-        .filter((d) => d.predecessorId === activityId || d.successorId === activityId)
-        .map((d) => d.id);
-      if (removedDepIds.length) await db.dependencies.bulkDelete(removedDepIds);
-      const removedAsgIds = state.assignments
-        .filter((a) => a.activityId === activityId)
-        .map((a) => a.id);
-      if (removedAsgIds.length) await db.assignments.bulkDelete(removedAsgIds);
-    });
+    await db.transaction(
+      'rw',
+      [db.activities, db.dependencies, db.assignments, db.activitySteps],
+      async () => {
+        await db.activities.delete(activityId);
+        const removedDepIds = state.dependencies
+          .filter((d) => d.predecessorId === activityId || d.successorId === activityId)
+          .map((d) => d.id);
+        if (removedDepIds.length) await db.dependencies.bulkDelete(removedDepIds);
+        const removedAsgIds = state.assignments
+          .filter((a) => a.activityId === activityId)
+          .map((a) => a.id);
+        if (removedAsgIds.length) await db.assignments.bulkDelete(removedAsgIds);
+        await db.activitySteps.where('activityId').equals(activityId).delete();
+      },
+    );
   },
 
   addWbsNode: async (parentId) => {
@@ -1092,6 +1144,57 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     await reopenFinancialPeriodRecord(period);
   },
 
+  replaceActivitySteps: async (activityId, steps, forceDrive) => {
+    const state = get();
+    const act = state.activities.find((a) => a.id === activityId);
+    if (!act) return;
+    const normalized = steps.map((s, idx) => ({ ...s, activityId, order: idx + 1 }));
+    const otherSteps = state.activitySteps.filter((s) => s.activityId !== activityId);
+    const nextSteps = [...otherSteps, ...normalized];
+
+    const shouldDrive = forceDrive !== undefined ? forceDrive : Boolean(act.drivePhysicalFromSteps);
+    let nextActivities = state.activities;
+    let updatedAct: Activity | null = null;
+    if (shouldDrive) {
+      const nextPct = Math.round(computePhysicalPercentFromSteps(normalized));
+      updatedAct = {
+        ...act,
+        drivePhysicalFromSteps: true,
+        physicalPercentComplete: nextPct,
+      };
+      nextActivities = state.activities.map((a) => (a.id === activityId ? updatedAct! : a));
+    }
+
+    const nextState = { ...state, activities: nextActivities, activitySteps: nextSteps };
+    set({
+      activitySteps: nextSteps,
+      activities: nextActivities,
+      schedule: shouldDrive ? runCpmFromState(nextState) : state.schedule,
+    });
+    await replaceActivityStepsForActivity(activityId, normalized);
+    if (updatedAct) await saveActivitiesBulk([updatedAct]);
+  },
+
+  setDrivePhysicalFromSteps: async (activityId, enabled) => {
+    const state = get();
+    const act = state.activities.find((a) => a.id === activityId);
+    if (!act) return;
+    const stepsForAct = state.activitySteps.filter((s) => s.activityId === activityId);
+    const updatedAct: Activity = {
+      ...act,
+      drivePhysicalFromSteps: enabled,
+      ...(enabled
+        ? { physicalPercentComplete: Math.round(computePhysicalPercentFromSteps(stepsForAct)) }
+        : {}),
+    };
+    const nextActivities = state.activities.map((a) => (a.id === activityId ? updatedAct : a));
+    set({
+      activities: nextActivities,
+      schedule: runCpmFromState({ ...state, activities: nextActivities }),
+    });
+    await saveActivitiesBulk([updatedAct]);
+  },
+
   getProjectBundle: () => {
     const state = get();
     if (!state.project) return null;
@@ -1112,6 +1215,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: state.activityCodeValues,
       financialPeriods: state.financialPeriods,
       periodSnapshots: state.periodSnapshots,
+      activitySteps: state.activitySteps,
     };
   },
 
@@ -1139,6 +1243,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: bundle.activityCodeValues ?? [],
       financialPeriods: bundle.financialPeriods ?? [],
       periodSnapshots: bundle.periodSnapshots ?? [],
+      activitySteps: bundle.activitySteps ?? [],
       schedule,
     });
   },
@@ -1166,6 +1271,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: restored.activityCodeValues ?? [],
       financialPeriods: restored.financialPeriods ?? [],
       periodSnapshots: restored.periodSnapshots ?? [],
+      activitySteps: restored.activitySteps ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -1195,6 +1301,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: restored.activityCodeValues ?? [],
       financialPeriods: restored.financialPeriods ?? [],
       periodSnapshots: restored.periodSnapshots ?? [],
+      activitySteps: restored.activitySteps ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -1239,6 +1346,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         db.activityCodeValues,
         db.financialPeriods,
         db.periodSnapshots,
+        db.activitySteps,
       ],
       async () => {
         await Promise.all([
@@ -1258,6 +1366,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           db.activityCodeValues.clear(),
           db.financialPeriods.clear(),
           db.periodSnapshots.clear(),
+          db.activitySteps.clear(),
         ]);
       },
     );
@@ -1293,6 +1402,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activityCodeValues: primary.activityCodeValues ?? [],
       financialPeriods: primary.financialPeriods ?? [],
       periodSnapshots: primary.periodSnapshots ?? [],
+      activitySteps: primary.activitySteps ?? [],
       schedule,
     });
   },

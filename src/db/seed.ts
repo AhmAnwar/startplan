@@ -12,6 +12,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
+import type { ActivityStep } from '@/types/steps';
 import type { ProjectBundle } from '@/types/io';
 import { computeSchedule } from '@/engine/cpm';
 
@@ -112,6 +113,7 @@ export function buildSeedProjectBundle(): ProjectBundle {
     { id: 'act-1010', projectId: SEED_PROJECT_ID, wbsId: 'wbs-1', activityCode: 'A1010', name: 'Building Permits & Approvals', nameAr: 'التراخيص والموافقات الهندسية', nodeType: 'task', durationDays: 10, calendarId: null, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-04', actualFinish: '2026-01-18', fixedCost: 18000, fixedCostCurrency: 'USD', actualFixedCost: 18000, constraintType: 'ASAP', sortOrder: 102 },
     { id: 'act-1020', projectId: SEED_PROJECT_ID, wbsId: 'wbs-1', activityCode: 'A1020', name: 'Site Mobilization & Hoarding', nameAr: 'تجهيز الموقع والسور المؤقت', nodeType: 'task', durationDays: 8, calendarId: null, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-08', actualFinish: '2026-01-20', fixedCost: 12000, fixedCostCurrency: 'USD', actualFixedCost: 12500, constraintType: 'ASAP', sortOrder: 103 },
     { id: 'act-1030', projectId: SEED_PROJECT_ID, wbsId: 'wbs-1', activityCode: 'A1030', name: 'Shop Drawings (Structural)', nameAr: 'اللوحات التنفيذية الإنشائية', nodeType: 'task', durationDays: 12, calendarId: null, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-04', actualFinish: '2026-01-21', fixedCost: 15000, fixedCostCurrency: 'USD', actualFixedCost: 15000, constraintType: 'ASAP', sortOrder: 104 },
+    { id: 'act-1040', projectId: SEED_PROJECT_ID, wbsId: 'wbs-1', activityCode: 'A1040', name: 'Site Supervision & Preliminaries', nameAr: 'الإشراف والمصاريف غير المباشرة', nodeType: 'loe', durationDays: 1, calendarId: null, durationPercentComplete: 40, physicalPercentComplete: 40, fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'ASAP', sortOrder: 105 },
 
     // Phase 2: Earthwork & Foundations
     { id: 'act-2010', projectId: SEED_PROJECT_ID, wbsId: 'wbs-2', activityCode: 'A2010', name: 'Excavation & Shoring Works', nameAr: 'أعمال الحفر وسند الجوانب', nodeType: 'task', durationDays: 15, calendarId: CAL_SITE_6DAY_ID, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-21', actualFinish: '2026-02-08', fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'ASAP', sortOrder: 201 },
@@ -208,6 +210,9 @@ export function buildSeedProjectBundle(): ProjectBundle {
     { id: 'dep-43', projectId: SEED_PROJECT_ID, predecessorId: 'act-7010', successorId: 'act-7020', type: 'SF', lagDays: 12 },
     { id: 'dep-44', projectId: SEED_PROJECT_ID, predecessorId: 'act-7020', successorId: 'act-7030', type: 'FS', lagDays: 0 },
     { id: 'dep-45', projectId: SEED_PROJECT_ID, predecessorId: 'act-7010', successorId: 'act-7030', type: 'FS', lagDays: 0 },
+    // LOE Hammock Links: spans from NTP (SS) to Project Handover (FF)
+    { id: 'dep-46', projectId: SEED_PROJECT_ID, predecessorId: 'act-1000', successorId: 'act-1040', type: 'SS', lagDays: 0 },
+    { id: 'dep-47', projectId: SEED_PROJECT_ID, predecessorId: 'act-1040', successorId: 'act-7030', type: 'FF', lagDays: 0 },
   ];
 
   const resources: Resource[] = [
@@ -263,6 +268,8 @@ export function buildSeedProjectBundle(): ProjectBundle {
     { id: 'asg-29', projectId: SEED_PROJECT_ID, activityId: 'act-6030', resourceId: 'res-lab-crew', plannedUnits: 140, actualUnits: 0, remainingUnits: 140 },
     { id: 'asg-30', projectId: SEED_PROJECT_ID, activityId: 'act-6040', resourceId: 'res-lab-crew', plannedUnits: 150, actualUnits: 0, remainingUnits: 150 },
     { id: 'asg-31', projectId: SEED_PROJECT_ID, activityId: 'act-6050', resourceId: 'res-lab-mep', plannedUnits: 90, actualUnits: 0, remainingUnits: 90 },
+    // LOE Resource Loading (Site Supervision Engineer)
+    { id: 'asg-32', projectId: SEED_PROJECT_ID, activityId: 'act-1040', resourceId: 'res-lab-eng', plannedUnits: 120, actualUnits: 48, remainingUnits: 72 },
   ];
 
   const baselines: Baseline[] = [
@@ -381,6 +388,7 @@ export function buildSeedProjectBundle(): ProjectBundle {
     A1010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
     A1020: { 'ct-bldg': 'cv-b2', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
     A1030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-gc' },
+    A1040: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-gf', 'ct-disc': 'cv-gen', 'ct-sub': 'cv-gc' },
     A2010: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
     A2020: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
     A2030: { 'ct-bldg': 'cv-b1', 'ct-floor': 'cv-b0', 'ct-disc': 'cv-civ', 'ct-sub': 'cv-sc-str' },
@@ -417,6 +425,16 @@ export function buildSeedProjectBundle(): ProjectBundle {
     if (mapped) act.codeValues = { ...mapped };
   }
 
+  // Sample weighted Activity Steps on Ground Floor Slab (A3020) and 1st Floor Slab (A3030)
+  const activitySteps: ActivityStep[] = [
+    { id: 'step-3020-1', activityId: 'act-3020', order: 1, name: 'Formwork', weight: 30, percentComplete: 100, completed: true },
+    { id: 'step-3020-2', activityId: 'act-3020', order: 2, name: 'Rebar', weight: 40, percentComplete: 95, completed: false },
+    { id: 'step-3020-3', activityId: 'act-3020', order: 3, name: 'Pouring & Curing', weight: 30, percentComplete: 0, completed: false },
+    { id: 'step-3030-1', activityId: 'act-3030', order: 1, name: 'Formwork', weight: 30, percentComplete: 0, completed: false },
+    { id: 'step-3030-2', activityId: 'act-3030', order: 2, name: 'Rebar', weight: 40, percentComplete: 0, completed: false },
+    { id: 'step-3030-3', activityId: 'act-3030', order: 3, name: 'Pouring & Curing', weight: 30, percentComplete: 0, completed: false },
+  ];
+
   return {
     project,
     calendars,
@@ -432,5 +450,6 @@ export function buildSeedProjectBundle(): ProjectBundle {
     delayEvents,
     activityCodeTypes,
     activityCodeValues,
+    activitySteps,
   };
 }

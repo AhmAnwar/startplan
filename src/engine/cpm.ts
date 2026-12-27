@@ -180,11 +180,8 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     criticalFloatThreshold = 0,
   } = input;
 
-  // 1. Cycle detection first
-  const cycleErr = detectCycle(activities, dependencies);
-  if (cycleErr) {
-    return { ok: false, error: cycleErr };
-  }
+  // 1. Cycle detection is performed on core (non-LOE) tasks below; skip global check here
+  void criticalFloatThreshold;
 
   const calMap = buildCalendarMap(calendars);
   const projectCal = calMap.get(project.defaultCalendarId) ?? calMap.values().next().value;
@@ -237,25 +234,41 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   }
 
   const actMap = new Map<string, Activity>(activities.map((a) => [a.id, a]));
+  const loeActivities = activities.filter((a) => a.nodeType === 'loe');
+  const loeIdSet = new Set(loeActivities.map((a) => a.id));
+  const coreActivities = activities.filter((a) => a.nodeType !== 'loe');
+  const coreDeps = dependencies.filter(
+    (d) =>
+      actMap.has(d.predecessorId) &&
+      actMap.has(d.successorId) &&
+      !loeIdSet.has(d.predecessorId) &&
+      !loeIdSet.has(d.successorId),
+  );
+
+  // 1. Cycle detection on core (non-LOE) network so LOE links never cause false cycles
+  const coreCycleErr = detectCycle(coreActivities, coreDeps);
+  if (coreCycleErr) {
+    return { ok: false, error: coreCycleErr };
+  }
+
   const incoming = new Map<string, Dependency[]>();
   const outgoing = new Map<string, Dependency[]>();
   const inDegree = new Map<string, number>();
 
-  for (const a of activities) {
+  for (const a of coreActivities) {
     incoming.set(a.id, []);
     outgoing.set(a.id, []);
     inDegree.set(a.id, 0);
   }
 
-  for (const d of dependencies) {
-    if (!actMap.has(d.predecessorId) || !actMap.has(d.successorId)) continue;
+  for (const d of coreDeps) {
     incoming.get(d.successorId)!.push(d);
     outgoing.get(d.predecessorId)!.push(d);
     inDegree.set(d.successorId, (inDegree.get(d.successorId) ?? 0) + 1);
   }
 
   // Topological order (stable by sortOrder for deterministic results)
-  const queue: string[] = activities
+  const queue: string[] = coreActivities
     .filter((a) => (inDegree.get(a.id) ?? 0) === 0)
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((a) => a.id);
@@ -510,12 +523,18 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     else assignmentsByAct.set(asg.activityId, [asg]);
   }
 
-  // 5. Total Float, Free Float, Driving Links & Display Dates
+  let projectStartEpochCore = Infinity;
+  for (const es of esMap.values()) {
+    if (es < projectStartEpochCore) projectStartEpochCore = es;
+  }
+  if (!Number.isFinite(projectStartEpochCore)) projectStartEpochCore = projStartEpoch;
+
+  // 5. Total Float, Free Float, Driving Links & Display Dates for Core (Non-LOE) Activities
   const scheduledDependencies: Record<string, ScheduledDependency> = {};
   const scheduledActivities: Record<string, ScheduledActivity> = {};
   const criticalActivityIds: string[] = [];
 
-  for (const act of activities) {
+  for (const act of coreActivities) {
     const uCal = getActCal(act);
     const dur = act.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(act.durationDays));
     const es = esMap.get(act.id)!;
@@ -608,6 +627,111 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       actualCostBase: costs.actualCostBase,
       remainingCostBase: costs.remainingCostBase,
     };
+  }
+
+  // 5b. Compute Primavera P6 TT_LOE (Level of Effort) spans AFTER main CPM pass.
+  // LOE activities NEVER drive other tasks or become critical path bottlenecks.
+  for (const act of loeActivities) {
+    const uCal = getActCal(act);
+    const loePreds = dependencies.filter(
+      (d) => d.successorId === act.id && !loeIdSet.has(d.predecessorId) && esMap.has(d.predecessorId),
+    );
+    const loeSuccs = dependencies.filter(
+      (d) => d.predecessorId === act.id && !loeIdSet.has(d.successorId) && esMap.has(d.successorId),
+    );
+
+    // Start anchor: earliest SS/FS predecessor anchor (falling back to project start)
+    let loeES = projectStartEpochCore;
+    const startAnchors: number[] = [];
+    for (const d of loePreds) {
+      const pred = actMap.get(d.predecessorId)!;
+      const pCal = getActCal(pred);
+      const lagCal = resolveLagCalendar(project.lagCalendarMode, pCal, uCal, projectCal);
+      const pES = esMap.get(pred.id)!;
+      const pEF = efMap.get(pred.id)!;
+      if (d.type === 'SS') {
+        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pES, Math.round(d.lagDays))));
+      } else if (d.type === 'FS') {
+        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pEF, Math.round(d.lagDays))));
+      }
+    }
+    if (startAnchors.length > 0) {
+      loeES = Math.min(...startAnchors);
+    }
+
+    // Finish anchor: latest FF/FS successor anchor (or FF predecessor anchor; falling back to project finish)
+    let loeEF = projectFinishEpoch;
+    const finishAnchors: number[] = [];
+    for (const d of loeSuccs) {
+      const succ = actMap.get(d.successorId)!;
+      const sCal = getActCal(succ);
+      const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, sCal, projectCal);
+      const sES = esMap.get(succ.id)!;
+      const sEF = efMap.get(succ.id)!;
+      if (d.type === 'FF') {
+        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sEF, -Math.round(d.lagDays))));
+      } else if (d.type === 'FS') {
+        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sES, -Math.round(d.lagDays))));
+      }
+    }
+    for (const d of loePreds) {
+      if (d.type !== 'FF') continue;
+      const pred = actMap.get(d.predecessorId)!;
+      const pCal = getActCal(pred);
+      const lagCal = resolveLagCalendar(project.lagCalendarMode, pCal, uCal, projectCal);
+      const pEF = efMap.get(pred.id)!;
+      finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(pEF, Math.round(d.lagDays))));
+    }
+    if (finishAnchors.length > 0) {
+      loeEF = Math.max(...finishAnchors);
+    }
+    if (loeEF <= loeES) {
+      loeEF = uCal.addWorkingDays(loeES, Math.max(1, Math.round(act.durationDays || 1)));
+    }
+
+    const derivedDur = Math.max(1, uCal.workingDaysDelta(loeES, loeEF));
+    esMap.set(act.id, loeES);
+    efMap.set(act.id, loeEF);
+    lsMap.set(act.id, loeES);
+    lfMap.set(act.id, loeEF);
+
+    const costs = computeActivityCostSummary(
+      act,
+      assignmentsByAct.get(act.id) ?? [],
+      resourceMap,
+      project.baseCurrency,
+      rateMap,
+    );
+
+    const earlyStartDisplay = uCal.snapForward(loeES);
+    const earlyFinishDisplay = uCal.toDisplayFinishEpoch(loeES, loeEF, derivedDur, 'finish');
+
+    scheduledActivities[act.id] = {
+      activityId: act.id,
+      esEpoch: loeES,
+      efEpoch: loeEF,
+      lsEpoch: loeES,
+      lfEpoch: loeEF,
+      earlyStart: formatISODate(earlyStartDisplay),
+      earlyFinish: formatISODate(earlyFinishDisplay),
+      lateStart: formatISODate(earlyStartDisplay),
+      lateFinish: formatISODate(earlyFinishDisplay),
+      totalFloat: 0,
+      freeFloat: 0,
+      isCritical: false,
+      derivedDurationDays: derivedDur,
+      plannedCostBase: costs.plannedCostBase,
+      actualCostBase: costs.actualCostBase,
+      remainingCostBase: costs.remainingCostBase,
+    };
+
+    for (const d of [...loePreds, ...loeSuccs]) {
+      scheduledDependencies[d.id] = {
+        dependencyId: d.id,
+        slackDays: 0,
+        isDriving: false,
+      };
+    }
   }
 
   // 6. WBS Bottom-Up Rollups (handles arbitrary multi-level WBS nesting)

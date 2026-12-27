@@ -51,6 +51,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
     baselineActivities,
     activityCodeTypes,
     activityCodeValues,
+    activitySteps,
     schedule,
     toggleWbsCollapse,
     updateActivity,
@@ -72,6 +73,17 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
     () => getVisibleColumns(columnConfig, activityCodeTypes),
     [columnConfig, activityCodeTypes],
   );
+
+  const stepStatsByAct = useMemo(() => {
+    const map = new Map<string, { total: number; done: number }>();
+    for (const st of activitySteps) {
+      const cur = map.get(st.activityId) ?? { total: 0, done: 0 };
+      cur.total += 1;
+      if (st.completed || st.percentComplete >= 100) cur.done += 1;
+      map.set(st.activityId, cur);
+    }
+    return map;
+  }, [activitySteps]);
 
   const totalWidth = useMemo(
     () => visibleCols.reduce((sum, c) => sum + c.width, 0) + ACTIONS_COL_WIDTH,
@@ -498,6 +510,15 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                             ◆
                           </span>
                         )}
+                        {act.nodeType === 'loe' && (
+                          <span
+                            data-testid={`loe-badge-${act.activityCode}`}
+                            title={isAr ? 'نشاط جهدي (Level of Effort)' : 'Level of Effort (LOE)'}
+                            className="shrink-0 px-1 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-[9px] font-mono font-bold"
+                          >
+                            LOE
+                          </span>
+                        )}
                         {editingCell?.id === act.id && editingCell.field === 'name' ? (
                           <input
                             autoFocus
@@ -533,13 +554,35 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                             OOS
                           </span>
                         )}
+                        {(() => {
+                          const st = stepStatsByAct.get(act.id);
+                          if (!st || st.total === 0) return null;
+                          return (
+                            <span
+                              data-testid={`steps-badge-${act.activityCode}`}
+                              title={
+                                isAr
+                                  ? `خطوات النشاط: ${st.done} / ${st.total}`
+                                  : `Activity Steps: ${st.done} / ${st.total}`
+                              }
+                              className="shrink-0 px-1 py-0.5 rounded bg-brand/10 text-brand text-[9px] font-mono font-semibold"
+                            >
+                              {st.done}/{st.total}
+                            </span>
+                          );
+                        })()}
                       </div>
                     );
                   }
 
                   // Inline-editable numeric fields
                   const editableField = def.editable;
-                  if (editableField && editableField !== 'name') {
+                  const canInlineEdit =
+                    editableField &&
+                    editableField !== 'name' &&
+                    !(editableField === 'duration' && act.nodeType === 'loe') &&
+                    !(editableField === 'percent' && act.drivePhysicalFromSteps);
+                  if (canInlineEdit && editableField) {
                     const initialVal =
                       editableField === 'duration'
                         ? String(act.durationDays)

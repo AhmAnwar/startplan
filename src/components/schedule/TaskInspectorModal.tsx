@@ -1,30 +1,56 @@
-import { useState } from 'react';
-import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowDown, ArrowUp, ListChecks, Plus, Trash2, X } from 'lucide-react';
+import {
+  applyStepTemplateToActivity,
+  computePhysicalPercentFromSteps,
+  computeStepsTotalWeight,
+  toggleStepCompleted,
+  updateStepPercent,
+} from '@/engine/steps';
+import { STEP_TEMPLATES } from '@/engine/stepTemplates';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
-import type { ConstraintType, DependencyType } from '@/types/domain';
+import { getDictionary } from '@/i18n';
+import type { ConstraintType, DependencyType, NodeType } from '@/types/domain';
+import type { ActivityStep } from '@/types/steps';
 
 export function TaskInspectorModal() {
   const { locale, inspectorActivityId, setInspectorActivityId, showToast } = useUIStore();
+  const t = getDictionary(locale);
   const {
     activities,
     calendars,
     dependencies,
     activityCodeTypes,
     activityCodeValues,
+    activitySteps,
     schedule,
     updateActivity,
     assignActivityCode,
+    replaceActivitySteps,
+    setDrivePhysicalFromSteps,
     addDependency,
     updateDependency,
     deleteDependency,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
+  const [tab, setTab] = useState<'details' | 'steps'>('details');
   const [newPredId, setNewPredId] = useState('');
   const [newType, setNewType] = useState<DependencyType>('FS');
   const [newLag, setNewLag] = useState(0);
   const [cycleError, setCycleError] = useState<string | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(STEP_TEMPLATES[0]!.id);
+
+  const stepsForActivity = useMemo(
+    () =>
+      inspectorActivityId
+        ? activitySteps
+            .filter((s) => s.activityId === inspectorActivityId)
+            .sort((a, b) => a.order - b.order)
+        : [],
+    [activitySteps, inspectorActivityId],
+  );
 
   if (!inspectorActivityId) return null;
   const activity = activities.find((a) => a.id === inspectorActivityId);
@@ -35,6 +61,52 @@ export function TaskInspectorModal() {
   const successors = dependencies.filter((d) => d.predecessorId === activity.id);
   const actMap = new Map(activities.map((a) => [a.id, a]));
   const availablePreds = activities.filter((a) => a.id !== activity.id);
+  const totalStepWeight = computeStepsTotalWeight(stepsForActivity);
+  const computedStepPct = computePhysicalPercentFromSteps(stepsForActivity);
+
+  const handleApplyTemplate = async () => {
+    const tpl = STEP_TEMPLATES.find((x) => x.id === selectedTemplateId);
+    if (!tpl) return;
+    const newSteps = applyStepTemplateToActivity(activity.id, tpl, locale, 0);
+    await replaceActivitySteps(activity.id, newSteps);
+    showToast(
+      isAr ? `تم تطبيق قالب "${tpl.nameAr}"` : `Applied template "${tpl.name}"`,
+      'success',
+    );
+  };
+
+  const handleAddStep = async () => {
+    const next: ActivityStep = {
+      id: `step-${activity.id}-${Date.now()}`,
+      activityId: activity.id,
+      order: stepsForActivity.length + 1,
+      name: isAr ? `خطوة ${stepsForActivity.length + 1}` : `Step ${stepsForActivity.length + 1}`,
+      weight: 10,
+      percentComplete: 0,
+      completed: false,
+    };
+    await replaceActivitySteps(activity.id, [...stepsForActivity, next]);
+  };
+
+  const handleUpdateStep = async (stepId: string, updater: (s: ActivityStep) => ActivityStep) => {
+    const next = stepsForActivity.map((s) => (s.id === stepId ? updater(s) : s));
+    await replaceActivitySteps(activity.id, next);
+  };
+
+  const handleDeleteStep = async (stepId: string) => {
+    const next = stepsForActivity.filter((s) => s.id !== stepId);
+    await replaceActivitySteps(activity.id, next);
+  };
+
+  const handleMoveStep = async (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= stepsForActivity.length) return;
+    const copy = [...stepsForActivity];
+    const tmp = copy[idx]!;
+    copy[idx] = copy[target]!;
+    copy[target] = tmp;
+    await replaceActivitySteps(activity.id, copy);
+  };
 
   const handleAddPredecessor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +157,227 @@ export function TaskInspectorModal() {
           </button>
         </div>
 
+        {/* Sub-Tabs */}
+        <div className="px-5 flex items-center gap-2 border-b border-app-border bg-app-surface text-xs">
+          <button
+            type="button"
+            data-testid="inspector-tab-details"
+            onClick={() => setTab('details')}
+            className={`px-3 py-2 font-semibold border-b-2 cursor-pointer transition-colors ${
+              tab === 'details'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-text-muted hover:text-text-primary'
+            }`}
+          >
+            {isAr ? 'التفاصيل والعلاقات' : 'Details & Logic'}
+          </button>
+          <button
+            type="button"
+            data-testid="inspector-tab-steps"
+            onClick={() => setTab('steps')}
+            className={`px-3 py-2 font-semibold border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+              tab === 'steps'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-text-muted hover:text-text-primary'
+            }`}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            <span>{t.steps.tabLabel}</span>
+            {stepsForActivity.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-brand/15 text-brand text-[10px] font-mono">
+                {stepsForActivity.length}
+              </span>
+            )}
+          </button>
+        </div>
+
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {tab === 'steps' ? (
+            <div className="space-y-4 text-xs" data-testid="activity-steps-panel">
+              {/* Drive Physical % Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-app-border bg-app-surface-alt p-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="drive-physical-steps-toggle"
+                    checked={Boolean(activity.drivePhysicalFromSteps)}
+                    onChange={(e) =>
+                      void setDrivePhysicalFromSteps(activity.id, e.target.checked)
+                    }
+                    className="h-4 w-4 accent-brand"
+                  />
+                  <div>
+                    <div className="font-bold text-text-primary">{t.steps.drivePhysicalLabel}</div>
+                    <div className="text-[11px] text-text-muted">{t.steps.drivePhysicalHint}</div>
+                  </div>
+                </label>
+                <div className="flex items-center gap-3 font-mono text-[11px]" dir="ltr">
+                  <div className="px-2.5 py-1 rounded bg-app-surface border border-app-border">
+                    <span className="text-text-muted">Wt: </span>
+                    <span className="font-bold text-text-primary" data-testid="steps-total-weight">
+                      {totalStepWeight}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-1 rounded bg-brand/10 border border-brand/30 text-brand font-bold">
+                    <span data-testid="steps-computed-pct">{computedStepPct.toFixed(1)}%</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Template Picker + Add Step */}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  data-testid="step-template-select"
+                  value={selectedTemplateId}
+                  onChange={(e) => setSelectedTemplateId(e.target.value)}
+                  className="flex-1 min-w-[200px] h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
+                >
+                  {STEP_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {isAr ? `${tpl.nameAr} — ${tpl.descriptionAr}` : `${tpl.name} — ${tpl.descriptionEn}`}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="apply-step-template-btn"
+                  onClick={() => void handleApplyTemplate()}
+                  className="h-8 px-3 rounded bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
+                >
+                  {t.steps.applyTemplateBtn}
+                </button>
+                <button
+                  type="button"
+                  data-testid="add-step-btn"
+                  onClick={() => void handleAddStep()}
+                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt hover:bg-app-border/60 font-semibold cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t.steps.addStepBtn}</span>
+                </button>
+              </div>
+
+              {/* Steps Weighted Progress Bar */}
+              <div className="h-2 w-full rounded-full bg-app-surface-alt overflow-hidden border border-app-border">
+                <div
+                  className="h-full bg-positive transition-all duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, computedStepPct))}%` }}
+                />
+              </div>
+
+              {/* Steps List */}
+              <div className="rounded-lg border border-app-border overflow-hidden">
+                <table className="w-full text-xs border-collapse" data-testid="activity-steps-table">
+                  <thead className="bg-app-surface-alt border-b border-app-border text-text-muted">
+                    <tr>
+                      <th className="py-1.5 px-2 w-9 text-center">✓</th>
+                      <th className="py-1.5 px-2 text-start">{t.steps.colStepName}</th>
+                      <th className="py-1.5 px-2 w-20 text-center">{t.steps.colWeight}</th>
+                      <th className="py-1.5 px-2 w-24 text-center">{t.steps.colPercent}</th>
+                      <th className="py-1.5 px-2 w-20 text-center">{isAr ? 'ترتيب' : 'Order'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-app-border">
+                    {stepsForActivity.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-text-muted">
+                          {t.steps.emptyState}
+                        </td>
+                      </tr>
+                    ) : (
+                      stepsForActivity.map((st, idx) => (
+                        <tr key={st.id} data-testid={`step-row-${idx}`} className="hover:bg-app-surface-alt/40">
+                          <td className="py-1.5 px-2 text-center">
+                            <input
+                              type="checkbox"
+                              checked={st.completed}
+                              onChange={(e) =>
+                                void handleUpdateStep(st.id, (cur) =>
+                                  toggleStepCompleted(cur, e.target.checked),
+                                )
+                              }
+                              className="h-4 w-4 accent-positive cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-1.5 px-2">
+                            <input
+                              type="text"
+                              value={st.name}
+                              onChange={(e) =>
+                                void handleUpdateStep(st.id, (cur) => ({
+                                  ...cur,
+                                  name: e.target.value,
+                                }))
+                              }
+                              className="w-full h-7 px-2 rounded border border-transparent hover:border-app-border focus:border-brand bg-transparent"
+                            />
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={st.weight}
+                              onChange={(e) =>
+                                void handleUpdateStep(st.id, (cur) => ({
+                                  ...cur,
+                                  weight: Math.max(0, Number(e.target.value) || 0),
+                                }))
+                              }
+                              className="w-16 h-7 px-1 text-center rounded border border-app-border bg-app-surface-alt font-mono"
+                            />
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              data-testid={`step-pct-input-${idx}`}
+                              value={st.percentComplete}
+                              onChange={(e) =>
+                                void handleUpdateStep(st.id, (cur) =>
+                                  updateStepPercent(cur, Number(e.target.value) || 0),
+                                )
+                              }
+                              className="w-16 h-7 px-1 text-center rounded border border-app-border bg-app-surface-alt font-mono"
+                            />
+                          </td>
+                          <td className="py-1.5 px-2">
+                            <div className="flex items-center justify-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => void handleMoveStep(idx, -1)}
+                                className="p-1 text-text-muted hover:text-brand disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === stepsForActivity.length - 1}
+                                onClick={() => void handleMoveStep(idx, 1)}
+                                className="p-1 text-text-muted hover:text-brand disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteStep(st.id)}
+                                className="p-1 text-text-muted hover:text-critical cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Core Fields */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="space-y-1">
@@ -114,12 +406,41 @@ export function TaskInspectorModal() {
 
             <label className="space-y-1">
               <span className="font-semibold text-text-secondary">
+                {t.steps.activityTypeLabel}
+              </span>
+              <select
+                data-testid="inspector-node-type"
+                value={activity.nodeType}
+                onChange={(e) => {
+                  const nextType = e.target.value as NodeType;
+                  void updateActivity(activity.id, {
+                    nodeType: nextType,
+                    durationDays: nextType === 'milestone' ? 0 : Math.max(1, activity.durationDays || 5),
+                    milestoneType: nextType === 'milestone' ? (activity.milestoneType ?? 'finish') : undefined,
+                  });
+                }}
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+              >
+                <option value="task">{isAr ? 'نشاط عادي (Task)' : 'Task Dependent'}</option>
+                <option value="milestone">{isAr ? 'معلم رئيسي (Milestone)' : 'Milestone'}</option>
+                <option value="loe">{isAr ? 'نشاط جهدي (LOE — Level of Effort)' : 'Level of Effort (LOE)'}</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-text-secondary">
                 {isAr ? 'المدة (أيام عمل)' : 'Duration (working days)'}
               </span>
               <input
                 type="number"
                 min={0}
-                value={activity.durationDays}
+                disabled={activity.nodeType === 'loe'}
+                title={activity.nodeType === 'loe' ? t.steps.loeDerivedDurHint : undefined}
+                value={
+                  activity.nodeType === 'loe'
+                    ? (scheduled?.derivedDurationDays ?? activity.durationDays)
+                    : activity.durationDays
+                }
                 onChange={(e) => {
                   const dur = Math.max(0, Math.round(Number(e.target.value) || 0));
                   void updateActivity(activity.id, {
@@ -127,7 +448,7 @@ export function TaskInspectorModal() {
                     nodeType: dur === 0 ? 'milestone' : 'task',
                   });
                 }}
-                className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono"
+                className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-60"
               />
             </label>
 
@@ -161,13 +482,15 @@ export function TaskInspectorModal() {
                 type="number"
                 min={0}
                 max={100}
+                disabled={Boolean(activity.drivePhysicalFromSteps)}
+                title={activity.drivePhysicalFromSteps ? t.steps.drivePhysicalHint : undefined}
                 value={activity.physicalPercentComplete}
                 onChange={(e) =>
                   void updateActivity(activity.id, {
                     physicalPercentComplete: Number(e.target.value) || 0,
                   })
                 }
-                className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono"
+                className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-60"
               />
             </label>
 
@@ -454,6 +777,8 @@ export function TaskInspectorModal() {
                 })}
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

@@ -570,8 +570,13 @@ export function formatActivityCell(
       const cal = ctx.calendarsById.get(calId);
       return { text: cal ? (isAr ? cal.nameAr : cal.name) : '—', tone: 'muted' };
     }
-    case 'duration':
-      return { text: fmtDays(act.durationDays, ctx.locale), tone: 'neutral', numericValue: act.durationDays };
+    case 'duration': {
+      const displayDur =
+        act.nodeType === 'loe'
+          ? (scheduled?.derivedDurationDays ?? act.durationDays)
+          : act.durationDays;
+      return { text: fmtDays(displayDur, ctx.locale), tone: act.nodeType === 'loe' ? 'muted' : 'neutral', numericValue: displayDur };
+    }
     case 'actualDuration': {
       const { actualDuration } = computeActivityActualAndRemaining(act);
       return { text: fmtDays(actualDuration, ctx.locale), tone: 'neutral', numericValue: actualDuration };

@@ -131,8 +131,8 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   const activeBaselineName = activeBlObj?.name ?? (baselineActive ? 'Active Baseline' : 'None');
   const activeBaselineNameAr = activeBlObj?.nameAr ?? (baselineActive ? 'خط الأساس النشط' : 'لا يوجد');
 
-  const incomplete = activities.filter((a) => !a.actualFinish);
-  const incompleteTasks = incomplete.filter((a) => a.nodeType !== 'milestone');
+  const incomplete = activities.filter((a) => !a.actualFinish && a.nodeType !== 'loe');
+  const incompleteTasks = incomplete.filter((a) => a.nodeType !== 'milestone' && a.nodeType !== 'loe');
 
   // Identify project start/finish boundary nodes to avoid false positive Missing Logic on NTP / Handover
   const startBoundaryIds = new Set<string>();
@@ -800,13 +800,19 @@ function runCriticalPathTest(
   extensionDays: number,
 ): CriticalPathTestDetails {
   const candidates = bundle.activities
-    .filter((a) => !a.actualFinish && a.nodeType !== 'milestone' && baseSchedule.activities[a.id]?.isCritical)
+    .filter(
+      (a) =>
+        !a.actualFinish &&
+        a.nodeType !== 'milestone' &&
+        a.nodeType !== 'loe' &&
+        baseSchedule.activities[a.id]?.isCritical,
+    )
     .sort((a, b) => (baseSchedule.activities[a.id]!.esEpoch) - (baseSchedule.activities[b.id]!.esEpoch));
 
   const fallback =
     candidates[0] ??
     bundle.activities
-      .filter((a) => !a.actualFinish && a.nodeType !== 'milestone')
+      .filter((a) => !a.actualFinish && a.nodeType !== 'milestone' && a.nodeType !== 'loe')
       .sort((a, b) => (baseSchedule.activities[a.id]?.totalFloat ?? 999) - (baseSchedule.activities[b.id]?.totalFloat ?? 999))[0];
 
   if (!fallback) {

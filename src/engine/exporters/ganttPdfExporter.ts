@@ -811,6 +811,21 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
             doc.triangle(cx, midY - r, cx + r, midY, cx, midY + r, 'F');
             doc.triangle(cx, midY - r, cx - r, midY, cx, midY + r, 'F');
             barGeo.set(act.id, { startX: cx - r, endX: cx + r, midY });
+          } else if (act.nodeType === 'loe') {
+            const bw = Math.max(1.2, bx2 - bx1);
+            const loeRgb: [number, number, number] = [13, 148, 136];
+            doc.setDrawColor(loeRgb[0], loeRgb[1], loeRgb[2]);
+            doc.setLineWidth(0.55);
+            doc.line(bx1, midY, bx1 + bw, midY);
+            const r = Math.min(1.6, rh * 0.22);
+            doc.setFillColor(255, 255, 255);
+            for (const dx of [bx1, bx1 + bw]) {
+              doc.line(dx, midY - r, dx + r, midY);
+              doc.line(dx + r, midY, dx, midY + r);
+              doc.line(dx, midY + r, dx - r, midY);
+              doc.line(dx - r, midY, dx, midY - r);
+            }
+            barGeo.set(act.id, { startX: bx1, endX: bx1 + bw, midY });
           } else {
             const bw = Math.max(1.2, bx2 - bx1);
             const bh = rh * (preset.showBaselineBars ? 0.42 : 0.52);

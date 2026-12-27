@@ -620,6 +620,57 @@ export function GanttChart({
               );
             }
 
+            // Level of Effort (LOE) Hammock Bar: thin teal bar + hollow diamonds at endpoints
+            if (act.nodeType === 'loe') {
+              const rect = intervalToRect(s.esEpoch, s.efEpoch);
+              const startX = isRtl ? rect.x + rect.width : rect.x;
+              const endX = isRtl ? rect.x : rect.x + rect.width;
+              const loeColor = '#0d9488';
+              return (
+                <g
+                  key={`bar-${row.id}`}
+                  data-testid={`gantt-loe-${act.activityCode}`}
+                  onClick={() => setSelectedActivityId(act.id)}
+                  onDoubleClick={() => setInspectorActivityId(act.id)}
+                  onMouseEnter={() => onHoverId(row.id)}
+                  onMouseLeave={() => onHoverId(null)}
+                  className="cursor-pointer"
+                >
+                  <line
+                    x1={rect.x}
+                    y1={cy}
+                    x2={rect.x + rect.width}
+                    y2={cy}
+                    stroke={loeColor}
+                    strokeWidth={3}
+                    strokeDasharray="6 3"
+                  />
+                  {/* Hollow start diamond */}
+                  <polygon
+                    points={`${startX},${cy - 5.5} ${startX + 5.5},${cy} ${startX},${cy + 5.5} ${startX - 5.5},${cy}`}
+                    fill="var(--app-surface)"
+                    stroke={loeColor}
+                    strokeWidth={1.8}
+                  />
+                  {/* Hollow finish diamond */}
+                  <polygon
+                    points={`${endX},${cy - 5.5} ${endX + 5.5},${cy} ${endX},${cy + 5.5} ${endX - 5.5},${cy}`}
+                    fill="var(--app-surface)"
+                    stroke={loeColor}
+                    strokeWidth={1.8}
+                  />
+                  <text
+                    x={isRtl ? rect.x - 10 : rect.x + rect.width + 10}
+                    y={cy + 4}
+                    textAnchor={isRtl ? 'end' : 'start'}
+                    className="fill-teal-600 dark:fill-teal-400 text-[10px] font-mono font-bold"
+                  >
+                    {act.activityCode} (LOE)
+                  </text>
+                </g>
+              );
+            }
+
             // Regular Activity Bar
             let sE = s.esEpoch;
             let eE = s.efEpoch;

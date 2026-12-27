@@ -14,6 +14,7 @@ import type {
 } from './domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from './codes';
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from './financialPeriods';
+import type { ActivityStep } from './steps';
 import type { PrintPreset } from './print';
 
 export interface ProjectBundle {
@@ -33,11 +34,12 @@ export interface ProjectBundle {
   activityCodeValues?: ActivityCodeValue[];
   financialPeriods?: FinancialPeriod[];
   periodSnapshots?: PeriodPerformanceSnapshot[];
+  activitySteps?: ActivityStep[];
 }
 
 export interface JsonBackupEnvelope {
   app: 'StartPlan';
-  schemaVersion: 1 | 2 | 3 | 4 | 5;
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6;
   exportedAt: string;
   projects: ProjectBundle[];
   printPresets?: PrintPreset[];

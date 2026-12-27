@@ -87,7 +87,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.5',
+    phase1Badge: 'Production Ready — v2.6',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -163,6 +163,19 @@ export const en = {
     activityDeltasTab: 'Activity Deltas',
     resourceDeltasTab: 'Resource Deltas',
     reconciliationTitle: 'Reconciliation Warning: Live Actuals < Stored Periods',
+  },
+  steps: {
+    tabLabel: 'Steps',
+    activityTypeLabel: 'Activity Type',
+    loeDerivedDurHint: 'LOE duration is automatically derived from its driving anchor dates',
+    drivePhysicalLabel: 'Drive Physical % from Steps',
+    drivePhysicalHint: 'Auto-calculates Physical % Complete as the weighted average of steps below',
+    applyTemplateBtn: 'Apply Template',
+    addStepBtn: 'Add Step',
+    colStepName: 'Step Name',
+    colWeight: 'Weight',
+    colPercent: '% Complete',
+    emptyState: 'No steps added yet. Apply a construction template above or add a custom step.',
   },
 } as const;
 

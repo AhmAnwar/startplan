@@ -7,7 +7,7 @@ export type ISODateString = string; // YYYY-MM-DD
 
 export type DependencyType = 'FS' | 'SS' | 'FF' | 'SF';
 
-export type NodeType = 'task' | 'milestone';
+export type NodeType = 'task' | 'milestone' | 'loe';
 
 export type MilestoneType = 'start' | 'finish';
 
@@ -120,6 +120,8 @@ export interface Activity {
   priority?: number;
   /** P6 Activity Code assignments mapping codeTypeId -> valueId */
   codeValues?: Record<string, string>;
+  /** When true, physicalPercentComplete is auto-driven by weighted Activity Steps */
+  drivePhysicalFromSteps?: boolean;
   notes?: string;
   sortOrder: number;
 }

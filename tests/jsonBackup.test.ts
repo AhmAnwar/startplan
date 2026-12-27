@@ -9,8 +9,8 @@ import {
 } from '@/engine/exporters/jsonBackup';
 import { createDefaultPrintPreset } from '@/engine/exporters/ganttPdfLayout';
 
-describe('JSON Backup & Restore (v1/v2/v3/v4 backward compatibility + v5 full round-trip)', () => {
-  it('round-trips a full v5 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, printPresets, activityCodes, scheduleLayouts, and financialPeriods', () => {
+describe('JSON Backup & Restore (v1/v2/v3/v4/v5 backward compatibility + v6 full round-trip)', () => {
+  it('round-trips a full v6 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, printPresets, activityCodes, scheduleLayouts, financialPeriods, and activitySteps', () => {
     const seed = buildSeedProjectBundle();
     seed.financialPeriods = [
       {
@@ -63,7 +63,9 @@ describe('JSON Backup & Restore (v1/v2/v3/v4 backward compatibility + v5 full ro
 
     expect(parsed.envelope.app).toBe(BACKUP_APP_ID);
     expect(parsed.envelope.schemaVersion).toBe(BACKUP_SCHEMA_VERSION);
-    expect(BACKUP_SCHEMA_VERSION).toBe(5);
+    expect(BACKUP_SCHEMA_VERSION).toBe(6);
+    expect(parsed.envelope.projects[0]?.activitySteps?.length).toBe(seed.activitySteps?.length);
+    expect(parsed.envelope.projects[0]?.activities.some((a) => a.nodeType === 'loe')).toBe(true);
     expect(parsed.envelope.projects[0]?.financialPeriods?.length).toBe(1);
     expect(parsed.envelope.projects[0]?.financialPeriods?.[0]?.notes).toBe('Approved');
     expect(parsed.envelope.projects[0]?.periodSnapshots?.length).toBe(1);
@@ -171,6 +173,23 @@ describe('JSON Backup & Restore (v1/v2/v3/v4 backward compatibility + v5 full ro
     if (!parsed.ok) return;
     expect(parsed.envelope.projects[0]?.financialPeriods).toEqual([]);
     expect(parsed.envelope.projects[0]?.periodSnapshots).toEqual([]);
+  });
+
+  it('restores legacy v5 JSON backups cleanly with empty activitySteps', () => {
+    const seed = buildSeedProjectBundle();
+    const { activitySteps: _as, ...v5Bundle } = seed;
+    const v5Json = JSON.stringify({
+      app: 'StartPlan',
+      schemaVersion: 5,
+      exportedAt: '2026-12-27T00:00:00.000Z',
+      projects: [{ ...v5Bundle, delayEvents: [], financialPeriods: [], periodSnapshots: [] }],
+      printPresets: [],
+      scheduleLayouts: [],
+    });
+    const parsed = parseAndValidateJsonBackup(v5Json);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.envelope.projects[0]?.activitySteps).toEqual([]);
   });
 
   it('rejects corrupted JSON, wrong app identifier, wrong schemaVersion, or missing calendars', () => {

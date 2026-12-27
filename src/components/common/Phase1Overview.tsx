@@ -344,7 +344,7 @@ interface WbsPreviewGroupProps {
     activityCode: string;
     name: string;
     nameAr: string;
-    nodeType: 'task' | 'milestone';
+    nodeType: 'task' | 'milestone' | 'loe';
     durationDays: number;
     physicalPercentComplete: number;
     calendarId: string | null;
@@ -385,6 +385,10 @@ function WbsPreviewGroup({
               {act.nodeType === 'milestone' ? (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium">
                   ◆ {t.overview.typeMilestone}
+                </span>
+              ) : act.nodeType === 'loe' ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-mono font-semibold">
+                  LOE
                 </span>
               ) : (
                 <span className="text-text-muted">{t.overview.typeTask}</span>

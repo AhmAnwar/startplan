@@ -40,6 +40,8 @@ describe('Primavera P6 (.xer) Parser & Serializer', () => {
     expect(xerText).toContain('%T\tACTVTYPE');
     expect(xerText).toContain('%T\tACTVCODE');
     expect(xerText).toContain('%T\tTASKACTV');
+    expect(xerText).toContain('%T\tTASKPROC');
+    expect(xerText).toContain('TT_LOE');
     expect(xerText).toContain('%E');
 
     const reimported = parseXer(xerText);
@@ -53,6 +55,20 @@ describe('Primavera P6 (.xer) Parser & Serializer', () => {
     expect(b.calendars.length).toBe(seed.calendars.length);
     expect(b.activityCodeTypes?.length).toBe(seed.activityCodeTypes?.length);
     expect(b.activityCodeValues?.length).toBe(seed.activityCodeValues?.length);
+    expect(b.activitySteps?.length).toBe(seed.activitySteps?.length);
+
+    // Check LOE activity type round-tripped
+    const impLoe = b.activities.find((a) => a.activityCode === 'A1040')!;
+    expect(impLoe.nodeType).toBe('loe');
+
+    // Check TASKPROC step values round-tripped
+    const impA3020ForSteps = b.activities.find((a) => a.activityCode === 'A3020')!;
+    const impSteps = b.activitySteps!.filter((s) => s.activityId === impA3020ForSteps.id);
+    expect(impSteps.length).toBe(3);
+    expect(impSteps[0]?.name).toBe('Formwork');
+    expect(impSteps[0]?.completed).toBe(true);
+    expect(impSteps[1]?.weight).toBe(40);
+    expect(impSteps[1]?.percentComplete).toBe(95);
 
     // Check exact Activity Code assignments round-tripped 100%
     const discType = b.activityCodeTypes!.find((t) => t.name === 'Discipline')!;

@@ -15,6 +15,7 @@ import type {
 import type { ProjectBundle } from '@/types/io';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
+import type { ActivityStep } from '@/types/steps';
 import type { PrintPreset } from '@/types/print';
 
 export const APP_SETTING_KEYS = {
@@ -96,6 +97,12 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
         ])
       : [[], []];
 
+  const activityIds = activities.map((a) => a.id);
+  const activitySteps =
+    activityIds.length > 0
+      ? await db.activitySteps.where('activityId').anyOf(activityIds).sortBy('order')
+      : [];
+
   return {
     project,
     calendars,
@@ -113,6 +120,7 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     activityCodeValues,
     financialPeriods,
     periodSnapshots,
+    activitySteps,
   };
 }
 
@@ -136,9 +144,12 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       db.activityCodeValues,
       db.financialPeriods,
       db.periodSnapshots,
+      db.activitySteps,
     ],
     async () => {
       const pid = bundle.project.id;
+      const existingActs = await db.activities.where('projectId').equals(pid).toArray();
+      const existingActIds = existingActs.map((a) => a.id);
       await Promise.all([
         db.calendars.where('projectId').equals(pid).delete(),
         db.wbsNodes.where('projectId').equals(pid).delete(),
@@ -152,6 +163,9 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
         db.activityCodeValues.where('projectId').equals(pid).delete(),
         db.financialPeriods.where('projectId').equals(pid).delete(),
         db.periodSnapshots.where('projectId').equals(pid).delete(),
+        ...(existingActIds.length > 0
+          ? [db.activitySteps.where('activityId').anyOf(existingActIds).delete()]
+          : []),
       ]);
 
       const existingBaselines = await db.baselines.where('projectId').equals(pid).toArray();
@@ -193,6 +207,9 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       }
       if (bundle.periodSnapshots && bundle.periodSnapshots.length) {
         await db.periodSnapshots.bulkPut(bundle.periodSnapshots);
+      }
+      if (bundle.activitySteps && bundle.activitySteps.length) {
+        await db.activitySteps.bulkPut(bundle.activitySteps);
       }
     },
   );
@@ -337,4 +354,21 @@ export async function reopenFinancialPeriodRecord(period: FinancialPeriod): Prom
     await db.financialPeriods.put({ ...period, status: 'open', storedAt: undefined });
     await db.periodSnapshots.delete(period.id);
   });
+}
+
+export async function replaceActivityStepsForActivity(
+  activityId: string,
+  steps: ActivityStep[],
+): Promise<void> {
+  await db.transaction('rw', [db.activitySteps], async () => {
+    await db.activitySteps.where('activityId').equals(activityId).delete();
+    if (steps.length > 0) {
+      await db.activitySteps.bulkPut(steps);
+    }
+  });
+}
+
+export async function saveActivityStepsBulk(steps: ActivityStep[]): Promise<void> {
+  if (steps.length === 0) return;
+  await db.activitySteps.bulkPut(steps);
 }
