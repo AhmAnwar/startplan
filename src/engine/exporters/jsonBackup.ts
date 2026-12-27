@@ -8,7 +8,7 @@ import type { ScheduleLayout } from '@/types/codes';
 import type { PrintPreset } from '@/types/print';
 
 export const BACKUP_APP_ID = 'StartPlan' as const;
-export const BACKUP_SCHEMA_VERSION = 4 as const;
+export const BACKUP_SCHEMA_VERSION = 5 as const;
 
 export function serializeJsonBackup(
   projects: ProjectBundle[],
@@ -24,6 +24,8 @@ export function serializeJsonBackup(
       delayEvents: b.delayEvents ?? [],
       activityCodeTypes: b.activityCodeTypes ?? [],
       activityCodeValues: b.activityCodeValues ?? [],
+      financialPeriods: b.financialPeriods ?? [],
+      periodSnapshots: b.periodSnapshots ?? [],
     })),
     printPresets,
     scheduleLayouts,
@@ -64,10 +66,10 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
     return { ok: false, error: `Unsupported backup source (expected app="${BACKUP_APP_ID}").` };
   }
   const version = parsed['schemaVersion'];
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
     return {
       ok: false,
-      error: `Unsupported schemaVersion "${String(version)}" (expected 1, 2, 3, or 4).`,
+      error: `Unsupported schemaVersion "${String(version)}" (expected 1, 2, 3, 4, or 5).`,
     };
   }
   if (typeof parsed['exportedAt'] !== 'string') {
@@ -132,14 +134,14 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
       return { ok: false, error: `Project bundle #${i + 1} must contain at least one WorkCalendar.` };
     }
 
-    if ((version === 2 || version === 3 || version === 4) && !isArray(bundle['delayEvents'])) {
+    if ((version === 2 || version === 3 || version === 4 || version === 5) && !isArray(bundle['delayEvents'])) {
       return {
         ok: false,
         error: `Project bundle #${i + 1} is missing array "delayEvents" for schema v${version}.`,
       };
     }
 
-    // Backward-compatible migration for v1/v2/v3 backups
+    // Backward-compatible migration for v1/v2/v3/v4 backups
     if (bundle['delayEvents'] === undefined) {
       bundle['delayEvents'] = [];
     }
@@ -148,6 +150,12 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
     }
     if (bundle['activityCodeValues'] === undefined) {
       bundle['activityCodeValues'] = [];
+    }
+    if (bundle['financialPeriods'] === undefined) {
+      bundle['financialPeriods'] = [];
+    }
+    if (bundle['periodSnapshots'] === undefined) {
+      bundle['periodSnapshots'] = [];
     }
     for (const act of bundle['activities'] as Array<Record<string, unknown>>) {
       if (act && act['priority'] === undefined) act['priority'] = 0;

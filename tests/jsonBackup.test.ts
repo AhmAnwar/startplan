@@ -9,9 +9,40 @@ import {
 } from '@/engine/exporters/jsonBackup';
 import { createDefaultPrintPreset } from '@/engine/exporters/ganttPdfLayout';
 
-describe('JSON Backup & Restore (v1/v2/v3 backward compatibility + v4 full round-trip)', () => {
-  it('round-trips a full v4 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, printPresets, activityCodes, and scheduleLayouts', () => {
+describe('JSON Backup & Restore (v1/v2/v3/v4 backward compatibility + v5 full round-trip)', () => {
+  it('round-trips a full v5 ProjectBundle envelope preserving delayEvents, maxUnitsPerDay, printPresets, activityCodes, scheduleLayouts, and financialPeriods', () => {
     const seed = buildSeedProjectBundle();
+    seed.financialPeriods = [
+      {
+        id: 'fp-t1',
+        projectId: seed.project.id,
+        name: 'IPC-01',
+        startDate: '2026-01-01',
+        endDate: '2026-01-25',
+        cadence: 'monthly_cutoff',
+        status: 'closed',
+        storedAt: '2026-01-26T00:00:00.000Z',
+        notes: 'Approved',
+      },
+    ];
+    seed.periodSnapshots = [
+      {
+        periodId: 'fp-t1',
+        projectId: seed.project.id,
+        dataDateAtClose: '2026-01-25',
+        baseCurrency: seed.project.baseCurrency,
+        pvPeriod: 10000,
+        evPeriod: 9000,
+        acPeriod: 9500,
+        pvCum: 10000,
+        evCum: 9000,
+        acCum: 9500,
+        spiCum: 0.9,
+        cpiCum: 0.947,
+        activitySnapshots: [],
+        resourceSnapshots: [],
+      },
+    ];
     const preset = { ...createDefaultPrintPreset('en'), id: 'p-test-1', name: 'Company A3' };
     const layout = {
       id: 'ly-test-1',
@@ -32,7 +63,11 @@ describe('JSON Backup & Restore (v1/v2/v3 backward compatibility + v4 full round
 
     expect(parsed.envelope.app).toBe(BACKUP_APP_ID);
     expect(parsed.envelope.schemaVersion).toBe(BACKUP_SCHEMA_VERSION);
-    expect(BACKUP_SCHEMA_VERSION).toBe(4);
+    expect(BACKUP_SCHEMA_VERSION).toBe(5);
+    expect(parsed.envelope.projects[0]?.financialPeriods?.length).toBe(1);
+    expect(parsed.envelope.projects[0]?.financialPeriods?.[0]?.notes).toBe('Approved');
+    expect(parsed.envelope.projects[0]?.periodSnapshots?.length).toBe(1);
+    expect(parsed.envelope.projects[0]?.periodSnapshots?.[0]?.acPeriod).toBe(9500);
     expect(parsed.envelope.projects.length).toBe(1);
     expect(parsed.envelope.printPresets?.length).toBe(1);
     expect(parsed.envelope.printPresets?.[0]?.name).toBe('Company A3');
@@ -118,6 +153,24 @@ describe('JSON Backup & Restore (v1/v2/v3 backward compatibility + v4 full round
     expect(parsed.envelope.projects[0]?.activityCodeTypes).toEqual([]);
     expect(parsed.envelope.projects[0]?.activityCodeValues).toEqual([]);
     expect(parsed.envelope.scheduleLayouts).toEqual([]);
+  });
+
+  it('restores legacy v4 JSON backups cleanly with empty financialPeriods and periodSnapshots', () => {
+    const seed = buildSeedProjectBundle();
+    const { financialPeriods: _fp, periodSnapshots: _ps, ...v4Bundle } = seed;
+    const v4Json = JSON.stringify({
+      app: 'StartPlan',
+      schemaVersion: 4,
+      exportedAt: '2026-12-27T00:00:00.000Z',
+      projects: [{ ...v4Bundle, delayEvents: [] }],
+      printPresets: [],
+      scheduleLayouts: [],
+    });
+    const parsed = parseAndValidateJsonBackup(v4Json);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.envelope.projects[0]?.financialPeriods).toEqual([]);
+    expect(parsed.envelope.projects[0]?.periodSnapshots).toEqual([]);
   });
 
   it('rejects corrupted JSON, wrong app identifier, wrong schemaVersion, or missing calendars', () => {

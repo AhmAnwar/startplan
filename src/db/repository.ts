@@ -14,6 +14,7 @@ import type {
 } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
+import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
 import type { PrintPreset } from '@/types/print';
 
 export const APP_SETTING_KEYS = {
@@ -68,6 +69,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     delayEvents,
     activityCodeTypes,
     activityCodeValues,
+    financialPeriods,
+    periodSnapshots,
   ] = await Promise.all([
     db.calendars.where('projectId').equals(projectId).toArray(),
     db.wbsNodes.where('projectId').equals(projectId).sortBy('sortOrder'),
@@ -80,6 +83,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     db.delayEvents.where('projectId').equals(projectId).toArray(),
     db.activityCodeTypes.where('projectId').equals(projectId).sortBy('order'),
     db.activityCodeValues.where('projectId').equals(projectId).sortBy('order'),
+    db.financialPeriods.where('projectId').equals(projectId).sortBy('startDate'),
+    db.periodSnapshots.where('projectId').equals(projectId).toArray(),
   ]);
 
   const baselineIds = baselines.map((b) => b.id);
@@ -106,6 +111,8 @@ export async function loadProjectBundle(projectId: string): Promise<ProjectBundl
     delayEvents,
     activityCodeTypes,
     activityCodeValues,
+    financialPeriods,
+    periodSnapshots,
   };
 }
 
@@ -127,6 +134,8 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       db.delayEvents,
       db.activityCodeTypes,
       db.activityCodeValues,
+      db.financialPeriods,
+      db.periodSnapshots,
     ],
     async () => {
       const pid = bundle.project.id;
@@ -141,6 +150,8 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
         db.delayEvents.where('projectId').equals(pid).delete(),
         db.activityCodeTypes.where('projectId').equals(pid).delete(),
         db.activityCodeValues.where('projectId').equals(pid).delete(),
+        db.financialPeriods.where('projectId').equals(pid).delete(),
+        db.periodSnapshots.where('projectId').equals(pid).delete(),
       ]);
 
       const existingBaselines = await db.baselines.where('projectId').equals(pid).toArray();
@@ -176,6 +187,12 @@ export async function saveProjectBundle(bundle: ProjectBundle): Promise<void> {
       }
       if (bundle.activityCodeValues && bundle.activityCodeValues.length) {
         await db.activityCodeValues.bulkPut(bundle.activityCodeValues);
+      }
+      if (bundle.financialPeriods && bundle.financialPeriods.length) {
+        await db.financialPeriods.bulkPut(bundle.financialPeriods);
+      }
+      if (bundle.periodSnapshots && bundle.periodSnapshots.length) {
+        await db.periodSnapshots.bulkPut(bundle.periodSnapshots);
       }
     },
   );
@@ -290,5 +307,34 @@ export async function replaceScheduleLayouts(layouts: ScheduleLayout[]): Promise
     if (layouts.length > 0) {
       await db.scheduleLayouts.bulkPut(layouts);
     }
+  });
+}
+
+export async function saveFinancialPeriodsBulk(periods: FinancialPeriod[]): Promise<void> {
+  if (periods.length === 0) return;
+  await db.financialPeriods.bulkPut(periods);
+}
+
+export async function deleteFinancialPeriodRecord(periodId: string): Promise<void> {
+  await db.transaction('rw', [db.financialPeriods, db.periodSnapshots], async () => {
+    await db.financialPeriods.delete(periodId);
+    await db.periodSnapshots.delete(periodId);
+  });
+}
+
+export async function savePeriodSnapshotRecord(
+  period: FinancialPeriod,
+  snapshot: PeriodPerformanceSnapshot,
+): Promise<void> {
+  await db.transaction('rw', [db.financialPeriods, db.periodSnapshots], async () => {
+    await db.financialPeriods.put(period);
+    await db.periodSnapshots.put(snapshot);
+  });
+}
+
+export async function reopenFinancialPeriodRecord(period: FinancialPeriod): Promise<void> {
+  await db.transaction('rw', [db.financialPeriods, db.periodSnapshots], async () => {
+    await db.financialPeriods.put({ ...period, status: 'open', storedAt: undefined });
+    await db.periodSnapshots.delete(period.id);
   });
 }

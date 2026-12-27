@@ -11,8 +11,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BarChart3, TrendingUp } from 'lucide-react';
+import { BarChart3, CalendarRange, Lock, TrendingUp } from 'lucide-react';
 import { computeEvm } from '@/engine/evm';
+import { buildSplicedEvmSeries } from '@/engine/financialPeriods';
+import { FinancialPeriodsTab } from './FinancialPeriodsTab';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { EACFormula, EVBasis } from '@/types/domain';
@@ -50,13 +52,17 @@ export function EvmDashboard() {
     activities,
     baselines,
     baselineActivities,
+    financialPeriods,
+    periodSnapshots,
     schedule,
     updateProjectFields,
     setActiveBaseline,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
+  const [subTab, setSubTab] = useState<'evm' | 'periods'>('evm');
   const [granularity, setGranularity] = useState<CashFlowGranularity>('month');
+  const [useStoredPeriods, setUseStoredPeriods] = useState<boolean>(false);
 
   const report = useMemo(() => {
     if (!project || !schedule?.ok) return null;
@@ -71,9 +77,24 @@ export function EvmDashboard() {
     });
   }, [project, calendars, activities, schedule, baselineActivities, tcpiBasis, granularity]);
 
+  const closedPeriodsCount = useMemo(
+    () => financialPeriods.filter((p) => p.status === 'closed').length,
+    [financialPeriods],
+  );
+
+  const displayedSeries = useMemo(() => {
+    if (!report) return [];
+    if (!useStoredPeriods || closedPeriodsCount === 0) return report.series;
+    return buildSplicedEvmSeries({
+      liveSeries: report.series,
+      closedPeriods: financialPeriods,
+      snapshots: periodSnapshots,
+    });
+  }, [report, useStoredPeriods, closedPeriodsCount, financialPeriods, periodSnapshots]);
+
   if (!project || !report) return null;
 
-  const { kpis, series, activities: actRows } = report;
+  const { kpis, activities: actRows } = report;
   const base = project.baseCurrency;
   const gridColor = theme === 'dark' ? '#334155' : '#e2e8f0';
   const textColor = theme === 'dark' ? '#94a3b8' : '#64748b';
@@ -126,7 +147,68 @@ export function EvmDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <label className="flex items-center gap-1.5 bg-app-surface border border-app-border rounded-md px-2 h-8">
+          {/* Sub-Tabs */}
+          <div className="inline-flex rounded-md border border-app-border bg-app-surface overflow-hidden h-8">
+            <button
+              type="button"
+              data-testid="evm-subtab-dashboard"
+              onClick={() => setSubTab('evm')}
+              className={`h-full px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'evm'
+                  ? 'bg-brand text-white'
+                  : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>{t.financialPeriods.tabEvm}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="evm-subtab-periods"
+              onClick={() => setSubTab('periods')}
+              className={`h-full px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'periods'
+                  ? 'bg-brand text-white'
+                  : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              <CalendarRange className="h-3.5 w-3.5" />
+              <span>{t.financialPeriods.tabPeriods}</span>
+              {closedPeriodsCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                    subTab === 'periods' ? 'bg-white/25 text-white' : 'bg-positive/20 text-positive'
+                  }`}
+                >
+                  {closedPeriodsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {subTab === 'evm' && (
+            <>
+              <button
+                type="button"
+                data-testid="toggle-stored-periods"
+                disabled={closedPeriodsCount === 0}
+                onClick={() => setUseStoredPeriods((v) => !v)}
+                title={
+                  closedPeriodsCount === 0
+                    ? t.financialPeriods.noClosedYetHint
+                    : t.financialPeriods.useStoredHint
+                }
+                className={`h-8 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  useStoredPeriods && closedPeriodsCount > 0
+                    ? 'border-positive bg-positive/15 text-positive'
+                    : 'border-app-border bg-app-surface text-text-secondary hover:bg-app-surface-alt'
+                }`}
+              >
+                <Lock className="h-3 w-3" />
+                <span>{t.financialPeriods.useStoredPeriods}</span>
+              </button>
+
+              <label className="flex items-center gap-1.5 bg-app-surface border border-app-border rounded-md px-2 h-8">
             <span className="text-text-muted">{isAr ? 'تاريخ البيانات:' : 'Data Date:'}</span>
             <input
               type="date"
@@ -208,9 +290,15 @@ export function EvmDashboard() {
               </button>
             ))}
           </div>
+            </>
+          )}
         </div>
       </div>
 
+      {subTab === 'periods' ? (
+        <FinancialPeriodsTab evmReport={report} />
+      ) : (
+        <>
       {/* Primary KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6 gap-3">
         <KpiCard label="BAC" sub={isAr ? 'الموازنة الكلية' : 'Budget at Completion'} value={fmtCurrency(kpis.bac, base)} testId="kpi-bac" />
@@ -247,7 +335,7 @@ export function EvmDashboard() {
           </div>
           <div className="h-72 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+              <LineChart data={displayedSeries} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                 <XAxis dataKey="label" tick={{ fill: textColor, fontSize: 11 }} />
                 <YAxis tickFormatter={fmtCompact} tick={{ fill: textColor, fontSize: 11 }} width={58} />
@@ -281,7 +369,7 @@ export function EvmDashboard() {
           </div>
           <div className="h-72 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+              <BarChart data={displayedSeries} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                 <XAxis dataKey="label" tick={{ fill: textColor, fontSize: 11 }} />
                 <YAxis tickFormatter={fmtCompact} tick={{ fill: textColor, fontSize: 11 }} width={58} />
@@ -391,6 +479,8 @@ export function EvmDashboard() {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

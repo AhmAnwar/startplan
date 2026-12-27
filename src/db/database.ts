@@ -15,6 +15,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
+import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
 import type { PrintPreset } from '@/types/print';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
 
@@ -33,6 +34,8 @@ export class StartPlanDB extends Dexie {
   delayEvents!: EntityTable<DelayEvent, 'id'>;
   activityCodeTypes!: EntityTable<ActivityCodeType, 'id'>;
   activityCodeValues!: EntityTable<ActivityCodeValue, 'id'>;
+  financialPeriods!: EntityTable<FinancialPeriod, 'id'>;
+  periodSnapshots!: EntityTable<PeriodPerformanceSnapshot, 'periodId'>;
   scheduleLayouts!: EntityTable<ScheduleLayout, 'id'>;
   printPresets!: EntityTable<PrintPreset, 'id'>;
   appSettings!: EntityTable<AppSetting, 'key'>;
@@ -124,6 +127,29 @@ export class StartPlanDB extends Dexie {
       delayEvents: 'id, projectId, category, status, startDate',
       activityCodeTypes: 'id, projectId, order',
       activityCodeValues: 'id, projectId, codeTypeId, order',
+      scheduleLayouts: 'id, name, updatedAt',
+      printPresets: 'id, name, updatedAt',
+      appSettings: 'key',
+    });
+
+    this.version(5).stores({
+      projects: 'id, code, updatedAt',
+      calendars: 'id, projectId, isDefault',
+      wbsNodes: 'id, projectId, parentId, [projectId+sortOrder], code',
+      activities: 'id, projectId, wbsId, activityCode, calendarId, [projectId+sortOrder]',
+      dependencies:
+        'id, projectId, predecessorId, successorId, [projectId+predecessorId], [projectId+successorId]',
+      resources: 'id, projectId, code, type',
+      assignments: 'id, projectId, activityId, resourceId, [projectId+activityId]',
+      exchangeRates: 'id, projectId, &[projectId+currencyCode]',
+      baselines: 'id, projectId, isActive, createdAt',
+      baselineActivities: 'id, baselineId, activityId, &[baselineId+activityId]',
+      baselineAssignments: 'id, baselineId, assignmentId, activityId',
+      delayEvents: 'id, projectId, category, status, startDate',
+      activityCodeTypes: 'id, projectId, order',
+      activityCodeValues: 'id, projectId, codeTypeId, order',
+      financialPeriods: 'id, projectId, startDate, status',
+      periodSnapshots: 'periodId, projectId',
       scheduleLayouts: 'id, name, updatedAt',
       printPresets: 'id, name, updatedAt',
       appSettings: 'key',

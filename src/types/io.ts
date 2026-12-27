@@ -13,6 +13,7 @@ import type {
   WorkCalendar,
 } from './domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from './codes';
+import type { FinancialPeriod, PeriodPerformanceSnapshot } from './financialPeriods';
 import type { PrintPreset } from './print';
 
 export interface ProjectBundle {
@@ -30,11 +31,13 @@ export interface ProjectBundle {
   delayEvents?: DelayEvent[];
   activityCodeTypes?: ActivityCodeType[];
   activityCodeValues?: ActivityCodeValue[];
+  financialPeriods?: FinancialPeriod[];
+  periodSnapshots?: PeriodPerformanceSnapshot[];
 }
 
 export interface JsonBackupEnvelope {
   app: 'StartPlan';
-  schemaVersion: 1 | 2 | 3 | 4;
+  schemaVersion: 1 | 2 | 3 | 4 | 5;
   exportedAt: string;
   projects: ProjectBundle[];
   printPresets?: PrintPreset[];

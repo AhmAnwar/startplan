@@ -16,11 +16,13 @@ import {
   APP_SETTING_KEYS,
   deleteActivityCodeTypeRecord,
   deleteActivityCodeValueRecord,
+  deleteFinancialPeriodRecord,
   getSetting,
   listProjects,
   listPrintPresets,
   listScheduleLayouts,
   loadProjectBundle,
+  reopenFinancialPeriodRecord,
   replacePrintPresets,
   replaceScheduleLayouts,
   saveActivitiesBulk,
@@ -31,6 +33,8 @@ import {
   saveDelayEventsBulk,
   saveDependenciesBulk,
   saveExchangeRatesBulk,
+  saveFinancialPeriodsBulk,
+  savePeriodSnapshotRecord,
   saveProjectBundle,
   saveResourcesBulk,
   saveWbsNodesBulk,
@@ -45,6 +49,7 @@ import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
+import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
 import type { ProjectBundle } from '@/types/io';
 import type { PrintPreset } from '@/types/print';
 
@@ -66,6 +71,8 @@ interface ProjectState {
   delayEvents: DelayEvent[];
   activityCodeTypes: ActivityCodeType[];
   activityCodeValues: ActivityCodeValue[];
+  financialPeriods: FinancialPeriod[];
+  periodSnapshots: PeriodPerformanceSnapshot[];
   schedule: ScheduleComputation | null;
 
   bootstrap: () => Promise<void>;
@@ -96,6 +103,10 @@ interface ProjectState {
   deleteActivityCodeValue: (valueId: string) => Promise<void>;
   assignActivityCode: (activityId: string, codeTypeId: string, valueId: string | null) => Promise<void>;
   bulkAssignActivityCode: (activityIds: string[], codeTypeId: string, valueId: string | null) => Promise<void>;
+  saveFinancialPeriods: (periods: FinancialPeriod[]) => Promise<void>;
+  deleteFinancialPeriod: (periodId: string) => Promise<void>;
+  storePeriodSnapshot: (period: FinancialPeriod, snapshot: PeriodPerformanceSnapshot) => Promise<void>;
+  reopenFinancialPeriod: (period: FinancialPeriod) => Promise<void>;
   getProjectBundle: () => ProjectBundle | null;
   importBundle: (bundle: ProjectBundle) => Promise<void>;
   undo: () => Promise<boolean>;
@@ -168,6 +179,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   delayEvents: [],
   activityCodeTypes: [],
   activityCodeValues: [],
+  financialPeriods: [],
+  periodSnapshots: [],
   schedule: null,
 
   recalculateSchedule: () => {
@@ -253,6 +266,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         delayEvents: bundle.delayEvents ?? [],
         activityCodeTypes: bundle.activityCodeTypes ?? [],
         activityCodeValues: bundle.activityCodeValues ?? [],
+        financialPeriods: bundle.financialPeriods ?? [],
+        periodSnapshots: bundle.periodSnapshots ?? [],
         schedule,
       });
     } catch (err) {
@@ -285,6 +300,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: seed.delayEvents ?? [],
       activityCodeTypes: seed.activityCodeTypes ?? [],
       activityCodeValues: seed.activityCodeValues ?? [],
+      financialPeriods: seed.financialPeriods ?? [],
+      periodSnapshots: seed.periodSnapshots ?? [],
       schedule,
     });
   },
@@ -1026,6 +1043,55 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (changed.length > 0) await saveActivitiesBulk(changed);
   },
 
+  saveFinancialPeriods: async (periods) => {
+    if (periods.length === 0) return;
+    const state = get();
+    const map = new Map(state.financialPeriods.map((p) => [p.id, p]));
+    for (const p of periods) map.set(p.id, p);
+    const next = Array.from(map.values()).sort((a, b) =>
+      a.startDate !== b.startDate
+        ? a.startDate.localeCompare(b.startDate)
+        : a.endDate.localeCompare(b.endDate),
+    );
+    set({ financialPeriods: next });
+    await saveFinancialPeriodsBulk(periods);
+  },
+
+  deleteFinancialPeriod: async (periodId) => {
+    const state = get();
+    set({
+      financialPeriods: state.financialPeriods.filter((p) => p.id !== periodId),
+      periodSnapshots: state.periodSnapshots.filter((s) => s.periodId !== periodId),
+    });
+    await deleteFinancialPeriodRecord(periodId);
+  },
+
+  storePeriodSnapshot: async (period, snapshot) => {
+    const state = get();
+    const nextPeriods = state.financialPeriods
+      .map((p) => (p.id === period.id ? period : p))
+      .sort((a, b) =>
+        a.startDate !== b.startDate
+          ? a.startDate.localeCompare(b.startDate)
+          : a.endDate.localeCompare(b.endDate),
+      );
+    const nextSnaps = state.periodSnapshots
+      .filter((s) => s.periodId !== period.id)
+      .concat(snapshot);
+    set({ financialPeriods: nextPeriods, periodSnapshots: nextSnaps });
+    await savePeriodSnapshotRecord(period, snapshot);
+  },
+
+  reopenFinancialPeriod: async (period) => {
+    const state = get();
+    const reopened: FinancialPeriod = { ...period, status: 'open', storedAt: undefined };
+    set({
+      financialPeriods: state.financialPeriods.map((p) => (p.id === period.id ? reopened : p)),
+      periodSnapshots: state.periodSnapshots.filter((s) => s.periodId !== period.id),
+    });
+    await reopenFinancialPeriodRecord(period);
+  },
+
   getProjectBundle: () => {
     const state = get();
     if (!state.project) return null;
@@ -1044,6 +1110,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: state.delayEvents,
       activityCodeTypes: state.activityCodeTypes,
       activityCodeValues: state.activityCodeValues,
+      financialPeriods: state.financialPeriods,
+      periodSnapshots: state.periodSnapshots,
     };
   },
 
@@ -1069,6 +1137,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: bundle.delayEvents ?? [],
       activityCodeTypes: bundle.activityCodeTypes ?? [],
       activityCodeValues: bundle.activityCodeValues ?? [],
+      financialPeriods: bundle.financialPeriods ?? [],
+      periodSnapshots: bundle.periodSnapshots ?? [],
       schedule,
     });
   },
@@ -1094,6 +1164,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: restored.delayEvents ?? [],
       activityCodeTypes: restored.activityCodeTypes ?? [],
       activityCodeValues: restored.activityCodeValues ?? [],
+      financialPeriods: restored.financialPeriods ?? [],
+      periodSnapshots: restored.periodSnapshots ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -1121,6 +1193,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: restored.delayEvents ?? [],
       activityCodeTypes: restored.activityCodeTypes ?? [],
       activityCodeValues: restored.activityCodeValues ?? [],
+      financialPeriods: restored.financialPeriods ?? [],
+      periodSnapshots: restored.periodSnapshots ?? [],
       schedule,
     });
     await saveProjectBundle(restored);
@@ -1163,6 +1237,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         db.delayEvents,
         db.activityCodeTypes,
         db.activityCodeValues,
+        db.financialPeriods,
+        db.periodSnapshots,
       ],
       async () => {
         await Promise.all([
@@ -1180,6 +1256,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           db.delayEvents.clear(),
           db.activityCodeTypes.clear(),
           db.activityCodeValues.clear(),
+          db.financialPeriods.clear(),
+          db.periodSnapshots.clear(),
         ]);
       },
     );
@@ -1213,6 +1291,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       delayEvents: primary.delayEvents ?? [],
       activityCodeTypes: primary.activityCodeTypes ?? [],
       activityCodeValues: primary.activityCodeValues ?? [],
+      financialPeriods: primary.financialPeriods ?? [],
+      periodSnapshots: primary.periodSnapshots ?? [],
       schedule,
     });
   },
