@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { CalendarDays, Plus, Star, Trash2 } from 'lucide-react';
+import { CalendarDays, Moon, Plus, Star, Trash2 } from 'lucide-react';
 import { CALENDAR_PRESETS } from '@/engine/calendar';
 import { getDictionary } from '@/i18n';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
-import type { WorkCalendar } from '@/types/domain';
+import type { SeasonalException, WorkCalendar } from '@/types/domain';
 import { CurrenciesSection } from './CurrenciesSection';
 
 export function CalendarsView() {
@@ -16,6 +16,11 @@ export function CalendarsView() {
   const [selectedId, setSelectedId] = useState<string>(calendars[0]?.id ?? '');
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
+  const [excName, setExcName] = useState('');
+  const [excStart, setExcStart] = useState('2026-02-18');
+  const [excEnd, setExcEnd] = useState('2026-03-19');
+  const [excHours, setExcHours] = useState(6);
+  const [excMode, setExcMode] = useState<'hours' | 'overtime' | 'shutdown'>('hours');
 
   const activeCal = calendars.find((c) => c.id === selectedId) ?? calendars[0];
 
@@ -43,6 +48,76 @@ export function CalendarsView() {
   const handleHoursChange = async (hours: number) => {
     if (!Number.isFinite(hours) || hours < 1 || hours > 24) return;
     await upsertCalendar({ ...activeCal, hoursPerDay: hours });
+  };
+
+  const handleWeekdayHourChange = async (idx: number, hours: number) => {
+    const baseHours = activeCal.weekdayHours
+      ? ([...activeCal.weekdayHours] as [number, number, number, number, number, number, number])
+      : (activeCal.workingDays.map((w) => (w ? activeCal.hoursPerDay : 0)) as [
+          number, number, number, number, number, number, number,
+        ]);
+    baseHours[idx] = Math.max(0, Math.min(24, Number.isFinite(hours) ? hours : 0));
+    if (!baseHours.some((h) => h > 0)) {
+      showToast(
+        isAr ? 'يجب أن يحتوي التقويم على يوم عمل واحد على الأقل' : 'At least one working day is required',
+        'error',
+      );
+      return;
+    }
+    const nextWorkingDays = baseHours.map((h) => h > 0) as WorkCalendar['workingDays'];
+    await upsertCalendar({
+      ...activeCal,
+      weekdayHours: baseHours,
+      workingDays: nextWorkingDays,
+    });
+  };
+
+  const handleAddSeasonalException = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!excStart || !excEnd || excEnd < excStart) {
+      showToast(isAr ? 'تحقق من تاريخي البداية والنهاية' : 'Invalid date range', 'error');
+      return;
+    }
+    const nextExc: SeasonalException = {
+      id: `exc-${Date.now()}`,
+      name:
+        excName.trim() ||
+        (excMode === 'shutdown'
+          ? isAr ? 'توقف موسمي' : 'Shutdown'
+          : excMode === 'overtime'
+            ? isAr ? 'عمل إضافي بالعطلة' : 'Overtime Workday'
+            : isAr ? 'ساعات موسمية' : 'Seasonal Hours'),
+      startDate: excStart,
+      endDate: excEnd,
+      isNonWorking: excMode === 'shutdown' ? true : excMode === 'overtime' ? false : undefined,
+      hoursPerDay: excMode === 'shutdown' ? 0 : Math.max(1, Math.min(24, excHours)),
+    };
+    const nextList = [...(activeCal.seasonalExceptions ?? []), nextExc];
+    await upsertCalendar({ ...activeCal, seasonalExceptions: nextList });
+    setExcName('');
+    showToast(isAr ? 'تمت إضافة الاستثناء الموسمي وإعادة الحساب' : 'Seasonal exception added', 'success');
+  };
+
+  const handleAddRamadanPreset = async () => {
+    const preset: SeasonalException = {
+      id: `exc-ramadan-${Date.now()}`,
+      name: isAr ? 'ساعات شهر رمضان (6 ساعات/يوم)' : 'Ramadan Working Hours (6h/day)',
+      startDate: excStart || '2026-02-18',
+      endDate: excEnd || '2026-03-19',
+      hoursPerDay: 6,
+    };
+    const nextList = [...(activeCal.seasonalExceptions ?? []), preset];
+    await upsertCalendar({ ...activeCal, seasonalExceptions: nextList });
+    showToast(
+      isAr ? 'تمت إضافة قالب ساعات رمضان (6 ساعات/يوم)' : 'Added Ramadan Hours Preset (6h/day)',
+      'success',
+    );
+  };
+
+  const handleRemoveSeasonalException = async (excId: string) => {
+    const nextList = (activeCal.seasonalExceptions ?? []).filter((x) => x.id !== excId);
+    await upsertCalendar({ ...activeCal, seasonalExceptions: nextList });
+    showToast(isAr ? 'تم حذف الاستثناء الموسمي' : 'Seasonal exception removed', 'info');
   };
 
   const handleAddHoliday = async (e: React.FormEvent) => {
@@ -287,6 +362,148 @@ export function CalendarsView() {
                 className="w-full h-9 px-3 rounded-md border border-app-border-strong bg-app-surface-alt text-sm font-mono text-text-primary"
               />
             </label>
+          </div>
+
+          {/* Per-Weekday Variable Hours */}
+          <div className="space-y-2 pt-2 border-t border-app-border">
+            <span className="text-xs font-semibold text-text-secondary">
+              {isAr ? 'ساعات العمل لكل يوم (الأحد – السبت)' : 'Variable Hours per Weekday (Sun–Sat)'}
+            </span>
+            <div className="grid grid-cols-7 gap-1.5">
+              {t.daysShort.map((lbl, idx) => {
+                const hrs = activeCal.weekdayHours
+                  ? activeCal.weekdayHours[idx]!
+                  : activeCal.workingDays[idx]
+                    ? activeCal.hoursPerDay
+                    : 0;
+                return (
+                  <label key={lbl} className="space-y-1 text-center">
+                    <span className="block text-[10px] font-medium text-text-muted">{lbl}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={24}
+                      step="0.5"
+                      data-testid={`weekday-hours-${idx}`}
+                      value={hrs}
+                      onChange={(e) => void handleWeekdayHourChange(idx, Number(e.target.value))}
+                      className="w-full h-8 px-1 text-center rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Seasonal Exceptions (Ramadan, Overtime Weekends, Shutdowns) */}
+          <div className="space-y-3 pt-2 border-t border-app-border">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                {isAr ? 'الاستثناءات الموسمية وساعات رمضان / العمل الإضافي' : 'Seasonal Exceptions & Overtime Overrides'}
+              </h3>
+              <button
+                type="button"
+                data-testid="add-ramadan-preset-btn"
+                onClick={() => void handleAddRamadanPreset()}
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold cursor-pointer"
+              >
+                <Moon className="h-3.5 w-3.5" />
+                <span>{isAr ? 'إضافة قالب رمضان (6 ساعات)' : 'Add Ramadan Hours Preset'}</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleAddSeasonalException} className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+              <input
+                type="text"
+                value={excName}
+                onChange={(e) => setExcName(e.target.value)}
+                placeholder={isAr ? 'اسم الاستثناء...' : 'Exception name...'}
+                className="sm:col-span-2 h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface-alt"
+              />
+              <input
+                type="date"
+                value={excStart}
+                onChange={(e) => setExcStart(e.target.value)}
+                className="h-8 px-2 rounded-md border border-app-border-strong bg-app-surface-alt font-mono"
+              />
+              <input
+                type="date"
+                value={excEnd}
+                onChange={(e) => setExcEnd(e.target.value)}
+                className="h-8 px-2 rounded-md border border-app-border-strong bg-app-surface-alt font-mono"
+              />
+              <div className="flex gap-1">
+                <select
+                  value={excMode}
+                  onChange={(e) => setExcMode(e.target.value as 'hours' | 'overtime' | 'shutdown')}
+                  className="flex-1 h-8 px-1 rounded-md border border-app-border-strong bg-app-surface-alt text-[11px]"
+                >
+                  <option value="hours">{isAr ? 'ساعات' : 'Hours'}</option>
+                  <option value="overtime">{isAr ? 'إضافي' : 'Overtime'}</option>
+                  <option value="shutdown">{isAr ? 'إجازة' : 'Off'}</option>
+                </select>
+                {excMode !== 'shutdown' && (
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    value={excHours}
+                    onChange={(e) => setExcHours(Number(e.target.value) || 6)}
+                    className="w-12 h-8 px-1 text-center rounded-md border border-app-border-strong bg-app-surface-alt font-mono"
+                  />
+                )}
+              </div>
+              <button
+                type="submit"
+                className="h-8 px-3 rounded-md bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
+              >
+                {isAr ? 'إضافة' : 'Add'}
+              </button>
+            </form>
+
+            <div className="space-y-1.5" data-testid="seasonal-exceptions-list">
+              {(activeCal.seasonalExceptions ?? []).length === 0 ? (
+                <div className="p-3 text-center text-xs text-text-muted rounded-lg border border-app-border">
+                  {isAr ? 'لا توجد استثناءات موسمية مضافة' : 'No seasonal exceptions configured'}
+                </div>
+              ) : (
+                (activeCal.seasonalExceptions ?? []).map((exc) => (
+                  <div
+                    key={exc.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg border border-app-border bg-app-surface-alt/50"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-text-primary">{exc.name}</span>
+                      <span dir="ltr" className="font-mono text-[11px] text-text-muted whitespace-nowrap">
+                        {exc.startDate} → {exc.endDate}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          exc.isNonWorking === true
+                            ? 'bg-critical/15 text-critical'
+                            : exc.isNonWorking === false
+                              ? 'bg-positive/15 text-positive'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {exc.isNonWorking === true
+                          ? isAr ? 'توقف' : 'Non-working'
+                          : exc.isNonWorking === false
+                            ? `${exc.hoursPerDay ?? activeCal.hoursPerDay}h ${isAr ? 'إضافي' : 'Overtime'}`
+                            : `${exc.hoursPerDay ?? activeCal.hoursPerDay}h/day`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveSeasonalException(exc.id)}
+                      className="text-text-muted hover:text-critical cursor-pointer p-1"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
 
           {/* Holidays Manager */}

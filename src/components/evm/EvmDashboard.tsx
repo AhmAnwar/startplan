@@ -50,6 +50,9 @@ export function EvmDashboard() {
     project,
     calendars,
     activities,
+    resources,
+    assignments,
+    exchangeRates,
     baselines,
     baselineActivities,
     financialPeriods,
@@ -72,10 +75,13 @@ export function EvmDashboard() {
       activities,
       schedule,
       baselineActivities,
+      resources,
+      assignments,
+      exchangeRates,
       tcpiBasis,
       granularity,
     });
-  }, [project, calendars, activities, schedule, baselineActivities, tcpiBasis, granularity]);
+  }, [project, calendars, activities, schedule, baselineActivities, resources, assignments, exchangeRates, tcpiBasis, granularity]);
 
   const closedPeriodsCount = useMemo(
     () => financialPeriods.filter((p) => p.status === 'closed').length,

@@ -13,6 +13,17 @@ export type MilestoneType = 'start' | 'finish';
 
 export type ResourceType = 'labor' | 'equipment' | 'material' | 'fixed';
 
+export type ResourceCurveId =
+  | 'linear'
+  | 'bell_shaped'
+  | 'front_loaded'
+  | 'back_loaded'
+  | 'triangular'
+  | 'trapezoidal'
+  | 'double_peak'
+  | 'early_peak'
+  | 'late_peak';
+
 export type RateUnit = 'hour' | 'day' | 'unit' | 'lump_sum';
 
 export type ConstraintType = 'ASAP' | 'SNET' | 'FNLT' | 'MSO' | 'MFO';
@@ -49,6 +60,19 @@ export interface HolidayException {
   nameAr?: string;
 }
 
+export interface SeasonalException {
+  id: string;
+  name: string;
+  startDate: ISODateString;
+  endDate: ISODateString;
+  /** Optional Sun–Sat hours per day for this date range */
+  weekdayHours?: [number, number, number, number, number, number, number];
+  /** Optional uniform hours per day for this date range (e.g. Ramadan 6h) */
+  hoursPerDay?: number;
+  /** True = non-working shutdown; False = force working day override (e.g. weekend overtime) */
+  isNonWorking?: boolean;
+}
+
 export interface WorkCalendar {
   id: string;
   projectId: string;
@@ -57,6 +81,10 @@ export interface WorkCalendar {
   /** Index 0 = Sunday ... 6 = Saturday; true = working day */
   workingDays: [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
   hoursPerDay: number;
+  /** Optional per-weekday variable hours (Sun–Sat, e.g. [8,8,8,8,6,0,0]) */
+  weekdayHours?: [number, number, number, number, number, number, number];
+  /** Optional seasonal date-range exceptions (Ramadan, overtime weekends, shutdowns) */
+  seasonalExceptions?: SeasonalException[];
   holidays: HolidayException[];
   isDefault: boolean;
 }
@@ -148,6 +176,8 @@ export interface Resource {
   standardRate: number;
   currency: string;
   maxUnitsPerDay?: number;
+  /** Optional independent resource calendar override (defaults to activity/project calendar) */
+  calendarId?: string;
 }
 
 export interface ResourceAssignment {
@@ -162,6 +192,8 @@ export interface ResourceAssignment {
   actualCostOverride?: number;
   remainingCostOverride?: number;
   currencyOverride?: string;
+  /** Standard P6 resource distribution curve (defaults to 'linear') */
+  curveId?: ResourceCurveId;
 }
 
 export interface ExchangeRate {

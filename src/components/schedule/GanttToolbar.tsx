@@ -25,6 +25,7 @@ import {
 } from '@/db/repository';
 import { CalendarEngine } from '@/engine/calendar';
 import { hasActiveFilter, isDefaultWbsGrouping } from '@/engine/groupSortFilter';
+import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
 import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -71,6 +72,10 @@ export function GanttToolbar({
     resetLayoutState,
     setActiveView,
     setDcmaTab,
+    floatPathsMode,
+    floatPathBasis,
+    setFloatPathsMode,
+    setFloatPathBasis,
     showToast,
   } = useUIStore();
   const { project, calendars, activities, dependencies, schedule, updateProjectFields } = useProjectStore();
@@ -345,6 +350,47 @@ export function GanttToolbar({
             </button>
           </div>
         )}
+
+        <div className="h-4 w-px bg-app-border mx-0.5" />
+
+        {/* Multiple Float Paths (P6) */}
+        <div className="inline-flex items-center gap-1" data-testid="float-paths-control">
+          <select
+            data-testid="float-paths-select"
+            value={floatPathsMode === 'off' ? 'off' : floatPathsMode === 'all' ? 'all' : String(floatPathsMode)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === 'off') setFloatPathsMode('off');
+              else if (v === 'all') setFloatPathsMode('all');
+              else setFloatPathsMode(Number(v));
+            }}
+            title={isAr ? 'مسارات السماح المتعددة (Multiple Float Paths)' : 'Multiple Float Paths (P6)'}
+            className={`h-7 px-1.5 rounded-md border text-[10.5px] font-semibold cursor-pointer focus:outline-none ${
+              floatPathsMode !== 'off'
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-app-border bg-app-surface-alt text-text-primary'
+            }`}
+          >
+            <option value="off">{isAr ? 'مسارات السماح: إيقاف' : 'Float Paths: Off'}</option>
+            <option value="all">{isAr ? 'كل المسارات (P1–P5)' : 'All Paths (P1–P5)'}</option>
+            <option value="1">{isAr ? 'مسار 1 (الحرج)' : 'Path 1 (Critical)'}</option>
+            <option value="2">{isAr ? 'مسار 2' : 'Path 2'}</option>
+            <option value="3">{isAr ? 'مسار 3' : 'Path 3'}</option>
+            <option value="4">{isAr ? 'مسار 4' : 'Path 4'}</option>
+            <option value="5">{isAr ? 'مسار 5' : 'Path 5'}</option>
+          </select>
+          {floatPathsMode !== 'off' && (
+            <select
+              data-testid="float-path-basis-select"
+              value={floatPathBasis}
+              onChange={(e) => setFloatPathBasis(e.target.value as FloatPathBasis)}
+              className="h-7 px-1 rounded-md border border-brand/40 bg-app-surface-alt text-[10px] font-mono font-semibold text-text-primary cursor-pointer"
+            >
+              <option value="total_float">TF</option>
+              <option value="free_float">FF</option>
+            </select>
+          )}
+        </div>
 
         <div className="h-4 w-px bg-app-border mx-0.5" />
 

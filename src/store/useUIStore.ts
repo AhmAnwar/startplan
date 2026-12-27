@@ -9,6 +9,7 @@ import {
   type SortRule,
 } from '@/types/codes';
 import type { TcpiBasis } from '@/types/evm';
+import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
 import { applyDocumentDirection, applyThemeMode } from '@/i18n';
 import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository';
 import {
@@ -76,6 +77,8 @@ interface UIState {
   activeLayoutId: string | null;
   dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
+  floatPathsMode: 'off' | 'all' | number;
+  floatPathBasis: FloatPathBasis;
   shortcutsOpen: boolean;
   resetConfirmOpen: boolean;
   toast: { id: number; message: string; kind: 'info' | 'success' | 'error' } | null;
@@ -109,6 +112,8 @@ interface UIState {
   resetLayoutState: () => void;
   setDcmaTab: (tab: 'dcma' | 'oos') => void;
   setTcpiBasis: (basis: TcpiBasis) => void;
+  setFloatPathsMode: (mode: 'off' | 'all' | number) => void;
+  setFloatPathBasis: (basis: FloatPathBasis) => void;
   setShortcutsOpen: (open: boolean) => void;
   setResetConfirmOpen: (open: boolean) => void;
   showToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
@@ -140,6 +145,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   activeLayoutId: null,
   dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
+  floatPathsMode: 'off',
+  floatPathBasis: 'total_float',
   shortcutsOpen: false,
   resetConfirmOpen: false,
   toast: null,
@@ -274,6 +281,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     }
     set({ tcpiBasis });
   },
+  setFloatPathsMode: (floatPathsMode) => set({ floatPathsMode }),
+  setFloatPathBasis: (floatPathBasis) => set({ floatPathBasis }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setResetConfirmOpen: (resetConfirmOpen) => set({ resetConfirmOpen }),
 

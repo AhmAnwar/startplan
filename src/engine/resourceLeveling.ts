@@ -23,6 +23,7 @@ import type { ScheduleResult } from '@/types/schedule';
 import { CalendarEngine, buildCalendarMap } from './calendar';
 import { computeSchedule } from './cpm';
 import { formatISODate } from './dateUtils';
+import { distributeUnitsByCurve } from './resourceCurves';
 
 /** Sensible default daily capacity ceiling for Labor, Equipment, and Material. */
 export function defaultMaxUnitsPerDay(resource: Pick<Resource, 'type' | 'rateUnit' | 'unitLabel'>): number {
@@ -69,6 +70,10 @@ function buildDailyUsage(
   const getActCal = (act: Activity): CalendarEngine =>
     (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projCal;
 
+  // Per-resource calendar override takes precedence over activity/project calendar
+  const getResCal = (res: Resource, act: Activity): CalendarEngine =>
+    (res.calendarId ? calMap.get(res.calendarId) : undefined) ?? getActCal(act);
+
   const resMap = new Map(bundle.resources.map((r) => [r.id, r]));
   const actMap = new Map(bundle.activities.map((a) => [a.id, a]));
   const demandMap = new Map<string, Map<number, DailyCell>>();
@@ -92,22 +97,24 @@ function buildDailyUsage(
     const totalUnits = inProgress ? Math.max(0, asg.remainingUnits) : Math.max(0, asg.plannedUnits);
     if (totalUnits <= 0) continue;
 
-    const cal = getActCal(act);
+    const cal = getResCal(res, act);
     const workDays = cal.workingDaysDelta(sched.esEpoch, sched.efEpoch);
     if (workDays <= 0) continue;
-    const perDay = totalUnits / workDays;
+    const dist = distributeUnitsByCurve(totalUnits, workDays, asg.curveId ?? 'linear');
 
     const resDays = demandMap.get(res.id)!;
     let cur = cal.snapForward(sched.esEpoch);
-    while (cur < sched.efEpoch) {
+    let idx = 0;
+    while (cur < sched.efEpoch && idx < dist.length) {
       if (cal.isWorkingDay(cur)) {
         let cell = resDays.get(cur);
         if (!cell) {
           cell = { demand: 0, activityIds: new Set() };
           resDays.set(cur, cell);
         }
-        cell.demand += perDay;
+        cell.demand += dist[idx]!;
         cell.activityIds.add(act.id);
+        idx++;
       }
       cur++;
     }
@@ -182,6 +189,10 @@ export function levelResources(
   const getActCal = (act: Activity): CalendarEngine =>
     (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projCal;
 
+  // Per-resource calendar override takes precedence over activity/project calendar
+  const getResCal = (res: Resource, act: Activity): CalendarEngine =>
+    (res.calendarId ? calMap.get(res.calendarId) : undefined) ?? getActCal(act);
+
   const beforeUsage = buildDailyUsage(bundle, beforeSchedule, includeSet);
   const resMap = new Map(bundle.resources.map((r) => [r.id, r]));
 
@@ -220,32 +231,61 @@ export function levelResources(
   const workingById = new Map(workingActivities.map((a) => [a.id, a]));
   const bottlenecksByAct = new Map<string, Set<string>>();
 
-  const getTaskDailyDemands = (act: Activity): Array<{ res: Resource; perDay: number; capacity: number }> => {
+  const getTaskDailyDemands = (
+    act: Activity,
+  ): Array<{ res: Resource; total: number; curveId: ResourceAssignment['curveId']; capacity: number }> => {
     const list = asgByAct.get(act.id) ?? [];
     const inProgress = Boolean(act.actualStart) && act.physicalPercentComplete > 0;
-    const dur = Math.max(1, act.durationDays);
-    const out: Array<{ res: Resource; perDay: number; capacity: number }> = [];
+    const out: Array<{
+      res: Resource;
+      total: number;
+      curveId: ResourceAssignment['curveId'];
+      capacity: number;
+    }> = [];
     for (const asg of list) {
       const res = resMap.get(asg.resourceId);
       if (!res || !includeSet.has(res.type)) continue;
       const total = inProgress ? Math.max(0, asg.remainingUnits) : Math.max(0, asg.plannedUnits);
       if (total <= 0) continue;
-      out.push({ res, perDay: total / dur, capacity: getResourceCapacity(res) });
+      out.push({ res, total, curveId: asg.curveId ?? 'linear', capacity: getResourceCapacity(res) });
     }
     return out;
   };
 
-  const reserveTask = (act: Activity, esEpoch: number, efEpoch: number, demands: Array<{ res: Resource; perDay: number }>) => {
-    const cal = getActCal(act);
-    let cur = cal.snapForward(esEpoch);
-    while (cur < efEpoch) {
-      if (cal.isWorkingDay(cur)) {
-        for (const d of demands) {
-          const map = allocated.get(d.res.id)!;
-          map.set(cur, (map.get(cur) ?? 0) + d.perDay);
-        }
+  const expandDemand = (
+    act: Activity,
+    esEpoch: number,
+    efEpoch: number,
+    d: { res: Resource; total: number; curveId: ResourceAssignment['curveId'] },
+  ): Array<{ epochDay: number; qty: number }> => {
+    const rCal = getResCal(d.res, act);
+    const workDays = rCal.workingDaysDelta(esEpoch, efEpoch);
+    if (workDays <= 0) return [];
+    const dist = distributeUnitsByCurve(d.total, workDays, d.curveId ?? 'linear');
+    const items: Array<{ epochDay: number; qty: number }> = [];
+    let cur = rCal.snapForward(esEpoch);
+    let idx = 0;
+    while (cur < efEpoch && idx < dist.length) {
+      if (rCal.isWorkingDay(cur)) {
+        items.push({ epochDay: cur, qty: dist[idx]! });
+        idx++;
       }
       cur++;
+    }
+    return items;
+  };
+
+  const reserveTask = (
+    act: Activity,
+    esEpoch: number,
+    efEpoch: number,
+    demands: Array<{ res: Resource; total: number; curveId: ResourceAssignment['curveId'] }>,
+  ) => {
+    for (const d of demands) {
+      const map = allocated.get(d.res.id)!;
+      for (const item of expandDemand(act, esEpoch, efEpoch, d)) {
+        map.set(item.epochDay, (map.get(item.epochDay) ?? 0) + item.qty);
+      }
     }
   };
 
@@ -274,7 +314,10 @@ export function levelResources(
     const maxShift = options.mode === 'within_float' ? floatDays : MAX_SEARCH_DAYS;
 
     // Detect if task itself exceeds capacity alone (unresolvable peak guard)
-    const singleTaskExceeds = demands.some((d) => d.perDay > d.capacity + 1e-6);
+    const baseEnd = cal.addWorkingDays(baseStart, workAct.durationDays);
+    const singleTaskExceeds = demands.some((d) =>
+      expandDemand(workAct, baseStart, baseEnd, d).some((it) => it.qty > d.capacity + 1e-6),
+    );
 
     let chosenStart = baseStart;
     const hitBottlenecks = new Set<string>();
@@ -285,19 +328,17 @@ export function levelResources(
         const candidateEnd = cal.addWorkingDays(candidateStart, workAct.durationDays);
 
         let conflict = false;
-        let cur = candidateStart;
-        while (cur < candidateEnd) {
-          if (cal.isWorkingDay(cur)) {
-            for (const d of demands) {
-              const existing = allocated.get(d.res.id)?.get(cur) ?? 0;
-              if (existing + d.perDay > d.capacity + 1e-6) {
-                conflict = true;
-                hitBottlenecks.add(d.res.id);
-              }
+        for (const d of demands) {
+          const map = allocated.get(d.res.id);
+          for (const item of expandDemand(workAct, candidateStart, candidateEnd, d)) {
+            const existing = map?.get(item.epochDay) ?? 0;
+            if (existing + item.qty > d.capacity + 1e-6) {
+              conflict = true;
+              hitBottlenecks.add(d.res.id);
+              break;
             }
           }
           if (conflict) break;
-          cur++;
         }
 
         if (!conflict) {

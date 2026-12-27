@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { buildGroupedScheduleRows } from '@/engine/groupSortFilter';
+import { computeMultipleFloatPaths } from '@/engine/multipleFloatPaths';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { ActivityCodesModal } from './ActivityCodesModal';
@@ -21,6 +22,8 @@ export function ScheduleView() {
     sortBy,
     filterConfig,
     collapsedGroupIds,
+    floatPathsMode,
+    floatPathBasis,
     showToast,
   } = useUIStore();
   const {
@@ -28,6 +31,7 @@ export function ScheduleView() {
     calendars,
     wbsNodes,
     activities,
+    dependencies,
     baselineActivities,
     activityCodeTypes,
     activityCodeValues,
@@ -36,6 +40,14 @@ export function ScheduleView() {
     addWbsNode,
   } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const floatPathsResult = useMemo(() => {
+    if (!schedule?.ok || floatPathsMode === 'off') return null;
+    return computeMultipleFloatPaths(activities, dependencies, schedule, {
+      basis: floatPathBasis,
+      maxPaths: 5,
+    });
+  }, [activities, dependencies, schedule, floatPathsMode, floatPathBasis]);
 
   const [splitPercent, setSplitPercent] = useState(46);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -195,6 +207,7 @@ export function ScheduleView() {
             onScroll={handleGridScroll}
             hoveredId={hoveredId}
             onHoverId={setHoveredId}
+            activityFloatPaths={floatPathsResult?.activityFloatPaths}
           />
         </div>
 
@@ -213,6 +226,7 @@ export function ScheduleView() {
             hoveredId={hoveredId}
             onHoverId={setHoveredId}
             fitTrigger={fitTrigger}
+            activityFloatPaths={floatPathsResult?.activityFloatPaths}
           />
         </div>
       </div>

@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Users, X } from 'lucide-react';
 import { computeAssignmentCost, createRateMap, getRateToBase } from '@/engine/currency';
+import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
-import type { RateUnit, Resource, ResourceType } from '@/types/domain';
+import type { RateUnit, Resource, ResourceCurveId, ResourceType } from '@/types/domain';
+import { CurveSparkline } from './CurveSparkline';
 
 function fmtMoney(val: number, currency: string): string {
   return `${val.toLocaleString('en-US', { maximumFractionDigits: 0 })} ${currency}`;
@@ -14,6 +16,7 @@ export function ResourcesView() {
   const { locale, showToast } = useUIStore();
   const {
     project,
+    calendars,
     activities,
     resources,
     assignments,
@@ -242,6 +245,7 @@ export function ResourcesView() {
                 <th className="py-2.5 px-3 text-end">{isAr ? 'السعر الأصلي' : 'Std Rate'}</th>
                 <th className="py-2.5 px-3 text-end">{isAr ? `السعر (${base})` : `Rate (${base})`}</th>
                 <th className="py-2.5 px-3 text-end">{isAr ? 'الحد اليومي' : 'Max / Day'}</th>
+                <th className="py-2.5 px-3 text-start">{isAr ? 'التقويم' : 'Calendar'}</th>
                 <th className="py-2.5 px-3 text-end">{isAr ? 'وحدات مخططة' : 'Plan Units'}</th>
                 <th className="py-2.5 px-3 text-end">{isAr ? 'وحدات فعلية' : 'Act Units'}</th>
                 <th className="py-2.5 px-3 text-end">{isAr ? `تكلفة مخططة (${base})` : `Plan Cost (${base})`}</th>
@@ -303,6 +307,28 @@ export function ResourcesView() {
                           className="w-16 h-6 px-1.5 text-end rounded border border-app-border bg-app-surface-alt font-mono"
                         />
                       )}
+                    </td>
+                    <td className="py-2 px-3">
+                      <select
+                        data-testid={`res-cal-${res.code}`}
+                        value={res.calendarId ?? ''}
+                        onChange={(e) =>
+                          void upsertResource({
+                            ...res,
+                            calendarId: e.target.value || undefined,
+                          })
+                        }
+                        className="h-6 max-w-[140px] px-1 rounded border border-app-border bg-app-surface-alt text-[11px]"
+                      >
+                        <option value="">
+                          {isAr ? 'تقويم النشاط / المشروع' : 'Activity / Project'}
+                        </option>
+                        {calendars.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {isAr ? c.nameAr : c.name}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="py-2 px-3 text-end font-mono tabular-nums">{totals.plannedUnits.toLocaleString()}</td>
                     <td className="py-2 px-3 text-end font-mono tabular-nums">{totals.actualUnits.toLocaleString()}</td>
@@ -378,6 +404,26 @@ export function ResourcesView() {
                           <span className="text-text-secondary truncate">{act ? (isAr ? act.nameAr : act.name) : ''}</span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0 font-mono">
+                          <div className="flex items-center gap-1" title={isAr ? 'منحنى توزيع المورد (P6)' : 'Resource Curve (P6)'}>
+                            <CurveSparkline curveId={asg.curveId ?? 'linear'} width={44} height={18} />
+                            <select
+                              data-testid={`asg-curve-${act?.activityCode ?? asg.id}`}
+                              value={asg.curveId ?? 'linear'}
+                              onChange={(e) =>
+                                void upsertAssignment({
+                                  ...asg,
+                                  curveId: e.target.value as ResourceCurveId,
+                                })
+                              }
+                              className="h-6 px-1 rounded border border-app-border bg-app-surface-alt text-[10.5px] font-sans"
+                            >
+                              {RESOURCE_CURVES.map((cv) => (
+                                <option key={cv.id} value={cv.id}>
+                                  {isAr ? cv.labelAr : cv.labelEn}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                           <input
                             type="number"
                             min={0}

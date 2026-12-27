@@ -18,7 +18,10 @@ import type {
   BaselineActivitySnapshot,
   EACFormula,
   EVBasis,
+  ExchangeRate,
   Project,
+  Resource,
+  ResourceAssignment,
   WorkCalendar,
 } from '@/types/domain';
 import type {
@@ -31,7 +34,9 @@ import type {
 } from '@/types/evm';
 import type { ScheduleResult } from '@/types/schedule';
 import { CalendarEngine, buildCalendarMap } from './calendar';
+import { computeAssignmentCost, createRateMap, toBaseCurrency } from './currency';
 import { formatISODate, parseISODate } from './dateUtils';
+import { distributeUnitsByCurve } from './resourceCurves';
 
 export interface ComputeEvmInput {
   project: Project;
@@ -39,6 +44,10 @@ export interface ComputeEvmInput {
   activities: Activity[];
   schedule: ScheduleResult;
   baselineActivities: BaselineActivitySnapshot[];
+  /** Optional resource/assignment data enabling P6 non-linear resource curve PV distribution */
+  resources?: Resource[];
+  assignments?: ResourceAssignment[];
+  exchangeRates?: ExchangeRate[];
   dataDate?: string;
   evBasis?: EVBasis;
   eacFormula?: EACFormula;
@@ -241,6 +250,94 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
   const taskMetas: TaskEvmMeta[] = [];
   const activityBreakdowns: EvmActivityBreakdown[] = [];
 
+  // Optional non-linear P6 curve distribution setup (falls back to linear proration when absent)
+  const hasCurveData =
+    Boolean(input.resources?.length) &&
+    Boolean(input.assignments?.length) &&
+    Boolean(input.assignments?.some((a) => a.curveId && a.curveId !== 'linear'));
+  const resMap = hasCurveData ? new Map(input.resources!.map((r) => [r.id, r])) : null;
+  const rateMap = hasCurveData
+    ? createRateMap(project.baseCurrency, input.exchangeRates ?? [])
+    : null;
+  const asgsByAct = new Map<string, ResourceAssignment[]>();
+  if (hasCurveData) {
+    for (const asg of input.assignments!) {
+      const list = asgsByAct.get(asg.activityId) ?? [];
+      list.push(asg);
+      asgsByAct.set(asg.activityId, list);
+    }
+  }
+
+  /**
+   * Computes exact planned cost fraction for a task inside [rangeStart, rangeEndInclusive]
+   * honoring each resource assignment's P6 distribution curve when non-linear curves are present.
+   */
+  const computeTaskPvInRange = (
+    m: TaskEvmMeta,
+    rangeStart: number,
+    rangeEndInclusive: number,
+  ): number => {
+    const actAsgs = hasCurveData ? asgsByAct.get(m.act.id) : undefined;
+    if (!actAsgs || actAsgs.length === 0 || !resMap || !rateMap) {
+      return m.taskBac * prorationFactor(m.cal, m.blStart, m.blEnd, rangeStart, rangeEndInclusive);
+    }
+    const hasNonLinear = actAsgs.some((a) => a.curveId && a.curveId !== 'linear');
+    if (!hasNonLinear) {
+      return m.taskBac * prorationFactor(m.cal, m.blStart, m.blEnd, rangeStart, rangeEndInclusive);
+    }
+    const totalWorkDays = m.cal.workingDaysDelta(m.blStart, m.blEnd);
+    if (totalWorkDays <= 0) {
+      return m.taskBac * prorationFactor(m.cal, m.blStart, m.blEnd, rangeStart, rangeEndInclusive);
+    }
+    if (rangeEndInclusive < m.blStart || rangeStart >= m.blEnd) return 0;
+
+    // Build daily cost array across the task's working days
+    const dailyCosts = new Array<number>(totalWorkDays).fill(0);
+    let rawPlannedSum = 0;
+
+    const fixedBase = toBaseCurrency(
+      m.act.fixedCost,
+      m.act.fixedCostCurrency || project.baseCurrency,
+      project.baseCurrency,
+      rateMap,
+    );
+    if (fixedBase > 0) {
+      const fDist = distributeUnitsByCurve(fixedBase, totalWorkDays, 'linear');
+      for (let i = 0; i < totalWorkDays; i++) dailyCosts[i] = dailyCosts[i]! + fDist[i]!;
+      rawPlannedSum += fixedBase;
+    }
+
+    for (const asg of actAsgs) {
+      const r = resMap.get(asg.resourceId);
+      if (!r) continue;
+      const cost = computeAssignmentCost(asg, r, project.baseCurrency, rateMap);
+      if (cost.plannedCostBase <= 0) continue;
+      const dist = distributeUnitsByCurve(
+        cost.plannedCostBase,
+        totalWorkDays,
+        asg.curveId ?? 'linear',
+      );
+      for (let i = 0; i < totalWorkDays; i++) dailyCosts[i] = dailyCosts[i]! + dist[i]!;
+      rawPlannedSum += cost.plannedCostBase;
+    }
+
+    if (rawPlannedSum <= 0) return 0;
+    const scale = m.taskBac / rawPlannedSum;
+    let sumInRange = 0;
+    let workIdx = 0;
+    let cur = m.cal.snapForward(m.blStart);
+    while (cur < m.blEnd && workIdx < totalWorkDays) {
+      if (m.cal.isWorkingDay(cur)) {
+        if (cur >= rangeStart && cur <= rangeEndInclusive) {
+          sumInRange += dailyCosts[workIdx]!;
+        }
+        workIdx++;
+      }
+      cur++;
+    }
+    return sumInRange * scale;
+  };
+
   for (const act of activities) {
     const sched = schedule.activities[act.id];
     if (!sched) continue;
@@ -258,10 +355,6 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
       evBasis === 'physical' ? act.physicalPercentComplete : act.durationPercentComplete;
     const pct = Math.min(100, Math.max(0, pctRaw));
 
-    // Planned Value up to Data Date (inclusive of ddEpoch)
-    const pvFraction = prorationFactor(cal, blStart, blEnd, blStart, ddEpoch);
-    const taskPv = taskBac * pvFraction;
-
     const taskEv = taskBac * (pct / 100);
     const taskAc = sched.actualCostBase;
 
@@ -274,12 +367,16 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
 
     if (taskAc > 0 && acStart < minEpoch) minEpoch = acStart;
 
+    const meta: TaskEvmMeta = { act, cal, blStart, blEnd, taskBac, taskEv, taskAc, acStart, acEnd };
+    // Planned Value up to Data Date (inclusive of ddEpoch), honoring assignment curves!
+    const taskPv = computeTaskPvInRange(meta, blStart, ddEpoch);
+
     bac += taskBac;
     pv += taskPv;
     ev += taskEv;
     ac += taskAc;
 
-    taskMetas.push({ act, cal, blStart, blEnd, taskBac, taskEv, taskAc, acStart, acEnd });
+    taskMetas.push(meta);
 
     const actSpi = safeDiv(taskEv, taskPv);
     const actCpi = safeDiv(taskEv, taskAc);
@@ -380,7 +477,7 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
     .reduce((acc, b) => {
       let pPv = 0;
       for (const m of taskMetas) {
-        pPv += m.taskBac * prorationFactor(m.cal, m.blStart, m.blEnd, b.startEpoch, b.endEpoch);
+        pPv += computeTaskPvInRange(m, b.startEpoch, b.endEpoch);
       }
       return acc + pPv;
     }, 0);
@@ -393,7 +490,7 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
     let periodicAc = 0;
 
     for (const m of taskMetas) {
-      periodicPv += m.taskBac * prorationFactor(m.cal, m.blStart, m.blEnd, b.startEpoch, b.endEpoch);
+      periodicPv += computeTaskPvInRange(m, b.startEpoch, b.endEpoch);
       if (m.taskAc > 0 && b.startEpoch <= ddEpoch) {
         const cappedEnd = Math.min(b.endEpoch, ddEpoch);
         periodicAc +=

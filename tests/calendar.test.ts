@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CALENDAR_PRESETS, CalendarEngine } from '@/engine/calendar';
+import { computeSchedule } from '@/engine/cpm';
 import { epochDayToDayOfWeek, formatISODate, parseISODate } from '@/engine/dateUtils';
+import { analyzeResourceDemand } from '@/engine/resourceLeveling';
 import type { WorkCalendar } from '@/types/domain';
+import type { ProjectBundle } from '@/types/io';
 
 function makeMenaCalendar(holidays: Array<{ date: string; name: string }> = []): WorkCalendar {
   return {
@@ -123,5 +126,117 @@ describe('CalendarEngine', () => {
           isDefault: false,
         }),
     ).toThrow();
+  });
+
+  it('supports variable weekdayHours (shorter Thursday), Ramadan 6h exception, and weekend overtime override', () => {
+    const cal = new CalendarEngine({
+      ...makeMenaCalendar(),
+      weekdayHours: [8, 8, 8, 8, 6, 0, 0], // shorter Thursday (6h)
+      seasonalExceptions: [
+        {
+          id: 'ramadan',
+          name: 'Ramadan 6h',
+          startDate: '2026-02-18',
+          endDate: '2026-03-19',
+          hoursPerDay: 6,
+        },
+        {
+          id: 'ot-fri',
+          name: 'Overtime Friday',
+          startDate: '2026-01-09',
+          endDate: '2026-01-09',
+          isNonWorking: false,
+          hoursPerDay: 8,
+        },
+      ],
+    });
+
+    expect(cal.getHoursForISODate('2026-01-04')).toBe(8); // Sun
+    expect(cal.getHoursForISODate('2026-01-08')).toBe(6); // Shorter Thu
+    expect(cal.getHoursForISODate('2026-01-09')).toBe(8); // Overtime Friday forced working!
+    expect(cal.isWorkingISODate('2026-01-09')).toBe(true);
+    expect(cal.getHoursForISODate('2026-01-10')).toBe(0); // Normal Saturday still off
+
+    // Ramadan seasonal exception reduces working day hours to 6h while preserving Fri-Sat off
+    expect(cal.getHoursForISODate('2026-02-22')).toBe(6); // Sun in Ramadan
+    expect(cal.getHoursForISODate('2026-02-27')).toBe(0); // Fri in Ramadan still off
+  });
+
+  it('honors per-resource calendarId in analyzeResourceDemand (7-day crane vs 5-day crew)', () => {
+    const cal5 = makeMenaCalendar();
+    const cal7: WorkCalendar = {
+      id: 'cal-7day',
+      projectId: 'p1',
+      name: '7-Day Crane',
+      nameAr: 'ونش 7 أيام',
+      workingDays: [...CALENDAR_PRESETS.CONTINUOUS_7DAY],
+      hoursPerDay: 8,
+      holidays: [],
+      isDefault: false,
+    };
+
+    const bundle: ProjectBundle = {
+      project: {
+        id: 'p1',
+        code: 'RC',
+        name: 'ResCal Test',
+        nameAr: 'اختبار تقويم الموارد',
+        startDate: '2026-01-04',
+        dataDate: '2026-01-04',
+        defaultCalendarId: cal5.id,
+        baseCurrency: 'USD',
+        activeBaselineId: null,
+        eacFormula: 'cpi',
+        evBasis: 'physical',
+        lagCalendarMode: 'predecessor',
+        createdAt: '',
+        updatedAt: '',
+      },
+      calendars: [cal5, cal7],
+      wbsNodes: [{ id: 'w1', projectId: 'p1', parentId: null, code: '1', name: 'W1', nameAr: 'W1', sortOrder: 1, isCollapsed: false }],
+      activities: [
+        {
+          id: 'a1',
+          projectId: 'p1',
+          wbsId: 'w1',
+          activityCode: 'A1',
+          name: 'Work',
+          nameAr: 'عمل',
+          nodeType: 'task',
+          durationDays: 10, // spans Sun Jan 4 -> Thu Jan 15 (includes Fri 9 & Sat 10!)
+          calendarId: null,
+          durationPercentComplete: 0,
+          physicalPercentComplete: 0,
+          fixedCost: 0,
+          fixedCostCurrency: 'USD',
+          actualFixedCost: 0,
+          constraintType: 'ASAP',
+          sortOrder: 1,
+        },
+      ],
+      dependencies: [],
+      resources: [
+        { id: 'r5', projectId: 'p1', code: 'ENG', name: 'Engineer', nameAr: 'مهندس', type: 'labor', rateUnit: 'day', unitLabel: 'day', standardRate: 100, currency: 'USD', maxUnitsPerDay: 10 },
+        { id: 'r7', projectId: 'p1', code: 'CRN', name: 'Crane', nameAr: 'ونش', type: 'equipment', rateUnit: 'day', unitLabel: 'day', standardRate: 500, currency: 'USD', maxUnitsPerDay: 1, calendarId: cal7.id },
+      ],
+      assignments: [
+        { id: 'as5', projectId: 'p1', activityId: 'a1', resourceId: 'r5', plannedUnits: 10, actualUnits: 0, remainingUnits: 10 },
+        { id: 'as7', projectId: 'p1', activityId: 'a1', resourceId: 'r7', plannedUnits: 12, actualUnits: 0, remainingUnits: 12 },
+      ],
+      exchangeRates: [{ id: 'fx', projectId: 'p1', currencyCode: 'USD', rateToBase: 1, updatedAt: '' }],
+      baselines: [],
+      baselineActivities: [],
+      baselineAssignments: [],
+    };
+
+    const sched = computeSchedule(bundle);
+    expect(sched.ok).toBe(true);
+    if (!sched.ok) return;
+
+    const analysis = analyzeResourceDemand(bundle, sched);
+    expect(analysis.daily['r5']?.length).toBe(10); // Sun-Thu x2
+    expect(analysis.daily['r7']?.length).toBe(14); // 7-day calendar spans half-open [Jan 4, Jan 18) including weekends
+    expect(analysis.daily['r7']?.some((p) => p.date === '2026-01-09')).toBe(true);
+    expect(analysis.daily['r5']?.some((p) => p.date === '2026-01-09')).toBe(false);
   });
 });

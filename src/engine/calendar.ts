@@ -11,7 +11,7 @@
  *   for every integer k (positive, zero, or negative).
  */
 
-import type { ISODateString, WorkCalendar } from '@/types/domain';
+import type { ISODateString, SeasonalException, WorkCalendar } from '@/types/domain';
 import {
   endOfYearEpoch,
   epochDayToDayOfWeek,
@@ -66,6 +66,14 @@ export class CalendarEngine {
   private minEpoch = 0;
   private maxEpoch = 0;
   private isWorkArr = new Uint8Array(0);
+  /** Hours available per epoch day (0 for non-working days; supports weekdayHours & seasonal exceptions). */
+  private hoursArr = new Float32Array(0);
+  /** Pre-parsed seasonal exception date ranges. */
+  private readonly compiledExceptions: Array<{
+    startEpoch: number;
+    endEpoch: number;
+    exc: SeasonalException;
+  }>;
   /** Prefix sum: number of working days strictly BEFORE epochDay (offset by minEpoch). */
   private cumWorkArr = new Int32Array(0);
   /** Inverse table: workingIndex -> epochDay of that working day. */
@@ -78,10 +86,57 @@ export class CalendarEngine {
     for (const h of calendar.holidays) {
       this.holidayEpochs.add(parseISODate(h.date));
     }
-    if (!calendar.workingDays.some(Boolean)) {
+    this.compiledExceptions = (calendar.seasonalExceptions ?? []).map((exc) => ({
+      startEpoch: parseISODate(exc.startDate),
+      endEpoch: parseISODate(exc.endDate),
+      exc,
+    }));
+    const hasWeekdayHours = Boolean(calendar.weekdayHours?.some((h) => h > 0));
+    if (!calendar.workingDays.some(Boolean) && !hasWeekdayHours) {
       throw new Error(`Calendar "${calendar.name}" must have at least one working day per week.`);
     }
     this.buildTable(startOfYearEpoch(minYear), endOfYearEpoch(maxYear));
+  }
+
+  private resolveDayHours(epoch: number): number {
+    const dow = epochDayToDayOfWeek(epoch);
+    const baseHours = this.calendar.weekdayHours
+      ? Math.max(0, Number(this.calendar.weekdayHours[dow]) || 0)
+      : this.calendar.workingDays[dow] === true
+        ? this.calendar.hoursPerDay
+        : 0;
+
+    // Seasonal exceptions evaluated in order (later entries override earlier ones)
+    let matched: SeasonalException | null = null;
+    for (const item of this.compiledExceptions) {
+      if (epoch >= item.startEpoch && epoch <= item.endEpoch) {
+        matched = item.exc;
+      }
+    }
+
+    if (matched) {
+      if (matched.isNonWorking === true) {
+        return 0;
+      }
+      if (matched.isNonWorking === false) {
+        // Overtime workday override: force working even on normal weekend/holiday
+        if (matched.weekdayHours) {
+          const wh = Number(matched.weekdayHours[dow]);
+          return Number.isFinite(wh) && wh > 0 ? wh : (matched.hoursPerDay ?? this.calendar.hoursPerDay);
+        }
+        return matched.hoursPerDay ?? (baseHours > 0 ? baseHours : this.calendar.hoursPerDay);
+      }
+      // Seasonal hours adjustment (e.g. Ramadan 6h/day): still respects normal holidays & weekends
+      if (this.holidayEpochs.has(epoch)) return 0;
+      if (matched.weekdayHours) {
+        return Math.max(0, Number(matched.weekdayHours[dow]) || 0);
+      }
+      if (baseHours <= 0) return 0;
+      return matched.hoursPerDay !== undefined ? Math.max(0, matched.hoursPerDay) : baseHours;
+    }
+
+    if (this.holidayEpochs.has(epoch)) return 0;
+    return baseHours;
   }
 
   private buildTable(minEpoch: number, maxEpoch: number): void {
@@ -89,6 +144,7 @@ export class CalendarEngine {
     this.maxEpoch = maxEpoch;
     const len = maxEpoch - minEpoch + 1;
     this.isWorkArr = new Uint8Array(len);
+    this.hoursArr = new Float32Array(len);
     this.cumWorkArr = new Int32Array(len + 1);
 
     let running = 0;
@@ -96,10 +152,10 @@ export class CalendarEngine {
 
     for (let i = 0; i < len; i++) {
       const epoch = minEpoch + i;
-      const dow = epochDayToDayOfWeek(epoch);
-      const isWork =
-        this.calendar.workingDays[dow] === true && !this.holidayEpochs.has(epoch) ? 1 : 0;
+      const hours = this.resolveDayHours(epoch);
+      const isWork = hours > 0 ? 1 : 0;
       this.isWorkArr[i] = isWork;
+      this.hoursArr[i] = hours;
       this.cumWorkArr[i] = running;
       if (isWork === 1) {
         workingDaysList.push(epoch);
@@ -135,6 +191,17 @@ export class CalendarEngine {
   isWorkingDay(epochDay: number): boolean {
     this.ensureEpoch(epochDay);
     return this.isWorkArr[epochDay - this.minEpoch] === 1;
+  }
+
+  /** Working hours available on the given epoch day (0 if non-working). */
+  getHoursForEpochDay(epochDay: number): number {
+    this.ensureEpoch(epochDay);
+    return this.hoursArr[epochDay - this.minEpoch] ?? 0;
+  }
+
+  /** Working hours available on the given ISO date YYYY-MM-DD (0 if non-working). */
+  getHoursForISODate(iso: ISODateString): number {
+    return this.getHoursForEpochDay(parseISODate(iso));
   }
 
   /** True if the given ISO date YYYY-MM-DD is a working day. */

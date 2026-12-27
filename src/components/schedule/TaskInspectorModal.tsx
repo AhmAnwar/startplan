@@ -8,10 +8,12 @@ import {
   updateStepPercent,
 } from '@/engine/steps';
 import { STEP_TEMPLATES } from '@/engine/stepTemplates';
+import { RESOURCE_CURVES } from '@/engine/resourceCurves';
+import { CurveSparkline } from '@/components/resources/CurveSparkline';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { getDictionary } from '@/i18n';
-import type { ConstraintType, DependencyType, NodeType } from '@/types/domain';
+import type { ConstraintType, DependencyType, NodeType, ResourceCurveId } from '@/types/domain';
 import type { ActivityStep } from '@/types/steps';
 
 export function TaskInspectorModal() {
@@ -24,9 +26,12 @@ export function TaskInspectorModal() {
     activityCodeTypes,
     activityCodeValues,
     activitySteps,
+    resources,
+    assignments,
     schedule,
     updateActivity,
     assignActivityCode,
+    upsertAssignment,
     replaceActivitySteps,
     setDrivePhysicalFromSteps,
     addDependency,
@@ -750,6 +755,52 @@ export function TaskInspectorModal() {
               </div>
             </div>
           )}
+
+          {/* Assigned Resources & P6 Distribution Curves */}
+          {(() => {
+            const actAsgs = assignments.filter((a) => a.activityId === activity.id);
+            if (actAsgs.length === 0) return null;
+            const resMap = new Map(resources.map((r) => [r.id, r]));
+            return (
+              <div className="space-y-2 pt-2 border-t border-app-border">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                  {isAr ? 'الموارد ومنحنيات التوزيع (P6 Curves)' : 'Assigned Resources & Curves'}
+                </h3>
+                <div className="rounded-lg border border-app-border divide-y divide-app-border overflow-hidden text-xs">
+                  {actAsgs.map((asg) => {
+                    const r = resMap.get(asg.resourceId);
+                    return (
+                      <div key={asg.id} className="flex items-center justify-between gap-2 px-3 py-2 bg-app-surface">
+                        <div className="min-w-0 truncate">
+                          <span className="font-mono font-bold text-brand me-2">{r?.code ?? '?'}</span>
+                          <span className="text-text-secondary">{r ? (isAr ? r.nameAr : r.name) : ''}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <CurveSparkline curveId={asg.curveId ?? 'linear'} width={48} height={18} />
+                          <select
+                            value={asg.curveId ?? 'linear'}
+                            onChange={(e) =>
+                              void upsertAssignment({
+                                ...asg,
+                                curveId: e.target.value as ResourceCurveId,
+                              })
+                            }
+                            className="h-7 px-1.5 rounded border border-app-border bg-app-surface-alt text-[11px]"
+                          >
+                            {RESOURCE_CURVES.map((cv) => (
+                              <option key={cv.id} value={cv.id}>
+                                {isAr ? cv.labelAr : cv.labelEn}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Successors Read-Only Summary */}
           {successors.length > 0 && (

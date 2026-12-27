@@ -17,6 +17,7 @@ import {
   type CellTone,
   type WbsColumnId,
 } from '@/engine/columnDefs';
+import { getFloatPathColor } from '@/engine/multipleFloatPaths';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { HEADER_HEIGHT, ROW_HEIGHT, type ScheduleRow } from './scheduleRows';
@@ -27,11 +28,19 @@ interface WbsGridProps {
   onScroll: () => void;
   hoveredId: string | null;
   onHoverId: (id: string | null) => void;
+  activityFloatPaths?: Record<string, number>;
 }
 
 const ACTIONS_COL_WIDTH = 56;
 
-export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: WbsGridProps) {
+export function WbsGrid({
+  rows,
+  scrollRef,
+  onScroll,
+  hoveredId,
+  onHoverId,
+  activityFloatPaths,
+}: WbsGridProps) {
   const {
     locale,
     selectedActivityId,
@@ -104,6 +113,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
         activeBaselineId: project?.activeBaselineId ?? null,
         scheduledActivities: schedule?.ok ? schedule.activities : {},
         codeValues: activityCodeValues,
+        activityFloatPaths,
       }),
     [
       locale,
@@ -117,6 +127,7 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
       baselineActivities,
       activityCodeValues,
       schedule,
+      activityFloatPaths,
     ],
   );
 
@@ -542,6 +553,21 @@ export function WbsGrid({ rows, scrollRef, onScroll, hoveredId, onHoverId }: Wbs
                             {cell.text}
                           </span>
                         )}
+                        {(() => {
+                          const fp = activityFloatPaths?.[act.id];
+                          if (!fp) return null;
+                          const color = getFloatPathColor(fp);
+                          return (
+                            <span
+                              data-testid={`fp-badge-${act.activityCode}`}
+                              style={{ backgroundColor: `${color}22`, color, borderColor: `${color}55` }}
+                              className="shrink-0 px-1 py-0.5 rounded border text-[9px] font-mono font-bold"
+                              title={isAr ? `مسار السماح ${fp}` : `Float Path ${fp}`}
+                            >
+                              P{fp}
+                            </span>
+                          );
+                        })()}
                         {s?.waitingOnPred && (
                           <span
                             title={

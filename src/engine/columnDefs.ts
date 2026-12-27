@@ -43,6 +43,7 @@ export type WbsColumnId =
   // Float & Status
   | 'totalFloat'
   | 'freeFloat'
+  | 'floatPath'
   | 'critical'
   | 'physicalPercent'
   | 'durationPercent'
@@ -147,6 +148,7 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   // Float & Status (6)
   { id: 'totalFloat', group: 'status', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
   { id: 'freeFloat', group: 'status', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
+  { id: 'floatPath', group: 'status', labelEn: 'Float Path', labelAr: 'مسار السماح', shortLabelEn: 'Path', shortLabelAr: 'المسار', defaultWidth: 56, minWidth: 44, align: 'center', mono: true },
   { id: 'critical', group: 'status', labelEn: 'Critical', labelAr: 'حرج', shortLabelEn: 'Crit', shortLabelAr: 'حرج', defaultWidth: 54, minWidth: 44, align: 'center' },
   { id: 'physicalPercent', group: 'status', labelEn: 'Physical %', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 58, minWidth: 44, align: 'center', mono: true, editable: 'percent' },
   { id: 'durationPercent', group: 'status', labelEn: 'Duration %', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 58, minWidth: 44, align: 'center', mono: true },
@@ -384,6 +386,7 @@ export interface ColumnFormatContext {
   predsBySucc: Map<string, string[]>;
   succsByPred: Map<string, string[]>;
   codeValueById: Map<string, ActivityCodeValue>;
+  activityFloatPaths?: Record<string, number>;
 }
 
 export function buildColumnFormatContext(params: {
@@ -398,6 +401,7 @@ export function buildColumnFormatContext(params: {
   activeBaselineId: string | null;
   scheduledActivities: Record<string, ScheduledActivity>;
   codeValues?: ActivityCodeValue[];
+  activityFloatPaths?: Record<string, number>;
 }): ColumnFormatContext {
   const calendarsById = new Map<string, WorkCalendar>();
   const calendarEnginesById = new Map<string, CalendarEngine>();
@@ -639,6 +643,14 @@ export function formatActivityCell(
     case 'freeFloat': {
       const ff = scheduled?.freeFloat ?? 0;
       return { text: String(ff), tone: 'muted', numericValue: ff };
+    }
+    case 'floatPath': {
+      const pathNum = ctx.activityFloatPaths?.[act.id];
+      return {
+        text: pathNum ? `P${pathNum}` : '—',
+        tone: pathNum === 1 ? 'critical' : pathNum ? 'neutral' : 'muted',
+        numericValue: pathNum,
+      };
     }
     case 'critical':
       return {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { CalendarEngine } from '@/engine/calendar';
 import { epochDayToDayOfWeek, formatISODate, parseISODate } from '@/engine/dateUtils';
+import { getFloatPathColor } from '@/engine/multipleFloatPaths';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { GanttZoom } from '@/types/domain';
@@ -23,6 +24,7 @@ interface GanttChartProps {
   hoveredId: string | null;
   onHoverId: (id: string | null) => void;
   fitTrigger: number;
+  activityFloatPaths?: Record<string, number>;
 }
 
 interface DragState {
@@ -42,6 +44,7 @@ export function GanttChart({
   hoveredId,
   onHoverId,
   fitTrigger,
+  activityFloatPaths,
 }: GanttChartProps) {
   const {
     locale,
@@ -50,6 +53,7 @@ export function GanttChart({
     showBaseline,
     showLinks,
     showDataDate,
+    floatPathsMode,
     selectedActivityId,
     setSelectedActivityId,
     setInspectorActivityId,
@@ -687,8 +691,16 @@ export function GanttChart({
             const blRect = bl ? intervalToRect(bl.startEpoch, bl.endEpoch) : null;
             const barY = showBaseline && blRect ? y + 6 : y + 9;
             const barH = showBaseline && blRect ? 16 : 18;
-            const baseColor = isCrit ? '#ef4444' : '#3b82f6';
-            const darkColor = isCrit ? '#991b1b' : '#1d4ed8';
+            const fpNum = activityFloatPaths?.[act.id];
+            const fpActive = floatPathsMode !== 'off' && Boolean(activityFloatPaths);
+            const fpHighlighted =
+              fpActive &&
+              fpNum !== undefined &&
+              (floatPathsMode === 'all' || floatPathsMode === fpNum);
+            const fpColor = fpHighlighted && fpNum ? getFloatPathColor(fpNum) : null;
+            const baseColor = fpColor ?? (isCrit ? '#ef4444' : '#3b82f6');
+            const darkColor = fpColor ?? (isCrit ? '#991b1b' : '#1d4ed8');
+            const barOpacity = isDraggingThis ? 0.85 : fpActive && !fpHighlighted ? 0.25 : 1;
             const pct = Math.min(100, Math.max(0, act.physicalPercentComplete));
             const pctW = rect.width * (pct / 100);
             const pctX = isRtl ? rect.x + rect.width - pctW : rect.x;
@@ -738,7 +750,7 @@ export function GanttChart({
                     height={barH}
                     rx={3}
                     fill={baseColor}
-                    opacity={isDraggingThis ? 0.85 : 1}
+                    opacity={barOpacity}
                     stroke={selectedActivityId === act.id ? '#0f172a' : 'none'}
                     strokeWidth={selectedActivityId === act.id ? 1.5 : 0}
                   />
@@ -751,6 +763,7 @@ export function GanttChart({
                       height={barH}
                       rx={3}
                       fill={darkColor}
+                      opacity={barOpacity}
                     />
                   )}
                 </g>
