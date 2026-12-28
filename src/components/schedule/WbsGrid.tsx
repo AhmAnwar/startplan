@@ -629,38 +629,21 @@ export function WbsGrid({
                         </div>
 
                         {!isEditingName && (
-                          <div className="shrink-0 flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              data-testid={`quick-details-${act.activityCode}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setInspectorActivityId(act.id, 'details');
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              title={isAr ? 'تعديل الحالة والتفاصيل' : 'Edit Status & Details'}
-                              className={`h-6 w-6 inline-flex items-center justify-center rounded text-text-muted hover:text-brand hover:bg-brand-soft transition-opacity cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${
-                                isSelected || isHovered ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
-                              }`}
-                            >
-                              <SquarePen className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`quick-rels-${act.activityCode}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setInspectorActivityId(act.id, 'relationships');
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              title={isAr ? 'عرض العلاقات' : 'Open Relationships'}
-                              className={`h-6 w-6 inline-flex items-center justify-center rounded text-text-muted hover:text-brand hover:bg-brand-soft transition-opacity cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${
-                                isSelected || isHovered ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
-                              }`}
-                            >
-                              <Link2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            data-testid={`quick-details-${act.activityCode}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectorActivityId(act.id, 'details');
+                            }}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                            title={isAr ? 'عرض وتعديل النشاط' : 'Edit / Inspect Activity'}
+                            className={`shrink-0 h-6 w-6 inline-flex items-center justify-center rounded text-text-muted hover:text-brand hover:bg-brand-soft transition-opacity cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${
+                              isSelected || isHovered ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+                            }`}
+                          >
+                            <SquarePen className="h-3.5 w-3.5" />
+                          </button>
                         )}
                       </div>
                     );
