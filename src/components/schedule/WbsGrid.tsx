@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ClipboardPaste,
   Copy,
   Diamond,
   IndentDecrease,
   IndentIncrease,
+  Layers,
   Link2,
   Plus,
   Scissors,
@@ -26,8 +29,15 @@ import {
   type CellTone,
   type WbsColumnId,
 } from '@/engine/columnDefs';
+import {
+  computeCollapsedGroupIdsForLevel,
+  computeCollapsedWbsIdsForLevel,
+  computeMaxHierarchyLevel,
+  isDefaultWbsGrouping,
+} from '@/engine/groupSortFilter';
 import { getFloatPathColor } from '@/engine/multipleFloatPaths';
 import { canMoveWbsNode } from '@/engine/wbsOrder';
+import { getDictionary } from '@/i18n';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { HEADER_HEIGHT, ROW_HEIGHT, type ScheduleRow } from './scheduleRows';
@@ -68,6 +78,11 @@ export function WbsGrid({
     columnConfig,
     resizeColumn,
     toggleGroupCollapse,
+    groupBy,
+    sortBy,
+    filterConfig,
+    collapsedGroupIds,
+    setCollapsedGroupIds,
     timeDisplayMode,
     showToast,
   } = useUIStore();
@@ -83,6 +98,7 @@ export function WbsGrid({
     activitySteps,
     schedule,
     toggleWbsCollapse,
+    setAllWbsCollapsed,
     addActivity,
     moveActivitiesToWbs,
     updateActivity,
@@ -94,14 +110,109 @@ export function WbsGrid({
     moveWbsNode,
   } = useProjectStore();
   const isAr = locale === 'ar';
+  const t = getDictionary(locale);
 
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
-    kind: 'activity' | 'wbs';
+    kind: 'activity' | 'wbs' | 'group';
     id: string;
     wbsId: string;
   } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const maxLevel = useMemo(
+    () => computeMaxHierarchyLevel(groupBy, wbsNodes),
+    [groupBy, wbsNodes],
+  );
+
+  // Measure actual rendered context menu dimensions so it flips upward cleanly near bottom edge
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return;
+    const rect = contextMenuRef.current.getBoundingClientRect();
+    let nextX = contextMenu.x;
+    let nextY = contextMenu.y;
+    const pad = 8;
+    if (rect.right > window.innerWidth - pad) {
+      nextX = Math.max(pad, window.innerWidth - rect.width - pad);
+    }
+    if (rect.bottom > window.innerHeight - pad) {
+      nextY = Math.max(pad, contextMenu.y - rect.height);
+      if (nextY + rect.height > window.innerHeight - pad) {
+        nextY = Math.max(pad, window.innerHeight - rect.height - pad);
+      }
+    }
+    if (nextX !== contextMenu.x || nextY !== contextMenu.y) {
+      setContextMenu((prev) => (prev ? { ...prev, x: nextX, y: nextY } : null));
+    }
+  }, [contextMenu]);
+
+  const handleCtxExpandAll = async () => {
+    setContextMenu(null);
+    if (isDefaultWbsGrouping(groupBy)) {
+      await setAllWbsCollapsed(new Set());
+    } else {
+      setCollapsedGroupIds([]);
+    }
+  };
+
+  const handleCtxCollapseToLevel = async (level: number) => {
+    setContextMenu(null);
+    if (isDefaultWbsGrouping(groupBy)) {
+      const ids = computeCollapsedWbsIdsForLevel(wbsNodes, level);
+      await setAllWbsCollapsed(ids);
+    } else if (project && schedule?.ok) {
+      const ids = computeCollapsedGroupIdsForLevel({
+        activities,
+        groupBy,
+        sortBy,
+        filterConfig,
+        ctx: {
+          dataDate: project.dataDate,
+          defaultCalendarId: project.defaultCalendarId,
+          calendars,
+          wbsNodes,
+          scheduledActivities: schedule.activities,
+          wbsRollups: schedule.wbsRollups,
+          baselineActivities,
+          activeBaselineId: project.activeBaselineId,
+          codeTypes: activityCodeTypes,
+          codeValues: activityCodeValues,
+        },
+        targetLevel: level,
+      });
+      setCollapsedGroupIds(ids);
+    }
+  };
+
+  const handleCtxToggleBranch = async (kind: 'wbs' | 'group', id: string) => {
+    setContextMenu(null);
+    if (kind === 'group') {
+      toggleGroupCollapse(id);
+      return;
+    }
+    // Toggle target WBS and all descendant WBS branches cleanly
+    const target = wbsNodes.find((w) => w.id === id);
+    if (!target) return;
+    const branchIds = new Set<string>([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const w of wbsNodes) {
+        if (w.parentId === cur && !branchIds.has(w.id)) {
+          branchIds.add(w.id);
+          queue.push(w.id);
+        }
+      }
+    }
+    const nextCollapsed = new Set(wbsNodes.filter((w) => w.isCollapsed).map((w) => w.id));
+    if (target.isCollapsed) {
+      for (const bid of branchIds) nextCollapsed.delete(bid);
+    } else {
+      for (const bid of branchIds) nextCollapsed.add(bid);
+    }
+    await setAllWbsCollapsed(nextCollapsed);
+  };
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -147,7 +258,7 @@ export function WbsGrid({
 
   const openContextMenu = (
     e: React.MouseEvent,
-    kind: 'activity' | 'wbs',
+    kind: 'activity' | 'wbs' | 'group',
     id: string,
     wbsId: string,
   ) => {
@@ -158,10 +269,14 @@ export function WbsGrid({
     } else if (kind === 'wbs') {
       setSelectedWbsId(id);
     }
-    const menuW = 224;
-    const menuH = kind === 'activity' ? 236 : 136;
+    // Initial estimate; useLayoutEffect refines using exact rendered bounds (flipping upward near bottom)
+    const menuW = 240;
+    const estH = kind === 'activity' ? 350 : kind === 'wbs' ? 280 : 170;
     const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - menuW - 8));
-    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - menuH - 8));
+    const y =
+      e.clientY + estH > window.innerHeight - 8
+        ? Math.max(8, e.clientY - estH)
+        : Math.max(8, e.clientY);
     setContextMenu({ x, y, kind, id, wbsId });
   };
 
@@ -403,6 +518,7 @@ export function WbsGrid({
                   key={row.id}
                   data-testid={`group-row-${row.id}`}
                   style={{ height: ROW_HEIGHT }}
+                  onContextMenu={(e) => openContextMenu(e, 'group', row.id, '')}
                   onMouseEnter={() => onHoverId(row.id)}
                   onMouseLeave={() => onHoverId(null)}
                   className={`flex items-center border-b border-app-border text-xs font-bold transition-colors ${
@@ -932,13 +1048,14 @@ export function WbsGrid({
       {/* Viewport-edge-safe, RTL-safe Right-Click Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           role="menu"
           data-testid="wbs-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-56 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-1.5 text-xs space-y-0.5"
+          className="fixed z-50 w-60 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-1.5 text-xs space-y-0.5"
         >
-          {contextMenu.kind === 'activity' ? (
+          {contextMenu.kind === 'activity' && (
             <>
               <button
                 type="button"
@@ -1039,7 +1156,9 @@ export function WbsGrid({
                 <span>{isAr ? 'حذف النشاط' : 'Delete Activity'}</span>
               </button>
             </>
-          ) : (
+          )}
+
+          {contextMenu.kind === 'wbs' && (
             <>
               <button
                 type="button"
@@ -1087,6 +1206,85 @@ export function WbsGrid({
               </button>
             </>
           )}
+
+          {/* Hierarchy Section (Expand All / Collapse All / Level 1..N + Branch Toggle) */}
+          <div className={contextMenu.kind === 'group' ? 'space-y-1.5 px-1 py-0.5' : 'mt-1 pt-1.5 border-t border-app-border space-y-1.5 px-1 pb-0.5'}>
+            <div className="px-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-text-muted">
+              <Layers className="h-3 w-3" />
+              <span>{isAr ? 'التسلسل الهرمي' : 'Hierarchy'}</span>
+            </div>
+
+            {(contextMenu.kind === 'wbs' || contextMenu.kind === 'group') && (() => {
+              const isCollapsed =
+                contextMenu.kind === 'wbs'
+                  ? Boolean(wbsNodes.find((w) => w.id === contextMenu.id)?.isCollapsed)
+                  : collapsedGroupIds.includes(contextMenu.id);
+              return (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="ctx-toggle-branch-btn"
+                  onClick={() => void handleCtxToggleBranch(contextMenu.kind as 'wbs' | 'group', contextMenu.id)}
+                  className="w-full h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand flex items-center gap-1.5 text-[11px] font-medium text-text-primary cursor-pointer"
+                >
+                  {isCollapsed ? (
+                    <ChevronsUpDown className="h-3 w-3 text-brand shrink-0" />
+                  ) : (
+                    <ChevronsDownUp className="h-3 w-3 text-brand shrink-0" />
+                  )}
+                  <span>
+                    {isCollapsed
+                      ? isAr
+                        ? 'توسيع هذا الفرع'
+                        : 'Expand This Branch'
+                      : isAr
+                        ? 'طي هذا الفرع'
+                        : 'Collapse This Branch'}
+                  </span>
+                </button>
+              );
+            })()}
+
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-expand-all-btn"
+                onClick={() => void handleCtxExpandAll()}
+                className="h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand inline-flex items-center justify-center gap-1 text-[11px] font-medium text-text-primary cursor-pointer whitespace-nowrap"
+              >
+                <ChevronsUpDown className="h-3 w-3 text-brand shrink-0" />
+                <span>{t.toolbar.expandAll}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-collapse-all-btn"
+                onClick={() => void handleCtxCollapseToLevel(1)}
+                className="h-7 px-2 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand inline-flex items-center justify-center gap-1 text-[11px] font-medium text-text-primary cursor-pointer whitespace-nowrap"
+              >
+                <ChevronsDownUp className="h-3 w-3 text-text-muted shrink-0" />
+                <span>{t.toolbar.collapseAll}</span>
+              </button>
+            </div>
+
+            {maxLevel > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {Array.from({ length: maxLevel }, (_, i) => i + 1).map((lv) => (
+                  <button
+                    key={lv}
+                    type="button"
+                    role="menuitem"
+                    data-testid={`ctx-level-${lv}`}
+                    onClick={() => void handleCtxCollapseToLevel(lv)}
+                    className="h-6 px-2 rounded-full border border-app-border bg-app-surface hover:border-brand hover:bg-brand-soft hover:text-brand text-[10.5px] font-semibold text-text-secondary cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    {isAr ? `مستوى ${lv}` : `Level ${lv}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
