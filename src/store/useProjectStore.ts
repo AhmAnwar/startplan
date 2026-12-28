@@ -45,12 +45,13 @@ import {
 } from '@/db/repository';
 import { db } from '@/db/database';
 import { computeSchedule, validateNewDependency } from '@/engine/cpm';
+import { moveWbsNodeInList } from '@/engine/wbsOrder';
 import { computePhysicalPercentFromSteps } from '@/engine/steps';
 import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
-import type { DelayEvent, DependencyType, NodeType } from '@/types/domain';
+import type { DelayEvent, DependencyType, NodeType, ScheduleLogicMode } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
 import type { ActivityStep } from '@/types/steps';
@@ -145,6 +146,8 @@ interface ProjectState {
   deleteWbsNode: (wbsId: string) => Promise<{ ok: boolean; reason?: string }>;
   indentWbsNode: (wbsId: string) => Promise<boolean>;
   outdentWbsNode: (wbsId: string) => Promise<boolean>;
+  moveWbsNode: (wbsId: string, direction: 'up' | 'down') => Promise<boolean>;
+  rescheduleF9: (newDataDate: string, logicMode: ScheduleLogicMode) => Promise<ScheduleComputation | null>;
   addDependency: (
     predecessorId: string,
     successorId: string,
@@ -676,6 +679,40 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     });
     await saveWbsNodesBulk([updated]);
     return true;
+  },
+
+  moveWbsNode: async (wbsId, direction) => {
+    const state = get();
+    const res = moveWbsNodeInList(state.wbsNodes, wbsId, direction);
+    if (!res.changed) return false;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    set({
+      wbsNodes: res.nextNodes,
+      schedule: runCpmFromState({ ...state, wbsNodes: res.nextNodes }),
+    });
+    await saveWbsNodesBulk(res.updatedNodes);
+    return true;
+  },
+
+  rescheduleF9: async (newDataDate, logicMode) => {
+    const state = get();
+    if (!state.project) return null;
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const updatedProject: Project = {
+      ...state.project,
+      dataDate: newDataDate,
+      scheduleLogicMode: logicMode,
+    };
+    const nextSchedule = runCpmFromState({ ...state, project: updatedProject });
+    set({
+      project: updatedProject,
+      projectsList: state.projectsList.map((p) => (p.id === updatedProject.id ? updatedProject : p)),
+      schedule: nextSchedule,
+    });
+    await updateProjectMeta(updatedProject);
+    return nextSchedule;
   },
 
   addDependency: async (predecessorId, successorId, type, lagDays) => {

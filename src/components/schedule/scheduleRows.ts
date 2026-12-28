@@ -44,6 +44,7 @@ export function buildScheduleRows(
   wbsRollups: Record<string, WBSRollup>,
   scheduledActivities: Record<string, ScheduledActivity>,
   allowedActivityIds?: Set<string>,
+  hideEmptyWbs = true,
 ): ScheduleRow[] {
   const childWbs = new Map<string | null, WBSNode[]>();
   const childActs = new Map<string, Activity[]>();
@@ -79,7 +80,7 @@ export function buildScheduleRows(
   const rows: ScheduleRow[] = [];
 
   const visitWbs = (node: WBSNode, depth: number) => {
-    if (allowedActivityIds && !hasMatchingDescendant(node.id)) return;
+    if (hideEmptyWbs && allowedActivityIds && !hasMatchingDescendant(node.id)) return;
     rows.push({
       kind: 'wbs',
       id: node.id,

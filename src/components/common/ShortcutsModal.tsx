@@ -13,6 +13,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
 
   const items: Array<{ keys: string[]; label: string }> = isAr
     ? [
+        { keys: ['F9'], label: 'فتح نافذة إعادة الجدولة (Schedule) وسجل الجدولة' },
         { keys: ['Ctrl', 'Z'], label: 'تراجع عن آخر تعديل (Undo)' },
         { keys: ['Ctrl', 'Y'], label: 'إعادة التعديل (Redo)' },
         { keys: ['Ctrl', 'Shift', 'Z'], label: 'إعادة التعديل (Redo)' },
@@ -21,6 +22,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { keys: ['Double Click'], label: 'تحرير الخلية مباشرة في جدول WBS أو فتح تفاصيل النشاط' },
       ]
     : [
+        { keys: ['F9'], label: 'Open Schedule (F9) reschedule dialog & log' },
         { keys: ['Ctrl', 'Z'], label: 'Undo last project edit' },
         { keys: ['Ctrl', 'Y'], label: 'Redo undone edit' },
         { keys: ['Ctrl', 'Shift', 'Z'], label: 'Redo undone edit (alternative)' },

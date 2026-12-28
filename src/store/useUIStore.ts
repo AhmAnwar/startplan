@@ -27,8 +27,32 @@ const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
 const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
 const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
 const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
+const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
+
+function loadPersistedHideEmptyWbs(): boolean {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(HIDE_EMPTY_WBS_STORAGE_KEY)
+        : null;
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function persistHideEmptyWbs(value: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(HIDE_EMPTY_WBS_STORAGE_KEY, value ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadPersistedTimeDisplayMode(): TimeDisplayMode {
   try {
@@ -108,6 +132,8 @@ interface UIState {
   scheduleViewMode: ScheduleViewMode;
   timeDisplayMode: TimeDisplayMode;
   globalChangeOpen: boolean;
+  scheduleF9Open: boolean;
+  hideEmptyWbsWhenFiltered: boolean;
   activeLayoutId: string | null;
   dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
@@ -146,6 +172,9 @@ interface UIState {
   setScheduleViewMode: (mode: ScheduleViewMode) => void;
   setTimeDisplayMode: (mode: TimeDisplayMode) => void;
   setGlobalChangeOpen: (open: boolean) => void;
+  setScheduleF9Open: (open: boolean) => void;
+  setHideEmptyWbsWhenFiltered: (hide: boolean) => void;
+  toggleHideEmptyWbsWhenFiltered: () => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
   setDcmaTab: (tab: 'dcma' | 'oos') => void;
@@ -183,6 +212,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   scheduleViewMode: loadPersistedScheduleViewMode(),
   timeDisplayMode: loadPersistedTimeDisplayMode(),
   globalChangeOpen: false,
+  scheduleF9Open: false,
+  hideEmptyWbsWhenFiltered: loadPersistedHideEmptyWbs(),
   activeLayoutId: null,
   dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
@@ -267,6 +298,16 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ timeDisplayMode });
   },
   setGlobalChangeOpen: (globalChangeOpen) => set({ globalChangeOpen }),
+  setScheduleF9Open: (scheduleF9Open) => set({ scheduleF9Open }),
+  setHideEmptyWbsWhenFiltered: (hideEmptyWbsWhenFiltered) => {
+    persistHideEmptyWbs(hideEmptyWbsWhenFiltered);
+    set({ hideEmptyWbsWhenFiltered });
+  },
+  toggleHideEmptyWbsWhenFiltered: () => {
+    const next = !get().hideEmptyWbsWhenFiltered;
+    persistHideEmptyWbs(next);
+    set({ hideEmptyWbsWhenFiltered: next });
+  },
   applyScheduleLayout: (layout) => {
     const visibleSet = new Set(layout.visibleColumns);
     const ordered: WbsColumnState[] = [];
@@ -289,11 +330,17 @@ export const useUIStore = create<UIState>((set, get) => ({
     }
     const normalized = normalizeColumnConfig(ordered);
     persistColumns(normalized);
+    const nextHideEmpty =
+      layout.hideEmptyWbsWhenFiltered !== undefined
+        ? layout.hideEmptyWbsWhenFiltered
+        : get().hideEmptyWbsWhenFiltered;
+    persistHideEmptyWbs(nextHideEmpty);
     set({
       columnConfig: normalized,
       groupBy: layout.groupBy.length > 0 ? layout.groupBy : createDefaultGroupBy(),
       sortBy: layout.sortBy ?? [],
       filterConfig: layout.filterConfig ?? createDefaultFilterConfig(),
+      hideEmptyWbsWhenFiltered: nextHideEmpty,
       collapsedGroupIds: [],
       activeLayoutId: layout.id,
     });
@@ -301,11 +348,13 @@ export const useUIStore = create<UIState>((set, get) => ({
   resetLayoutState: () => {
     const def = getDefaultColumnConfig();
     persistColumns(def);
+    persistHideEmptyWbs(true);
     set({
       columnConfig: def,
       groupBy: createDefaultGroupBy(),
       sortBy: [],
       filterConfig: createDefaultFilterConfig(),
+      hideEmptyWbsWhenFiltered: true,
       collapsedGroupIds: [],
       activeLayoutId: null,
     });

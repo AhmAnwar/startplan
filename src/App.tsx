@@ -12,6 +12,7 @@ import { TiaView } from '@/components/analysis/TiaView';
 import { CalendarsView } from '@/components/settings/CalendarsView';
 import { ShortcutsModal } from '@/components/common/ShortcutsModal';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
 import { useUIStore } from '@/store/useUIStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { getDictionary } from '@/i18n';
@@ -30,6 +31,7 @@ export function App() {
     setPrintModalOpen,
     setActivityCodesModalOpen,
     setGroupFilterModalOpen,
+    setScheduleF9Open,
     showToast,
     initPreferences,
   } = useUIStore();
@@ -58,12 +60,19 @@ export function App() {
         setPrintModalOpen(false);
         setActivityCodesModalOpen(false);
         setGroupFilterModalOpen(false);
+        setScheduleF9Open(false);
         setShortcutsOpen(false);
         setResetConfirmOpen(false);
         return;
       }
 
       if (isEditing) return;
+
+      if (e.key === 'F9') {
+        e.preventDefault();
+        setScheduleF9Open(true);
+        return;
+      }
 
       if (e.key === '?') {
         e.preventDefault();
@@ -89,7 +98,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen]);
+  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open]);
 
   if (!initialized || loading) {
     return (
@@ -126,6 +135,7 @@ export function App() {
       {activeView === 'baselines' && <BaselinesView />}
       {activeView === 'io' && <ImportExportView />}
 
+      <ScheduleF9Modal />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ConfirmDialog
         open={resetConfirmOpen}

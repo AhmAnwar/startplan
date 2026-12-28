@@ -7,6 +7,7 @@ import {
   Languages,
   Layers,
   Moon,
+  Play,
   Redo2,
   RotateCcw,
   Sun,
@@ -26,6 +27,7 @@ export function RibbonBar() {
     showToast,
     setShortcutsOpen,
     setResetConfirmOpen,
+    setScheduleF9Open,
   } = useUIStore();
   const { project, baselines, undo, redo } = useProjectStore();
   const pastCount = useHistoryStore((s) => s.past.length);
@@ -58,12 +60,12 @@ export function RibbonBar() {
               {t.app.name}
             </span>
             {project && (
-              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20">
+              <span className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap shrink-0">
                 {project.code}
               </span>
             )}
           </div>
-          <p className="text-xs text-text-muted truncate max-w-[180px] lg:max-w-[210px] xl:max-w-[300px]">
+          <p className="text-xs text-text-muted truncate max-w-[160px] lg:max-w-[190px] xl:max-w-[280px]">
             {project ? (locale === 'ar' ? project.nameAr : project.name) : t.app.tagline}
           </p>
         </div>
@@ -83,7 +85,7 @@ export function RibbonBar() {
             <GitBranch className="h-3.5 w-3.5 text-baseline shrink-0" />
             <span className="text-text-muted hidden xl:inline">{t.ribbon.baseline}:</span>
             <span
-              className="font-medium text-text-primary truncate max-w-[135px] xl:max-w-[190px]"
+              className="font-medium text-text-primary truncate max-w-[105px] xl:max-w-[175px]"
               title={
                 activeBaseline
                   ? locale === 'ar'
@@ -111,6 +113,20 @@ export function RibbonBar() {
 
       {/* Right Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {/* Primavera P6 Schedule (F9) Button */}
+        {project && (
+          <button
+            type="button"
+            data-testid="ribbon-schedule-f9-btn"
+            onClick={() => setScheduleF9Open(true)}
+            title={isAr ? 'إعادة جدولة المشروع (F9)' : 'Reschedule Project (F9)'}
+            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>{t.ribbon.scheduleF9}</span>
+          </button>
+        )}
+
         {/* Live Undo / Redo */}
         <button
           type="button"

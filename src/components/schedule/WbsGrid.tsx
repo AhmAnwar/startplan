@@ -1,5 +1,7 @@
 import { useMemo, useState, type RefObject } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +20,7 @@ import {
   type WbsColumnId,
 } from '@/engine/columnDefs';
 import { getFloatPathColor } from '@/engine/multipleFloatPaths';
+import { canMoveWbsNode } from '@/engine/wbsOrder';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { HEADER_HEIGHT, ROW_HEIGHT, type ScheduleRow } from './scheduleRows';
@@ -31,7 +34,7 @@ interface WbsGridProps {
   activityFloatPaths?: Record<string, number>;
 }
 
-const ACTIONS_COL_WIDTH = 56;
+const ACTIONS_COL_WIDTH = 88;
 
 export function WbsGrid({
   rows,
@@ -70,6 +73,7 @@ export function WbsGrid({
     deleteWbsNode,
     indentWbsNode,
     outdentWbsNode,
+    moveWbsNode,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
@@ -453,6 +457,26 @@ export function WbsGrid({
                     style={{ width: ACTIONS_COL_WIDTH }}
                     className="shrink-0 px-1 flex items-center justify-center gap-0.5 h-full"
                   >
+                    <button
+                      type="button"
+                      data-testid={`wbs-move-up-${row.wbs.code}`}
+                      disabled={!canMoveWbsNode(wbsNodes, row.id, 'up')}
+                      onClick={() => void moveWbsNode(row.id, 'up')}
+                      title={isAr ? 'تحريك WBS للأعلى' : 'Move WBS Up'}
+                      className="p-0.5 text-text-muted hover:text-brand cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-text-muted"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`wbs-move-down-${row.wbs.code}`}
+                      disabled={!canMoveWbsNode(wbsNodes, row.id, 'down')}
+                      onClick={() => void moveWbsNode(row.id, 'down')}
+                      title={isAr ? 'تحريك WBS للأسفل' : 'Move WBS Down'}
+                      className="p-0.5 text-text-muted hover:text-brand cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-text-muted"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => void outdentWbsNode(row.id)}

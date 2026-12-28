@@ -98,6 +98,8 @@ export function GanttToolbar({
     setTimeDisplayMode,
     setGlobalChangeOpen,
     setCollapsedGroupIds,
+    hideEmptyWbsWhenFiltered,
+    toggleHideEmptyWbsWhenFiltered,
     showToast,
   } = useUIStore();
   const t = getDictionary(locale);
@@ -212,6 +214,7 @@ export function GanttToolbar({
       groupBy,
       sortBy,
       filterConfig,
+      hideEmptyWbsWhenFiltered,
       createdAt: now,
       updatedAt: now,
     };
@@ -498,6 +501,23 @@ export function GanttToolbar({
             >
               <Columns3 className="h-3.5 w-3.5 text-brand" />
               <span>{isAr ? 'اختيار الأعمدة...' : 'Columns...'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-hide-empty-wbs-menu"
+              onClick={toggleHideEmptyWbsWhenFiltered}
+              className="w-full h-8 px-2 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start font-medium text-text-primary cursor-pointer"
+            >
+              <span>{t.toolbar.hideEmptyWbs}</span>
+              <span
+                className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
+                  hideEmptyWbsWhenFiltered
+                    ? 'border-brand bg-brand text-white'
+                    : 'border-app-border-strong bg-app-surface'
+                }`}
+              >
+                {hideEmptyWbsWhenFiltered && <Check className="h-3 w-3" />}
+              </span>
             </button>
           </div>
 

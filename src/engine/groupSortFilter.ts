@@ -413,17 +413,33 @@ export function buildGroupedScheduleRows(params: {
   sortBy: SortRule[];
   filterConfig: FilterConfig;
   collapsedGroupIds: Set<string>;
+  hideEmptyWbsWhenFiltered?: boolean;
   ctx: GroupSortFilterContext;
 }): ScheduleRow[] {
-  const { activities, groupBy, sortBy, filterConfig, collapsedGroupIds, ctx } = params;
+  const {
+    activities,
+    groupBy,
+    sortBy,
+    filterConfig,
+    collapsedGroupIds,
+    hideEmptyWbsWhenFiltered = true,
+    ctx,
+  } = params;
   const filtered = filterActivities(activities, filterConfig, ctx);
   const activeFilter = hasActiveFilter(filterConfig);
 
-  // Default WBS mode preserves exact hierarchy (with optional filtering)
+  // Default WBS mode preserves exact hierarchy (with optional filtering & empty-WBS pruning)
   if (isDefaultWbsGrouping(groupBy)) {
     const allowedIds = activeFilter ? new Set(filtered.map((a) => a.id)) : undefined;
     const sorted = sortBy.length > 0 ? sortActivities(filtered, sortBy, ctx) : activities;
-    return buildScheduleRows(ctx.wbsNodes, sorted, ctx.wbsRollups, ctx.scheduledActivities, allowedIds);
+    return buildScheduleRows(
+      ctx.wbsNodes,
+      sorted,
+      ctx.wbsRollups,
+      ctx.scheduledActivities,
+      allowedIds,
+      hideEmptyWbsWhenFiltered,
+    );
   }
 
   // Custom multi-level grouping (up to 3 levels)

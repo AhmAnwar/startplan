@@ -36,9 +36,11 @@ export function GroupSortFilterModal() {
     groupBy,
     sortBy,
     filterConfig,
+    hideEmptyWbsWhenFiltered,
     setGroupBy,
     setSortBy,
     setFilterConfig,
+    setHideEmptyWbsWhenFiltered,
     showToast,
   } = useUIStore();
   const { activityCodeTypes, activityCodeValues } = useProjectStore();
@@ -48,14 +50,16 @@ export function GroupSortFilterModal() {
   const [draftGroup, setDraftGroup] = useState<GroupRule[]>(groupBy);
   const [draftSort, setDraftSort] = useState<SortRule[]>(sortBy);
   const [draftFilter, setDraftFilter] = useState<FilterConfig>(filterConfig);
+  const [draftHideEmptyWbs, setDraftHideEmptyWbs] = useState<boolean>(hideEmptyWbsWhenFiltered);
 
   useEffect(() => {
     if (groupFilterModalOpen) {
       setDraftGroup(groupBy.length > 0 ? groupBy : createDefaultGroupBy());
       setDraftSort(sortBy);
       setDraftFilter(filterConfig);
+      setDraftHideEmptyWbs(hideEmptyWbsWhenFiltered);
     }
-  }, [groupFilterModalOpen, groupBy, sortBy, filterConfig]);
+  }, [groupFilterModalOpen, groupBy, sortBy, filterConfig, hideEmptyWbsWhenFiltered]);
 
   if (!groupFilterModalOpen) return null;
 
@@ -93,6 +97,7 @@ export function GroupSortFilterModal() {
     setGroupBy(draftGroup.length > 0 ? draftGroup : createDefaultGroupBy());
     setSortBy(draftSort);
     setFilterConfig(draftFilter);
+    setHideEmptyWbsWhenFiltered(draftHideEmptyWbs);
     setGroupFilterModalOpen(false);
     showToast(isAr ? 'تم تطبيق إعدادات التجميع والفلترة' : 'Applied Group, Sort & Filter settings', 'success');
   };
@@ -101,6 +106,7 @@ export function GroupSortFilterModal() {
     setDraftGroup(createDefaultGroupBy());
     setDraftSort([]);
     setDraftFilter(createDefaultFilterConfig());
+    setDraftHideEmptyWbs(true);
   };
 
   const addRule = () => {
@@ -345,6 +351,21 @@ export function GroupSortFilterModal() {
                   <span>{isAr ? 'إضافة شرط' : 'Add Rule'}</span>
                 </button>
               </div>
+
+              <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-app-border bg-app-surface-alt cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="gsf-hide-empty-wbs-checkbox"
+                  checked={draftHideEmptyWbs}
+                  onChange={(e) => setDraftHideEmptyWbs(e.target.checked)}
+                  className="accent-blue-600 h-3.5 w-3.5"
+                />
+                <span className="font-medium text-text-primary">
+                  {isAr
+                    ? 'إخفاء مراحل WBS الفارغة عند تفعيل الفلتر'
+                    : 'Hide empty WBS nodes when a filter is active'}
+                </span>
+              </label>
 
               {draftFilter.rules.length === 0 ? (
                 <div className="text-center py-8 text-text-muted border border-dashed border-app-border rounded-lg">

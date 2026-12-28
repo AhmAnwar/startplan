@@ -23,6 +23,7 @@ export function ScheduleView() {
     sortBy,
     filterConfig,
     collapsedGroupIds,
+    hideEmptyWbsWhenFiltered,
     floatPathsMode,
     floatPathBasis,
     scheduleViewMode,
@@ -68,6 +69,7 @@ export function ScheduleView() {
       sortBy,
       filterConfig,
       collapsedGroupIds: new Set(collapsedGroupIds),
+      hideEmptyWbsWhenFiltered,
       ctx: {
         dataDate: project.dataDate,
         defaultCalendarId: project.defaultCalendarId,
@@ -94,6 +96,7 @@ export function ScheduleView() {
     sortBy,
     filterConfig,
     collapsedGroupIds,
+    hideEmptyWbsWhenFiltered,
   ]);
 
   // Synchronized vertical scroll between WBS Grid and Gantt SVG

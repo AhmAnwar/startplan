@@ -86,6 +86,7 @@ export interface ScheduleLayout {
   groupBy: GroupRule[];
   sortBy: SortRule[];
   filterConfig: FilterConfig;
+  hideEmptyWbsWhenFiltered?: boolean;
   createdAt: string;
   updatedAt: string;
 }

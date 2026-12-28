@@ -28,6 +28,7 @@ export const en = {
     baseCurrency: 'Base Currency',
     undo: 'Undo',
     redo: 'Redo',
+    scheduleF9: 'Schedule (F9)',
     language: 'العربية',
     themeLight: 'Light',
     themeDark: 'Dark',
@@ -87,7 +88,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.8.1',
+    phase1Badge: 'Production Ready — v2.9',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -196,6 +197,7 @@ export const en = {
     viewSplit: 'Split',
     viewTable: 'Table',
     viewGantt: 'Gantt',
+    hideEmptyWbs: 'Hide Empty WBS',
   },
 } as const;
 

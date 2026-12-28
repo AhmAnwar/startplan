@@ -28,6 +28,7 @@ export const ar = {
     baseCurrency: 'العملة الأساسية',
     undo: 'تراجع',
     redo: 'إعادة',
+    scheduleF9: 'جدولة (F9)',
     language: 'English',
     themeLight: 'فاتح',
     themeDark: 'داكن',
@@ -87,7 +88,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.8.1',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.9',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -196,5 +197,6 @@ export const ar = {
     viewSplit: 'مقسّم',
     viewTable: 'الجدول',
     viewGantt: 'جانت',
+    hideEmptyWbs: 'إخفاء WBS الفارغة',
   },
 } as const;
