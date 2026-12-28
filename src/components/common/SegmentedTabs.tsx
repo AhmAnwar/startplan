@@ -66,7 +66,7 @@ export function SegmentedTabs<T extends string>({
       aria-label={ariaLabel}
       className={`${
         fullWidth ? 'flex w-full' : 'inline-flex'
-      } items-center gap-1 rounded-xl border border-app-border-strong/70 bg-app-surface-alt p-1 ${className}`}
+      } items-center gap-1 rounded-xl border border-app-border-strong/70 bg-app-surface-alt p-1.5 overflow-visible ${className}`}
     >
       {items.map((item) => {
         const active = item.id === value;
@@ -84,9 +84,9 @@ export function SegmentedTabs<T extends string>({
             onClick={() => onChange(item.id)}
             className={`${
               fullWidth ? 'flex-1 min-w-0 justify-center' : 'shrink-0'
-            } inline-flex items-center rounded-lg font-semibold cursor-pointer transition-all whitespace-nowrap ${padClass} ${
+            } inline-flex items-center rounded-lg font-semibold cursor-pointer transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${padClass} ${
               active
-                ? 'bg-app-surface text-text-primary shadow-sm ring-1 ring-app-border-strong'
+                ? 'relative z-[1] bg-app-surface text-text-primary shadow-sm ring-1 ring-inset ring-app-border-strong'
                 : 'text-text-muted hover:text-text-primary hover:bg-app-surface/60'
             }`}
           >

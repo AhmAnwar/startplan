@@ -557,69 +557,72 @@ export function TaskInspectorModal() {
       onClick={() => setInspectorActivityId(null)}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl border border-app-border-strong bg-app-surface shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl h-[min(86vh,760px)] flex flex-col rounded-xl border border-app-border-strong bg-app-surface shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         data-testid="task-inspector-modal"
       >
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-app-border flex items-center justify-between bg-app-surface-alt">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`px-2 py-0.5 rounded font-mono text-xs font-bold ${
-                scheduled?.isCritical
-                  ? 'bg-critical/15 text-critical'
-                  : 'bg-brand-soft text-brand'
-              }`}
+        {/* Pinned Non-Scrolling Header + Tab Bar */}
+        <div className="shrink-0 border-b border-app-border bg-app-surface-alt">
+          <div className="px-5 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className={`px-2 py-0.5 rounded font-mono text-xs font-bold shrink-0 ${
+                  scheduled?.isCritical
+                    ? 'bg-critical/15 text-critical'
+                    : 'bg-brand-soft text-brand'
+                }`}
+              >
+                {activity.activityCode}
+              </span>
+              <h2 className="text-sm font-bold text-text-primary truncate">
+                {isAr ? activity.nameAr : activity.name}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectorActivityId(null)}
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+              className="p-1.5 rounded-md hover:bg-app-border text-text-muted hover:text-text-primary cursor-pointer shrink-0 transition-colors"
             >
-              {activity.activityCode}
-            </span>
-            <h2 className="text-sm font-bold text-text-primary truncate">
-              {isAr ? activity.nameAr : activity.name}
-            </h2>
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setInspectorActivityId(null)}
-            className="p-1 rounded hover:bg-app-border text-text-muted cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+          <div className="px-5 pb-3 pt-1">
+            <SegmentedTabs
+              value={tab}
+              onChange={setTab}
+              ariaLabel={isAr ? 'أقسام تفاصيل النشاط' : 'Task inspector sections'}
+              className="bg-app-surface/80"
+              items={[
+                {
+                  id: 'details',
+                  label: t.logic.tabDetails,
+                  icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+                  testId: 'inspector-tab-details',
+                },
+                {
+                  id: 'relationships',
+                  label: t.logic.tabRelationships,
+                  icon: <GitFork className="h-3.5 w-3.5" />,
+                  badge: predecessors.length + successors.length,
+                  badgeTone: 'brand',
+                  testId: 'inspector-tab-relationships',
+                },
+                {
+                  id: 'steps',
+                  label: t.steps.tabLabel,
+                  icon: <ListChecks className="h-3.5 w-3.5" />,
+                  badge: stepsForActivity.length > 0 ? stepsForActivity.length : undefined,
+                  badgeTone: 'brand',
+                  testId: 'inspector-tab-steps',
+                },
+              ]}
+            />
+          </div>
         </div>
 
-        {/* Elevated Segmented Tabs */}
-        <div className="px-5 py-2.5 border-b border-app-border bg-app-surface overflow-x-auto">
-          <SegmentedTabs
-            value={tab}
-            onChange={setTab}
-            ariaLabel={isAr ? 'أقسام تفاصيل النشاط' : 'Task inspector sections'}
-            items={[
-              {
-                id: 'details',
-                label: t.logic.tabDetails,
-                icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
-                testId: 'inspector-tab-details',
-              },
-              {
-                id: 'relationships',
-                label: t.logic.tabRelationships,
-                icon: <GitFork className="h-3.5 w-3.5" />,
-                badge: predecessors.length + successors.length,
-                badgeTone: 'brand',
-                testId: 'inspector-tab-relationships',
-              },
-              {
-                id: 'steps',
-                label: t.steps.tabLabel,
-                icon: <ListChecks className="h-3.5 w-3.5" />,
-                badge: stepsForActivity.length > 0 ? stepsForActivity.length : undefined,
-                badgeTone: 'brand',
-                testId: 'inspector-tab-steps',
-              },
-            ]}
-          />
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 pb-6 space-y-5 bg-app-surface">
           {tab === 'relationships' ? (
             <div className="space-y-5" data-testid="inspector-relationships-panel">
               {/* Header Bar with Customizable Columns Picker */}

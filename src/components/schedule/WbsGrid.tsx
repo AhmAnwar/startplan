@@ -8,6 +8,7 @@ import {
   IndentDecrease,
   IndentIncrease,
   Link2,
+  SquarePen,
   Trash2,
 } from 'lucide-react';
 import {
@@ -511,9 +512,10 @@ export function WbsGrid({
                 data-testid={`row-${act.activityCode}`}
                 style={{ height: ROW_HEIGHT }}
                 onClick={() => setSelectedActivityId(act.id)}
+                onDoubleClick={() => setInspectorActivityId(act.id, 'details')}
                 onMouseEnter={() => onHoverId(row.id)}
                 onMouseLeave={() => onHoverId(null)}
-                className={`flex items-center border-b border-app-border text-xs transition-colors cursor-pointer ${
+                className={`group flex items-center border-b border-app-border text-xs transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-brand/10'
                     : isHovered
@@ -526,99 +528,140 @@ export function WbsGrid({
                   if (!def) return null;
                   const cell = formatActivityCell(col.id, act, s, fmtCtx);
 
-                  // Inline-editable Name
+                  // Inline-editable Name with inline quick Status/Details & Relationships icons
                   if (col.id === 'name') {
+                    const isEditingName = editingCell?.id === act.id && editingCell.field === 'name';
                     return (
                       <div
                         key={col.id}
                         style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
-                        className="shrink-0 px-2 border-e border-app-border h-full flex items-center gap-1.5 overflow-hidden"
+                        className="shrink-0 px-2 border-e border-app-border h-full flex items-center justify-between gap-1.5 min-w-0 overflow-hidden"
                       >
-                        {act.nodeType === 'milestone' && (
-                          <span
-                            className={`inline-block text-[10px] shrink-0 ${
-                              isCrit ? 'text-critical' : 'text-amber-500'
-                            }`}
-                          >
-                            ◆
-                          </span>
-                        )}
-                        {act.nodeType === 'loe' && (
-                          <span
-                            data-testid={`loe-badge-${act.activityCode}`}
-                            title={isAr ? 'نشاط جهدي (Level of Effort)' : 'Level of Effort (LOE)'}
-                            className="shrink-0 px-1 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-[9px] font-mono font-bold"
-                          >
-                            LOE
-                          </span>
-                        )}
-                        {editingCell?.id === act.id && editingCell.field === 'name' ? (
-                          <input
-                            autoFocus
-                            value={draftValue}
-                            onChange={(e) => setDraftValue(e.target.value)}
-                            onBlur={() => void commitEdit(row)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void commitEdit(row);
-                              if (e.key === 'Escape') setEditingCell(null);
-                            }}
-                            className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs focus:outline-none"
-                          />
-                        ) : (
-                          <span
-                            onDoubleClick={() =>
-                              startEdit(act.id, 'name', isAr ? act.nameAr : act.name)
-                            }
-                            className="truncate text-text-secondary"
-                            title={cell.text}
-                          >
-                            {cell.text}
-                          </span>
-                        )}
-                        {(() => {
-                          const fp = activityFloatPaths?.[act.id];
-                          if (!fp) return null;
-                          const color = getFloatPathColor(fp);
-                          return (
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                          {act.nodeType === 'milestone' && (
                             <span
-                              data-testid={`fp-badge-${act.activityCode}`}
-                              style={{ backgroundColor: `${color}22`, color, borderColor: `${color}55` }}
-                              className="shrink-0 px-1 py-0.5 rounded border text-[9px] font-mono font-bold"
-                              title={isAr ? `مسار السماح ${fp}` : `Float Path ${fp}`}
+                              className={`inline-block text-[10px] shrink-0 ${
+                                isCrit ? 'text-critical' : 'text-amber-500'
+                              }`}
                             >
-                              P{fp}
+                              ◆
                             </span>
-                          );
-                        })()}
-                        {s?.waitingOnPred && (
-                          <span
-                            title={
-                              isAr
-                                ? 'تعارض تسلسل (OOS): ينتظر اكتمال النشاط السابق (Retained Logic)'
-                                : 'Out-of-Sequence: Waiting on unfinished predecessor (Retained Logic)'
-                            }
-                            className="shrink-0 px-1 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[9px] font-mono font-bold"
-                          >
-                            OOS
-                          </span>
-                        )}
-                        {(() => {
-                          const st = stepStatsByAct.get(act.id);
-                          if (!st || st.total === 0) return null;
-                          return (
+                          )}
+                          {act.nodeType === 'loe' && (
                             <span
-                              data-testid={`steps-badge-${act.activityCode}`}
+                              data-testid={`loe-badge-${act.activityCode}`}
+                              title={isAr ? 'نشاط جهدي (Level of Effort)' : 'Level of Effort (LOE)'}
+                              className="shrink-0 px-1 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-[9px] font-mono font-bold"
+                            >
+                              LOE
+                            </span>
+                          )}
+                          {isEditingName ? (
+                            <input
+                              autoFocus
+                              value={draftValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setDraftValue(e.target.value)}
+                              onBlur={() => void commitEdit(row)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void commitEdit(row);
+                                if (e.key === 'Escape') setEditingCell(null);
+                              }}
+                              className="w-full h-6 px-1.5 rounded border border-brand bg-app-surface text-xs focus:outline-none"
+                            />
+                          ) : (
+                            <span
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                startEdit(act.id, 'name', isAr ? act.nameAr : act.name);
+                              }}
+                              className="min-w-0 truncate text-text-secondary"
+                              title={cell.text}
+                            >
+                              {cell.text}
+                            </span>
+                          )}
+                          {!isEditingName && (() => {
+                            const fp = activityFloatPaths?.[act.id];
+                            if (!fp) return null;
+                            const color = getFloatPathColor(fp);
+                            return (
+                              <span
+                                data-testid={`fp-badge-${act.activityCode}`}
+                                style={{ backgroundColor: `${color}22`, color, borderColor: `${color}55` }}
+                                className="shrink-0 px-1 py-0.5 rounded border text-[9px] font-mono font-bold"
+                                title={isAr ? `مسار السماح ${fp}` : `Float Path ${fp}`}
+                              >
+                                P{fp}
+                              </span>
+                            );
+                          })()}
+                          {!isEditingName && s?.waitingOnPred && (
+                            <span
                               title={
                                 isAr
-                                  ? `خطوات النشاط: ${st.done} / ${st.total}`
-                                  : `Activity Steps: ${st.done} / ${st.total}`
+                                  ? 'تعارض تسلسل (OOS): ينتظر اكتمال النشاط السابق (Retained Logic)'
+                                  : 'Out-of-Sequence: Waiting on unfinished predecessor (Retained Logic)'
                               }
-                              className="shrink-0 px-1 py-0.5 rounded bg-brand/10 text-brand text-[9px] font-mono font-semibold"
+                              className="shrink-0 px-1 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[9px] font-mono font-bold"
                             >
-                              {st.done}/{st.total}
+                              OOS
                             </span>
-                          );
-                        })()}
+                          )}
+                          {!isEditingName && (() => {
+                            const st = stepStatsByAct.get(act.id);
+                            if (!st || st.total === 0) return null;
+                            return (
+                              <span
+                                data-testid={`steps-badge-${act.activityCode}`}
+                                title={
+                                  isAr
+                                    ? `خطوات النشاط: ${st.done} / ${st.total}`
+                                    : `Activity Steps: ${st.done} / ${st.total}`
+                                }
+                                className="shrink-0 px-1 py-0.5 rounded bg-brand/10 text-brand text-[9px] font-mono font-semibold"
+                              >
+                                {st.done}/{st.total}
+                              </span>
+                            );
+                          })()}
+                        </div>
+
+                        {!isEditingName && (
+                          <div className="shrink-0 flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              data-testid={`quick-details-${act.activityCode}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectorActivityId(act.id, 'details');
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              title={isAr ? 'تعديل الحالة والتفاصيل' : 'Edit Status & Details'}
+                              className={`h-6 w-6 inline-flex items-center justify-center rounded text-text-muted hover:text-brand hover:bg-brand-soft transition-opacity cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${
+                                isSelected || isHovered ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+                              }`}
+                            >
+                              <SquarePen className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`quick-rels-${act.activityCode}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectorActivityId(act.id, 'relationships');
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              title={isAr ? 'عرض العلاقات' : 'Open Relationships'}
+                              className={`h-6 w-6 inline-flex items-center justify-center rounded text-text-muted hover:text-brand hover:bg-brand-soft transition-opacity cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand ${
+                                isSelected || isHovered ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+                              }`}
+                            >
+                              <Link2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   }
@@ -648,7 +691,10 @@ export function WbsGrid({
                         data-testid={
                           editableField === 'duration' ? `dur-${act.activityCode}` : undefined
                         }
-                        onDoubleClick={() => startEdit(act.id, editableField, initialVal)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(act.id, editableField, initialVal);
+                        }}
                         className={`shrink-0 px-1 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
                           def.align,
                         )} font-mono text-[11px] tabular-nums`}
@@ -682,6 +728,32 @@ export function WbsGrid({
                     );
                   }
 
+                  // Clickable Activity Code (ID) opens Task Inspector directly on Details
+                  if (col.id === 'activityCode') {
+                    return (
+                      <div
+                        key={col.id}
+                        style={{ width: col.width }}
+                        title={isAr ? `فتح تفاصيل ${cell.text}` : `Open details for ${cell.text}`}
+                        className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
+                          def.align,
+                        )} font-mono text-[10.5px] tabular-nums font-semibold`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedActivityId(act.id);
+                            setInspectorActivityId(act.id, 'details');
+                          }}
+                          className="truncate text-text-primary hover:text-brand hover:underline cursor-pointer"
+                        >
+                          {cell.text}
+                        </button>
+                      </div>
+                    );
+                  }
+
                   // Read-only formatted cell
                   const testId =
                     col.id === 'start'
@@ -706,7 +778,10 @@ export function WbsGrid({
                       title={cell.text}
                       onDoubleClick={
                         col.id === 'actualStart' || col.id === 'actualFinish' || col.id === 'status'
-                          ? () => setInspectorActivityId(act.id)
+                          ? (e) => {
+                              e.stopPropagation();
+                              setInspectorActivityId(act.id, 'details');
+                            }
                           : undefined
                       }
                       className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
@@ -715,7 +790,7 @@ export function WbsGrid({
                         col.id === 'totalFloat' && isCrit
                           ? 'text-critical bg-critical-soft/60 font-semibold'
                           : toneClass(cell.tone, def.isVariance)
-                      } ${col.id === 'activityCode' ? 'font-semibold' : ''}`}
+                      }`}
                     >
                       <span className="truncate">{cell.text}</span>
                     </div>
