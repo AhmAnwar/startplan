@@ -70,16 +70,16 @@ describe('Undo / Redo History Stack', () => {
     let stacks = createHistoryStacks<typeof initial>();
     let current = cloneProjectBundle(initial);
 
-    // Mutate A3020 duration 10 -> 15
+    // Mutate unstarted critical A3030 duration 12 -> 17 (+5d)
     stacks = pushHistoryState(stacks, cloneProjectBundle(current));
     current.activities = current.activities.map((a) =>
-      a.activityCode === 'A3020' ? { ...a, durationDays: 15 } : a,
+      a.activityCode === 'A3030' ? { ...a, durationDays: 17 } : a,
     );
     const sEdited = computeSchedule(current);
     if (!sEdited.ok) throw new Error('Edited CPM failed');
     expect(sEdited.projectDurationDays).toBe(sInit.projectDurationDays + 5);
 
-    // Undo back to 10d
+    // Undo back to 12d
     const u = popUndoState(stacks, current)!;
     stacks = u.stacks;
     current = u.snapshot;

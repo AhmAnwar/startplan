@@ -298,6 +298,16 @@ export function ScheduleF9Modal() {
                 {project.dataDate}
               </span>
             </p>
+            {log && log.before.dataDate === log.after.dataDate && (
+              <p
+                data-testid="f9-dd-unchanged-note"
+                className="text-[11px] text-amber-600 dark:text-amber-400 font-medium"
+              >
+                {isAr
+                  ? `لم يتغير تاريخ البيانات عن \u2066${log.after.dataDate}\u2069 — قم بتقديمه إذا كنت تُدخل تحديث فترة جديدة.`
+                  : `Data Date unchanged from ${log.after.dataDate} — advance it if entering a new update period.`}
+              </p>
+            )}
           </div>
 
           {/* Schedule Logic Mode */}

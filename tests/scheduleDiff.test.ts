@@ -81,13 +81,14 @@ describe('Schedule Comparison & Update Audit Engine (scheduleDiff.ts)', () => {
 
   it('compares current project against its Active Baseline snapshots accurately', () => {
     const seed = buildSeedProjectBundle();
-    // Remember in seed.ts, A3020 baseline duration is 8d while current is 10d -> +2d slip!
+    // Under P6 rules (Data Date 2026-04-15, A3020 actualStart 2026-04-07 @ 75% complete -> remDur 3 vs 2):
+    // projectFinish shifts +10 working days vs BL0 (2026-09-08 -> 2026-09-22).
     const report = compareAgainstActiveBaseline(seed);
-    expect(report.summary.projectFinishSlipDays).toBe(2);
+    expect(report.summary.projectFinishSlipDays).toBe(10);
     expect(report.summary.delayedCount).toBeGreaterThan(5);
     const a3020 = report.activities.find((a) => a.activityCode === 'A3020')!;
     expect(a3020.deltaDurationDays).toBe(2);
-    expect(a3020.deltaFinishDays).toBe(2);
+    expect(a3020.deltaFinishDays).toBe(1);
   });
 
   it('compares two slightly modified Primavera P6 .xer exports cleanly', () => {

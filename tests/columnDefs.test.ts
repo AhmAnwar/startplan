@@ -42,7 +42,7 @@ describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts)', () => {
 
   it('formats baseline dates, working-day variances, cost variance, and preds/succs accurately', () => {
     const bundle = buildSeedProjectBundle();
-    const targetAct = bundle.activities.find((a) => a.activityCode === 'A2010')!;
+    const targetAct = bundle.activities.find((a) => a.activityCode === 'A3030')!;
     const schedBefore = computeSchedule(bundle);
     expect(schedBefore.ok).toBe(true);
     if (!schedBefore.ok) return;
@@ -94,8 +94,10 @@ describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts)', () => {
     expect(startVar.tone).toBe('negative');
 
     // Verify a completed activity matches its actual start/finish in `start`/`finish` columns
-    expect(formatActivityCell('start', modifiedAct, scheduled, ctxEn).text).toBe(modifiedAct.actualStart);
-    expect(formatActivityCell('finish', modifiedAct, scheduled, ctxEn).text).toBe(modifiedAct.actualFinish);
+    const completedAct = nextBundle.activities.find((a) => a.activityCode === 'A2010')!;
+    const completedSched = schedAfter.activities[completedAct.id]!;
+    expect(formatActivityCell('start', completedAct, completedSched, ctxEn).text).toBe(completedAct.actualStart);
+    expect(formatActivityCell('finish', completedAct, completedSched, ctxEn).text).toBe(completedAct.actualFinish);
 
     const costVar = formatActivityCell('costVariance', modifiedAct, scheduled, ctxEn);
     expect(costVar.numericValue).toBeLessThan(0);

@@ -312,8 +312,9 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     const isCompleted = Boolean(v.actualFinish);
     const isInProgress = Boolean(v.actualStart) && !isCompleted;
 
-    // Actual Dates mode: hard-pin completed activities to recorded actual dates
-    if (logicMode === 'actual_dates' && isCompleted && v.actualFinish) {
+    // All 3 P6 modes honor recorded actual dates on completed activities
+    // so completed work is never re-forecasted from Data Date or shifted by predecessors.
+    if (isCompleted && v.actualFinish) {
       const afDisplay = parseISODate(v.actualFinish);
       const asDisplay = v.actualStart ? parseISODate(v.actualStart) : afDisplay;
       const esPinned = vCal.snapForward(asDisplay);
@@ -323,18 +324,10 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       continue;
     }
 
-    // Progress Override mode: completed activities keep actual finish without predecessor shifting
-    if (logicMode === 'progress_override' && isCompleted && v.actualFinish) {
-      const afDisplay = parseISODate(v.actualFinish);
-      const asDisplay = v.actualStart ? parseISODate(v.actualStart) : afDisplay;
-      const esPinned = vCal.snapForward(asDisplay);
-      const efPinned = dur > 0 ? vCal.snapForward(afDisplay + 1) : vCal.snapForward(afDisplay);
-      esMap.set(id, esPinned);
-      efMap.set(id, Math.max(esPinned, efPinned));
-      continue;
-    }
-
-    let es = vCal.snapForward(projStartRaw);
+    // In P6, incomplete work cannot start earlier than max(Project Start, Data Date)
+    const ddStart = vCal.snapForward(ddEpoch);
+    const floorStart = Math.max(vCal.snapForward(projStartRaw), ddStart);
+    let es = floorStart;
 
     // Apply start constraints
     if ((v.constraintType === 'SNET' || v.constraintType === 'MSO') && v.constraintDate) {
@@ -396,34 +389,36 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     if (isInProgress && v.actualStart) {
       const actualStartEpoch = vCal.snapForward(parseISODate(v.actualStart));
       const remDur = computeRemainingDur(v, dur);
-      const ddStart = vCal.snapForward(ddEpoch);
+      // Remaining work begins on the next working day after inclusive Data Date
+      // (consistent with evm.ts treating Data Date as end-of-day cutoff).
+      const remFloor = vCal.snapForward(ddEpoch + 1);
 
       if (logicMode === 'progress_override') {
         // Proceed continuously from Data Date ignoring unfinished predecessors
-        const ef = vCal.addWorkingDays(ddStart, remDur);
+        const ef = vCal.addWorkingDays(remFloor, remDur);
         esMap.set(id, actualStartEpoch);
         efMap.set(id, Math.max(actualStartEpoch, ef));
         continue;
       }
 
       if (logicMode === 'actual_dates') {
-        // Hard-pin ES to recorded actualStart; remaining work starts at max(dataDate, predecessor logic)
-        const remStart = hasUnsatisfiedPred && maxPredReq > ddStart ? maxPredReq : ddStart;
+        // Hard-pin ES to recorded actualStart; remaining work starts at max(remFloor, predecessor logic)
+        const remStart = hasUnsatisfiedPred && maxPredReq > remFloor ? maxPredReq : remFloor;
         const ef = vCal.addWorkingDays(remStart, remDur);
         esMap.set(id, actualStartEpoch);
         efMap.set(id, Math.max(actualStartEpoch, ef));
-        if (hasUnsatisfiedPred && maxPredReq > ddStart) waitingOnPredMap.set(id, true);
+        if (hasUnsatisfiedPred && maxPredReq > remFloor) waitingOnPredMap.set(id, true);
         continue;
       }
 
-      // retained_logic: keep unsatisfied predecessor logic active on remaining work
-      if (hasUnsatisfiedPred && maxPredReq > ddStart) {
-        const ef = vCal.addWorkingDays(maxPredReq, remDur);
-        esMap.set(id, actualStartEpoch);
-        efMap.set(id, Math.max(actualStartEpoch, ef));
-        waitingOnPredMap.set(id, true);
-        continue;
-      }
+      // retained_logic: ALWAYS keep recorded Actual Start, schedule Remaining Duration
+      // from max(remFloor, unsatisfied predecessor logic) — never fall through to original duration!
+      const remStart = hasUnsatisfiedPred && maxPredReq > remFloor ? maxPredReq : remFloor;
+      const ef = vCal.addWorkingDays(remStart, remDur);
+      esMap.set(id, actualStartEpoch);
+      efMap.set(id, Math.max(actualStartEpoch, ef));
+      if (hasUnsatisfiedPred && maxPredReq > remFloor) waitingOnPredMap.set(id, true);
+      continue;
     }
 
     const ef = vCal.addWorkingDays(es, dur);

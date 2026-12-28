@@ -514,3 +514,65 @@ describe('CPM Engine — Driving vs Non-Driving Relationship Detection', () => {
     expect(res.drivingDependencyIds.has('d-done')).toBe(false);
   });
 });
+
+describe('CPM Engine — P6 Reschedule (F9) Data Date, Remaining Duration & Completed Pinning', () => {
+  it('advances unstarted work to Data Date, preserves completed actuals, schedules in-progress by remDur, and propagates delays on F9', () => {
+    const baseBundle = {
+      project: { ...BASE_PROJECT, startDate: '2026-01-04', dataDate: '2026-01-08', scheduleLogicMode: 'retained_logic' as const },
+      calendars: [MENA_CAL],
+      wbsNodes: [],
+      activities: [
+        act('done', 4, { sortOrder: 1, actualStart: '2026-01-04', actualFinish: '2026-01-07', durationPercentComplete: 100, physicalPercentComplete: 100 }),
+        act('ip', 10, { sortOrder: 2, actualStart: '2026-01-04', remainingDurationDays: 3, durationPercentComplete: 70 }),
+        act('crit-ns', 5, { sortOrder: 3 }),
+        act('float-ns', 2, { sortOrder: 4 }),
+      ],
+      dependencies: [
+        dep('d1', 'done', 'ip', 'FS', 0),
+        dep('d2', 'ip', 'crit-ns', 'FS', 0),
+        dep('d3', 'done', 'float-ns', 'FS', 0),
+      ],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    };
+
+    const before = computeSchedule(baseBundle);
+    expect(before.ok).toBe(true);
+    if (!before.ok) return;
+
+    // Completed stays pinned to actual dates; unstarted starts >= Data Date; in-progress uses remDur=3 after 2026-01-08
+    expect(before.activities['done']?.earlyStart).toBe('2026-01-04');
+    expect(before.activities['done']?.earlyFinish).toBe('2026-01-07');
+    expect(before.activities['ip']?.earlyStart).toBe('2026-01-04');
+    expect(before.activities['ip']?.earlyFinish).toBe('2026-01-13'); // Sun 11, Mon 12, Tue 13
+    expect(before.activities['float-ns']?.earlyStart).toBe('2026-01-08'); // clamped to Data Date
+    expect(before.activities['crit-ns']?.earlyStart).toBe('2026-01-14');
+    expect(before.projectFinish).toBe('2026-01-20'); // 5d: Wed 14, Thu 15, Sun 18, Mon 19, Tue 20
+
+    // Simulate batch edits (Auto-Schedule OFF): advance Data Date by +1 week, delay critical & non-critical tasks
+    const f9Bundle = {
+      ...baseBundle,
+      project: { ...baseBundle.project, dataDate: '2026-01-15' },
+      activities: baseBundle.activities.map((a) => {
+        if (a.id === 'crit-ns') return { ...a, durationDays: 8 }; // +3d critical delay
+        if (a.id === 'float-ns') return { ...a, durationDays: 4 }; // +2d non-critical delay
+        return a;
+      }),
+    };
+
+    const after = computeSchedule(f9Bundle);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+
+    // Completed task STILL pinned after advancing Data Date!
+    expect(after.activities['done']?.earlyFinish).toBe('2026-01-07');
+    // Unstarted task follows new Data Date (2026-01-15)
+    expect(after.activities['float-ns']?.earlyStart).toBe('2026-01-15');
+    // In-progress task's remDur=3 now runs after 2026-01-15 (Sun 18, Mon 19, Tue 20)
+    expect(after.activities['ip']?.earlyFinish).toBe('2026-01-20');
+    // Project Finish genuinely slips past 2026-01-20
+    expect(after.projectFinish > before.projectFinish).toBe(true);
+    expect(after.projectFinish).toBe('2026-02-01');
+  });
+});
