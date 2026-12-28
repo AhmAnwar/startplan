@@ -107,6 +107,25 @@ export function matchesQuickPreset(
   }
 }
 
+function normalizeCanonicalFilterToken(field: string, raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (field === 'status') {
+    if (s === 'not started' || s === 'not_started' || s === 'لم يبدأ') return 'not_started';
+    if (s === 'in progress' || s === 'in_progress' || s === 'قيد التنفيذ') return 'in_progress';
+    if (s === 'completed' || s === 'complete' || s === 'مكتمل') return 'completed';
+  }
+  if (field === 'type' || field === 'nodeType') {
+    if (s === 'task' || s === 'نشاط') return 'task';
+    if (s === 'milestone' || s === 'معلم' || s === 'معلم رئيسي') return 'milestone';
+    if (s === 'loe' || s === 'level of effort' || s === 'نشاط جهدي loe') return 'loe';
+  }
+  if (field === 'critical' || field === 'isCritical') {
+    if (s === 'true' || s === 'yes' || s === 'critical' || s === 'نعم' || s === 'حرج') return 'true';
+    if (s === 'false' || s === 'no' || s === 'non-critical' || s === 'لا' || s === 'غير حرج') return 'false';
+  }
+  return s;
+}
+
 function getFieldValue(
   field: string,
   act: Activity,
@@ -124,13 +143,21 @@ function getFieldValue(
       return act.activityCode;
     case 'name':
       return act.name;
+    case 'type':
+    case 'nodeType':
+      return act.nodeType;
     case 'wbs':
+    case 'wbsId':
       return act.wbsId;
     case 'calendar':
+    case 'calendarId':
       return act.calendarId ?? '';
+    case 'constraintType':
+      return act.constraintType;
     case 'status':
       return getActivityStatus(act);
     case 'critical':
+    case 'isCritical':
       return sched?.isCritical ? 'true' : 'false';
     case 'duration':
       return act.durationDays;
@@ -144,6 +171,12 @@ function getFieldValue(
       return act.actualStart ?? sched?.earlyStart ?? '';
     case 'finish':
       return act.actualFinish ?? sched?.earlyFinish ?? '';
+    case 'actualStart':
+      return act.actualStart ?? '';
+    case 'actualFinish':
+      return act.actualFinish ?? '';
+    case 'baselineStart':
+      return bl?.startDate ?? '';
     case 'baselineFinish':
       return bl?.finishDate ?? '';
     case 'budgetedCost':
@@ -166,17 +199,33 @@ export function evaluateFilterRule(
   codeValById: Map<string, ActivityCodeValue>,
 ): boolean {
   const raw = getFieldValue(rule.field, act, sched, bl, codeValById);
-  const strVal = String(raw ?? '').trim().toLowerCase();
+  const strVal = normalizeCanonicalFilterToken(rule.field, String(raw ?? ''));
   const isEmpty = strVal === '';
 
   if (rule.operator === 'empty') return isEmpty;
   if (rule.operator === 'not_empty') return !isEmpty;
 
+  const matchesSingleToken = (targetRaw: string): boolean => {
+    const ruleStr = normalizeCanonicalFilterToken(rule.field, targetRaw);
+    if (rule.field.startsWith('code:')) {
+      const typeId = rule.field.slice(5);
+      const valId = act.codeValues?.[typeId];
+      const cv = valId ? codeValById.get(valId) : undefined;
+      if (ruleStr === '') return !valId;
+      return (
+        strVal === ruleStr ||
+        cv?.code.toLowerCase() === ruleStr ||
+        cv?.name.toLowerCase() === ruleStr
+      );
+    }
+    return strVal === ruleStr;
+  };
+
   if (rule.operator === 'in') {
     const list = Array.isArray(rule.value)
-      ? rule.value.map((v) => String(v).trim().toLowerCase())
-      : String(rule.value).split(',').map((v) => v.trim().toLowerCase());
-    return list.includes(strVal);
+      ? rule.value.map((v) => String(v))
+      : String(rule.value).split(',').map((v) => v.trim());
+    return list.some((t) => matchesSingleToken(t));
   }
 
   if (rule.operator === 'within_days') {
@@ -195,21 +244,11 @@ export function evaluateFilterRule(
   }
 
   if (rule.operator === 'eq') {
-    if (rule.field.startsWith('code:')) {
-      const typeId = rule.field.slice(5);
-      const valId = act.codeValues?.[typeId];
-      const cv = valId ? codeValById.get(valId) : undefined;
-      return (
-        strVal === ruleStr ||
-        (cv?.code.toLowerCase() === ruleStr) ||
-        (cv?.name.toLowerCase() === ruleStr)
-      );
-    }
-    return strVal === ruleStr;
+    return matchesSingleToken(String(rule.value ?? ''));
   }
 
   if (rule.operator === 'neq') {
-    return strVal !== ruleStr;
+    return !matchesSingleToken(String(rule.value ?? ''));
   }
 
   const numRaw = typeof raw === 'number' ? raw : Number(raw);

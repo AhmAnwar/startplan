@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Play, Plus, Trash2, Wand2, X } from 'lucide-react';
+import { SmartFilterValueInput, getDefaultValueForField } from './SmartFilterValueInput';
 import {
   previewGlobalChange,
   type GlobalChangeAction,
@@ -47,11 +48,13 @@ export function GlobalChangeModal() {
     assignments,
     activityCodeTypes,
     calendars,
+    wbsNodes,
     schedule,
     activityCodeValues,
     applyGlobalChangeCommit,
   } = useProjectStore();
   const isAr = locale === 'ar';
+  const smartCtx = { locale, calendars, wbsNodes, activityCodeValues };
 
   const [scope, setScope] = useState<GlobalChangeScope>('activities');
   const [logic, setLogic] = useState<'AND' | 'OR'>('AND');
@@ -240,11 +243,20 @@ export function GlobalChangeModal() {
               <div key={cond.id} className="flex flex-wrap gap-2 items-center">
                 <select
                   value={cond.field}
+                  data-testid={`gc-cond-field-${idx}`}
                   onChange={(e) => {
-                    setConditions((list) => list.map((x, i) => (i === idx ? { ...x, field: e.target.value } : x)));
+                    const nextField = e.target.value;
+                    const nextVal = getDefaultValueForField(nextField, 'eq', smartCtx);
+                    setConditions((list) =>
+                      list.map((x, i) =>
+                        i === idx
+                          ? { ...x, field: nextField, operator: 'eq', value: Array.isArray(nextVal) ? (nextVal[0] ?? '') : nextVal }
+                          : x,
+                      ),
+                    );
                     setPreview(null);
                   }}
-                  className="h-8 px-2 rounded border border-app-border-strong bg-app-bg min-w-[150px]"
+                  className="h-8 px-2 rounded border border-app-border-strong bg-app-surface min-w-[150px]"
                 >
                   {allFields.map((f) => (
                     <option key={f.value} value={f.value}>{isAr ? f.ar : f.en}</option>
@@ -252,25 +264,40 @@ export function GlobalChangeModal() {
                 </select>
                 <select
                   value={cond.operator}
+                  data-testid={`gc-cond-op-${idx}`}
                   onChange={(e) => {
-                    setConditions((list) => list.map((x, i) => (i === idx ? { ...x, operator: e.target.value as GlobalChangeOperator } : x)));
+                    const nextOp = e.target.value as GlobalChangeOperator;
+                    setConditions((list) =>
+                      list.map((x, i) =>
+                        i === idx
+                          ? { ...x, operator: nextOp, value: nextOp === 'empty' || nextOp === 'not_empty' ? '' : x.value }
+                          : x,
+                      ),
+                    );
                     setPreview(null);
                   }}
-                  className="h-8 px-2 rounded border border-app-border-strong bg-app-bg font-mono"
+                  className="h-8 px-2 rounded border border-app-border-strong bg-app-surface font-mono"
                 >
                   {OPERATORS.map((op) => (
                     <option key={op} value={op}>{op}</option>
                   ))}
                 </select>
                 {cond.operator !== 'empty' && cond.operator !== 'not_empty' && (
-                  <input
+                  <SmartFilterValueInput
+                    field={cond.field}
+                    operator={cond.operator}
                     value={cond.value}
-                    onChange={(e) => {
-                      setConditions((list) => list.map((x, i) => (i === idx ? { ...x, value: e.target.value } : x)));
+                    ctx={smartCtx}
+                    testId={`gc-cond-value-${idx}`}
+                    onChange={(val) => {
+                      setConditions((list) =>
+                        list.map((x, i) =>
+                          i === idx ? { ...x, value: Array.isArray(val) ? (val[0] ?? '') : val } : x,
+                        ),
+                      );
                       setPreview(null);
                     }}
-                    placeholder={isAr ? 'القيمة...' : 'Value...'}
-                    className="flex-1 min-w-[120px] h-8 px-2 rounded border border-app-border-strong bg-app-bg font-mono"
+                    className="flex-1 min-w-[140px]"
                   />
                 )}
                 <button

@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Filter, Layers, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react';
+import {
+  SmartFilterValueInput,
+  getDefaultValueForField,
+  getFieldInputKind,
+} from './SmartFilterValueInput';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import {
@@ -43,8 +48,9 @@ export function GroupSortFilterModal() {
     setHideEmptyWbsWhenFiltered,
     showToast,
   } = useUIStore();
-  const { activityCodeTypes, activityCodeValues } = useProjectStore();
+  const { activityCodeTypes, activityCodeValues, calendars, wbsNodes } = useProjectStore();
   const isAr = locale === 'ar';
+  const smartCtx = { locale, calendars, wbsNodes, activityCodeValues };
 
   const [tab, setTab] = useState<ModalTab>('group');
   const [draftGroup, setDraftGroup] = useState<GroupRule[]>(groupBy);
@@ -77,14 +83,22 @@ export function GroupSortFilterModal() {
   const filterFieldOptions: Array<{ value: string; label: string }> = [
     { value: 'activityCode', label: isAr ? 'رمز النشاط' : 'Activity ID' },
     { value: 'name', label: isAr ? 'اسم النشاط' : 'Activity Name' },
-    { value: 'critical', label: isAr ? 'حرج (true/false)' : 'Critical (true/false)' },
     { value: 'status', label: isAr ? 'الحالة' : 'Status' },
+    { value: 'type', label: isAr ? 'نوع النشاط' : 'Activity Type' },
+    { value: 'critical', label: isAr ? 'حرج (نعم/لا)' : 'Critical' },
+    { value: 'wbs', label: isAr ? 'مرحلة WBS' : 'WBS' },
+    { value: 'calendar', label: isAr ? 'التقويم' : 'Calendar' },
+    { value: 'constraintType', label: isAr ? 'نوع القيد' : 'Constraint Type' },
     { value: 'duration', label: isAr ? 'المدة (أيام)' : 'Duration (days)' },
     { value: 'totalFloat', label: isAr ? 'السماح الكلي' : 'Total Float' },
     { value: 'physicalPercent', label: isAr ? 'الإنجاز الفعلي %' : 'Physical %' },
     { value: 'budgetedCost', label: isAr ? 'التكلفة المخططة' : 'Budgeted Cost' },
     { value: 'start', label: isAr ? 'تاريخ البداية' : 'Start Date' },
     { value: 'finish', label: isAr ? 'تاريخ النهاية' : 'Finish Date' },
+    { value: 'actualStart', label: isAr ? 'البداية الفعلية' : 'Actual Start' },
+    { value: 'actualFinish', label: isAr ? 'النهاية الفعلية' : 'Actual Finish' },
+    { value: 'baselineStart', label: isAr ? 'بداية خط الأساس' : 'Baseline Start' },
+    { value: 'baselineFinish', label: isAr ? 'نهاية خط الأساس' : 'Baseline Finish' },
     ...activityCodeTypes.map((ct) => ({
       value: `code:${ct.id}`,
       label: `${isAr ? 'كود:' : 'Code:'} ${isAr ? ct.nameAr : ct.name}`,
@@ -374,23 +388,20 @@ export function GroupSortFilterModal() {
               ) : (
                 <div className="space-y-2">
                   {draftFilter.rules.map((r, rIdx) => {
-                    const codeTypeId = r.field.startsWith('code:') ? r.field.slice(5) : null;
-                    const codeOpts = codeTypeId
-                      ? activityCodeValues.filter((v) => v.codeTypeId === codeTypeId)
-                      : [];
+                    const kind = getFieldInputKind(r.field);
                     return (
-                      <div key={r.id} className="grid grid-cols-[1.2fr_0.9fr_1.1fr_auto] gap-1.5 p-2 rounded-lg border border-app-border bg-app-surface-alt items-center">
+                      <div key={r.id} className="grid grid-cols-[1.2fr_0.9fr_1.2fr_auto] gap-1.5 p-2 rounded-lg border border-app-border bg-app-surface-alt items-center">
                         <select
                           value={r.field}
                           data-testid={`filter-field-${rIdx}`}
                           onChange={(e) => {
                             const nextField = e.target.value;
-                            const firstVal = nextField.startsWith('code:')
-                              ? (activityCodeValues.find((v) => v.codeTypeId === nextField.slice(5))?.id ?? '')
-                              : nextField === 'critical'
-                                ? 'true'
-                                : '';
-                            updateRule(r.id, { field: nextField, value: firstVal });
+                            const nextOp: FilterOperator = 'eq';
+                            updateRule(r.id, {
+                              field: nextField,
+                              operator: nextOp,
+                              value: getDefaultValueForField(nextField, nextOp, smartCtx),
+                            });
                           }}
                           className="h-8 px-1.5 rounded border border-app-border bg-app-surface text-[11px]"
                         >
@@ -403,52 +414,53 @@ export function GroupSortFilterModal() {
 
                         <select
                           value={r.operator}
-                          onChange={(e) => updateRule(r.id, { operator: e.target.value as FilterOperator })}
+                          data-testid={`filter-op-${rIdx}`}
+                          onChange={(e) => {
+                            const nextOp = e.target.value as FilterOperator;
+                            const nextVal =
+                              nextOp === 'empty' || nextOp === 'not_empty'
+                                ? ''
+                                : nextOp === 'in'
+                                  ? Array.isArray(r.value)
+                                    ? r.value
+                                    : r.value !== ''
+                                      ? [String(r.value)]
+                                      : getDefaultValueForField(r.field, nextOp, smartCtx)
+                                  : Array.isArray(r.value)
+                                    ? (r.value[0] ?? getDefaultValueForField(r.field, nextOp, smartCtx))
+                                    : r.value;
+                            updateRule(r.id, { operator: nextOp, value: nextVal });
+                          }}
                           className="h-8 px-1.5 rounded border border-app-border bg-app-surface text-[11px] font-mono"
                         >
                           <option value="eq">=</option>
                           <option value="neq">!=</option>
-                          <option value="contains">contains</option>
-                          <option value="gt">&gt;</option>
-                          <option value="gte">&gt;=</option>
-                          <option value="lt">&lt;</option>
-                          <option value="lte">&lt;=</option>
-                          <option value="within_days">within days</option>
+                          {kind === 'enum' && <option value="in">in (multi)</option>}
+                          {kind === 'text' && <option value="contains">contains</option>}
+                          {(kind === 'number' || kind === 'date') && (
+                            <>
+                              <option value="gt">&gt;</option>
+                              <option value="gte">&gt;=</option>
+                              <option value="lt">&lt;</option>
+                              <option value="lte">&lt;=</option>
+                            </>
+                          )}
+                          {kind === 'date' && <option value="within_days">within days</option>}
                           <option value="not_empty">not empty</option>
                           <option value="empty">empty</option>
                         </select>
 
                         {r.operator === 'empty' || r.operator === 'not_empty' ? (
                           <div className="text-[11px] text-text-muted text-center">—</div>
-                        ) : codeTypeId ? (
-                          <select
-                            value={String(r.value)}
-                            data-testid={`filter-value-${rIdx}`}
-                            onChange={(e) => updateRule(r.id, { value: e.target.value })}
-                            className="h-8 px-1.5 rounded border border-app-border bg-app-surface text-[11px]"
-                          >
-                            {codeOpts.map((cv) => (
-                              <option key={cv.id} value={cv.id}>
-                                {cv.code} — {isAr ? cv.nameAr : cv.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : r.field === 'critical' ? (
-                          <select
-                            value={String(r.value)}
-                            data-testid={`filter-value-${rIdx}`}
-                            onChange={(e) => updateRule(r.id, { value: e.target.value })}
-                            className="h-8 px-1.5 rounded border border-app-border bg-app-surface text-[11px]"
-                          >
-                            <option value="true">{isAr ? 'نعم (حرج)' : 'True (Critical)'}</option>
-                            <option value="false">{isAr ? 'لا (غير حرج)' : 'False (Non-Critical)'}</option>
-                          </select>
                         ) : (
-                          <input
-                            value={String(r.value)}
-                            data-testid={`filter-value-${rIdx}`}
-                            onChange={(e) => updateRule(r.id, { value: e.target.value })}
-                            className="h-8 px-2 rounded border border-app-border bg-app-surface text-[11px]"
+                          <SmartFilterValueInput
+                            field={r.field}
+                            operator={r.operator}
+                            value={r.value}
+                            ctx={smartCtx}
+                            testId={`filter-value-${rIdx}`}
+                            onChange={(val) => updateRule(r.id, { value: val })}
+                            className="w-full"
                           />
                         )}
 

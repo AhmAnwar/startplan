@@ -334,4 +334,65 @@ describe('Group, Sort & Filter Engine (groupSortFilter.ts)', () => {
       .sort((a, b) => a.sortOrder - b.sortOrder);
     expect(rootsAfterUp.map((n) => n.id)).toEqual(['r1', 'r2', 'r3']);
   });
+
+  it('filters accurately using canonical dropdown values, multi-select IN, legacy labels, LOE type, and unassigned codes', () => {
+    const { seed, ctx } = makeCtx();
+
+    const inProg = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 's1', field: 'status', operator: 'eq', value: 'in_progress' }] },
+      ctx,
+    );
+    expect(inProg.length).toBeGreaterThan(0);
+
+    // Legacy human-readable label still matches canonically
+    const inProgLegacy = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 's2', field: 'status', operator: 'eq', value: 'In Progress' }] },
+      ctx,
+    );
+    expect(inProgLegacy.map((a) => a.id)).toEqual(inProg.map((a) => a.id));
+
+    // Multi-select IN operator on status
+    const activeOrDone = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 's3', field: 'status', operator: 'in', value: ['in_progress', 'completed'] }] },
+      ctx,
+    );
+    const doneOnly = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 's4', field: 'status', operator: 'eq', value: 'completed' }] },
+      ctx,
+    );
+    expect(activeOrDone.length).toBe(inProg.length + doneOnly.length);
+
+    // LOE activity type filter
+    const loeOnly = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 't1', field: 'type', operator: 'eq', value: 'loe' }] },
+      ctx,
+    );
+    expect(loeOnly.length).toBeGreaterThan(0);
+    expect(loeOnly.every((a) => a.nodeType === 'loe')).toBe(true);
+
+    // Critical canonical value
+    const critOnly = filterActivities(
+      seed.activities,
+      { logic: 'AND', rules: [{ id: 'c1', field: 'critical', operator: 'eq', value: 'true' }] },
+      ctx,
+    );
+    expect(critOnly.length).toBeGreaterThan(0);
+    expect(critOnly.every((a) => ctx.scheduledActivities[a.id]?.isCritical)).toBe(true);
+
+    // Unassigned Activity Code matching (empty string option)
+    const actsWithUnassigned = seed.activities.map((a) =>
+      a.activityCode === 'A1000' ? { ...a, codeValues: {} } : a,
+    );
+    const unassigned = filterActivities(
+      actsWithUnassigned,
+      { logic: 'AND', rules: [{ id: 'u1', field: 'code:ct-disc', operator: 'eq', value: '' }] },
+      ctx,
+    );
+    expect(unassigned.some((a) => a.activityCode === 'A1000')).toBe(true);
+  });
 });

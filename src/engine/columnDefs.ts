@@ -668,10 +668,10 @@ export function formatActivityCell(
       };
     }
     case 'status': {
-      if (act.actualFinish) {
+      if (act.actualFinish || act.physicalPercentComplete >= 100) {
         return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
       }
-      if (act.actualStart) {
+      if (act.actualStart || act.physicalPercentComplete > 0) {
         return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
       }
       return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
