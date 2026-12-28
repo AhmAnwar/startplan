@@ -23,7 +23,16 @@ import {
   type WbsColumnState,
 } from '@/engine/columnDefs';
 
+import {
+  buildRelationshipColumnsFromPreset,
+  getDefaultRelationshipColumns,
+  normalizeRelationshipColumns,
+  type RelationshipColumnPresetId,
+  type RelationshipColumnState,
+} from '@/engine/relationshipColumns';
+
 const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
+const RELATIONSHIP_COLUMNS_STORAGE_KEY = 'startplan.relationshipColumns.v1';
 const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
 const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
 const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
@@ -123,6 +132,29 @@ function loadPersistedColumns(): WbsColumnState[] {
   }
 }
 
+function loadPersistedRelColumns(): RelationshipColumnState[] {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(RELATIONSHIP_COLUMNS_STORAGE_KEY)
+        : null;
+    if (!raw) return getDefaultRelationshipColumns();
+    return normalizeRelationshipColumns(JSON.parse(raw));
+  } catch {
+    return getDefaultRelationshipColumns();
+  }
+}
+
+function persistRelColumns(config: RelationshipColumnState[]): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(RELATIONSHIP_COLUMNS_STORAGE_KEY, JSON.stringify(config));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function persistColumns(config: WbsColumnState[]): void {
   try {
     if (typeof window !== 'undefined') {
@@ -149,6 +181,7 @@ interface UIState {
   activityCodesModalOpen: boolean;
   groupFilterModalOpen: boolean;
   columnConfig: WbsColumnState[];
+  relationshipColumns: RelationshipColumnState[];
   groupBy: GroupRule[];
   sortBy: SortRule[];
   filterConfig: FilterConfig;
@@ -187,6 +220,9 @@ interface UIState {
   setActivityCodesModalOpen: (open: boolean) => void;
   setGroupFilterModalOpen: (open: boolean) => void;
   setColumnConfig: (config: WbsColumnState[]) => void;
+  setRelationshipColumns: (config: RelationshipColumnState[]) => void;
+  applyRelationshipPreset: (presetId: RelationshipColumnPresetId) => void;
+  resetRelationshipColumns: () => void;
   applyColumnPreset: (presetId: WbsColumnPresetId) => void;
   resetColumnConfig: () => void;
   resizeColumn: (colId: WbsColumnId, width: number) => void;
@@ -233,6 +269,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   activityCodesModalOpen: false,
   groupFilterModalOpen: false,
   columnConfig: loadPersistedColumns(),
+  relationshipColumns: loadPersistedRelColumns(),
   groupBy: createDefaultGroupBy(),
   sortBy: [],
   filterConfig: createDefaultFilterConfig(),
@@ -398,6 +435,21 @@ export const useUIStore = create<UIState>((set, get) => ({
     const normalized = normalizeColumnConfig(next);
     persistColumns(normalized);
     set({ columnConfig: normalized });
+  },
+  setRelationshipColumns: (next) => {
+    const normalized = normalizeRelationshipColumns(next);
+    persistRelColumns(normalized);
+    set({ relationshipColumns: normalized });
+  },
+  applyRelationshipPreset: (presetId) => {
+    const next = buildRelationshipColumnsFromPreset(presetId);
+    persistRelColumns(next);
+    set({ relationshipColumns: next });
+  },
+  resetRelationshipColumns: () => {
+    const next = getDefaultRelationshipColumns();
+    persistRelColumns(next);
+    set({ relationshipColumns: next });
   },
   applyColumnPreset: (presetId) => {
     const next = buildColumnConfigFromPreset(presetId);

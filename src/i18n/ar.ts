@@ -90,7 +90,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.9.5',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.9.6',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -205,5 +205,7 @@ export const ar = {
     driving: 'قائد',
     nonDriving: 'غير قائد',
     openActivity: 'فتح النشاط',
+    tabDetails: 'التفاصيل',
+    tabRelationships: 'العلاقات',
   },
 } as const;
