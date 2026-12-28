@@ -51,25 +51,20 @@ export function RibbonBar() {
 
   return (
     <header className="h-14 shrink-0 border-b border-app-border bg-app-surface px-4 flex items-center justify-between gap-4">
-      {/* Brand + Project Identity */}
-      <div className="flex items-center gap-3 min-w-0">
+      {/* Brand Identity */}
+      <div className="flex items-center gap-2.5 shrink-0">
         <div className="h-9 w-9 shrink-0 rounded-lg bg-brand text-white flex items-center justify-center shadow-sm">
           <HardHat className="h-5 w-5" />
         </div>
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-sm tracking-tight text-text-primary whitespace-nowrap">
-              {t.app.name}
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-sm tracking-tight text-text-primary whitespace-nowrap">
+            {t.app.name}
+          </span>
+          {project && (
+            <span className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap shrink-0">
+              {project.code}
             </span>
-            {project && (
-              <span className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap shrink-0">
-                {project.code}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-text-muted truncate max-w-[160px] lg:max-w-[190px] xl:max-w-[280px]">
-            {project ? (locale === 'ar' ? project.nameAr : project.name) : t.app.tagline}
-          </p>
+          )}
         </div>
       </div>
 

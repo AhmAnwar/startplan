@@ -343,6 +343,7 @@ function computeGroupRollup(
   ctx: GroupSortFilterContext,
   defaultEngine: CalendarEngine | undefined,
 ): WBSRollup {
+  const blMap = buildBaselineMap(ctx.baselineActivities, ctx.activeBaselineId);
   let esEpoch = Infinity;
   let efEpoch = -Infinity;
   let lsEpoch = Infinity;
@@ -353,23 +354,53 @@ function computeGroupRollup(
   let weightedPhys = 0;
   let weightedDur = 0;
   let minTf = Infinity;
-  let isCrit = false;
+  let minFf = Infinity;
+  let anyIncompleteCritical = false;
+  let minActualStart: string | null = null;
+  let maxActualFinish: string | null = null;
+  let allCompleted = acts.length > 0;
+  let anyStarted = false;
+  let minBlStart: string | null = null;
+  let maxBlFinish: string | null = null;
+  let blCostSum = 0;
 
   for (const a of acts) {
     const s = ctx.scheduledActivities[a.id];
-    if (!s) continue;
-    if (s.esEpoch < esEpoch) esEpoch = s.esEpoch;
-    if (s.efEpoch > efEpoch) efEpoch = s.efEpoch;
-    if (s.lsEpoch < lsEpoch) lsEpoch = s.lsEpoch;
-    if (s.lfEpoch > lfEpoch) lfEpoch = s.lfEpoch;
-    plannedSum += s.plannedCostBase;
-    actualSum += s.actualCostBase;
-    remainingSum += s.remainingCostBase;
-    const w = s.plannedCostBase > 0 ? s.plannedCostBase : Math.max(1, a.durationDays);
-    weightedPhys += a.physicalPercentComplete * w;
-    weightedDur += a.durationPercentComplete * w;
-    if (s.totalFloat < minTf) minTf = s.totalFloat;
-    if (s.isCritical) isCrit = true;
+    if (s) {
+      if (s.esEpoch < esEpoch) esEpoch = s.esEpoch;
+      if (s.efEpoch > efEpoch) efEpoch = s.efEpoch;
+      if (s.lsEpoch < lsEpoch) lsEpoch = s.lsEpoch;
+      if (s.lfEpoch > lfEpoch) lfEpoch = s.lfEpoch;
+      plannedSum += s.plannedCostBase;
+      actualSum += s.actualCostBase;
+      remainingSum += s.remainingCostBase;
+      const w = s.plannedCostBase > 0 ? s.plannedCostBase : Math.max(1, a.durationDays);
+      weightedPhys += a.physicalPercentComplete * w;
+      weightedDur += a.durationPercentComplete * w;
+      if (s.totalFloat < minTf) minTf = s.totalFloat;
+      if (s.freeFloat < minFf) minFf = s.freeFloat;
+      if (!a.actualFinish && s.isCritical) anyIncompleteCritical = true;
+    }
+
+    if (a.actualStart) {
+      anyStarted = true;
+      if (!minActualStart || a.actualStart < minActualStart) minActualStart = a.actualStart;
+    } else if (a.physicalPercentComplete > 0 || a.durationPercentComplete > 0) {
+      anyStarted = true;
+    }
+    if (a.actualFinish) {
+      anyStarted = true;
+      if (!maxActualFinish || a.actualFinish > maxActualFinish) maxActualFinish = a.actualFinish;
+    } else {
+      allCompleted = false;
+    }
+
+    const bl = blMap.get(a.id);
+    if (bl) {
+      if (!minBlStart || bl.startDate < minBlStart) minBlStart = bl.startDate;
+      if (!maxBlFinish || bl.finishDate > maxBlFinish) maxBlFinish = bl.finishDate;
+      blCostSum += bl.plannedCostBase;
+    }
   }
 
   const totalWeight = acts.reduce((acc, a) => {
@@ -380,6 +411,29 @@ function computeGroupRollup(
   const hasDates = Number.isFinite(esEpoch) && Number.isFinite(efEpoch);
   const durationDays =
     hasDates && defaultEngine ? Math.max(0, defaultEngine.workingDaysDelta(esEpoch, efEpoch)) : 0;
+  const rolledActualFinish = allCompleted ? maxActualFinish : null;
+  const rolledStatus: 'not_started' | 'in_progress' | 'completed' = allCompleted
+    ? 'completed'
+    : anyStarted
+      ? 'in_progress'
+      : 'not_started';
+
+  const ddEpoch = parseISODate(ctx.dataDate);
+  const actualDurationDays =
+    minActualStart && defaultEngine
+      ? Math.max(0, defaultEngine.durationFromISODates(minActualStart, rolledActualFinish ?? ctx.dataDate))
+      : 0;
+  const remainingDurationDays = allCompleted
+    ? 0
+    : hasDates && defaultEngine
+      ? Math.max(
+          0,
+          defaultEngine.workingDaysDelta(
+            Math.max(esEpoch, defaultEngine.snapForward(ddEpoch + 1)),
+            efEpoch,
+          ),
+        )
+      : 0;
 
   return {
     wbsId: groupId,
@@ -398,8 +452,17 @@ function computeGroupRollup(
     actualCostBase: actualSum,
     remainingCostBase: remainingSum,
     totalFloat: Number.isFinite(minTf) ? minTf : 0,
-    isCritical: isCrit,
+    freeFloat: Number.isFinite(minFf) ? minFf : 0,
+    isCritical: anyIncompleteCritical,
     activityCount: acts.length,
+    actualStart: minActualStart,
+    actualFinish: rolledActualFinish,
+    status: rolledStatus,
+    actualDurationDays,
+    remainingDurationDays,
+    baselineStart: minBlStart,
+    baselineFinish: maxBlFinish,
+    baselineCostBase: blCostSum,
   };
 }
 

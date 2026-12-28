@@ -734,35 +734,27 @@ export function formatActivityCell(
 }
 
 /**
- * Pure cell value formatter for a WBS rollup row.
+ * Shared pure cell formatter for both WBS rollup rows and custom Group summary rows.
+ * Applies Primavera P6 summary semantics and timeDisplayMode consistently everywhere.
  */
-export function formatWbsCell(
+function formatSummaryRollupCell(
   colId: WbsColumnId,
-  wbs: WBSNode,
+  codeText: string,
+  nameText: string,
   rollup: WBSRollup | undefined,
+  bl: { minStart?: string | null; maxFinish?: string | null; plannedSum: number } | null,
   ctx: ColumnFormatContext,
 ): FormattedColumnCell {
   const isAr = ctx.locale === 'ar';
   const defaultEng =
     ctx.calendarEnginesById.get(ctx.defaultCalendarId) ??
     ctx.calendarEnginesById.values().next().value;
+  const mode = ctx.timeDisplayMode ?? 'hidden';
+  const fmtDate = (iso: string | null | undefined, role: 'start' | 'finish'): string =>
+    iso ? formatDateWithTime(iso, role, mode, defaultEng) : '—';
 
-  const getBaselineRollup = () => {
-    const descIds = collectDescendantActivityIds(wbs.id, ctx);
-    let minStart: string | undefined;
-    let maxFinish: string | undefined;
-    let plannedSum = 0;
-    let hasAny = false;
-    for (const id of descIds) {
-      const bl = ctx.baselineByActivityId.get(id);
-      if (!bl) continue;
-      hasAny = true;
-      if (!minStart || bl.startDate < minStart) minStart = bl.startDate;
-      if (!maxFinish || bl.finishDate > maxFinish) maxFinish = bl.finishDate;
-      plannedSum += bl.plannedCostBase;
-    }
-    return hasAny ? { minStart, maxFinish, plannedSum } : null;
-  };
+  const summaryStart = rollup?.actualStart ?? rollup?.earlyStart ?? null;
+  const summaryFinish = rollup?.actualFinish ?? rollup?.earlyFinish ?? null;
 
   if (colId.startsWith('code:')) {
     return { text: '', tone: 'muted' };
@@ -771,71 +763,101 @@ export function formatWbsCell(
   switch (colId) {
     case 'activityCode':
     case 'wbsCode':
-      return { text: wbs.code, tone: 'neutral' };
+      return { text: codeText, tone: 'neutral' };
     case 'name':
-      return { text: isAr ? wbs.nameAr : wbs.name, tone: 'neutral' };
+      return { text: nameText, tone: 'neutral' };
     case 'calendar':
     case 'priority':
     case 'predecessors':
     case 'successors':
+    case 'floatPath':
       return { text: '', tone: 'muted' };
     case 'duration':
       return { text: fmtDays(rollup?.durationDays ?? 0, ctx.locale), tone: 'neutral' };
     case 'actualDuration': {
-      const dur = rollup?.durationDays ?? 0;
-      const pct = rollup?.durationPercentComplete ?? 0;
-      return { text: fmtDays(Math.round((dur * pct) / 100), ctx.locale), tone: 'neutral' };
+      const ad =
+        rollup?.actualDurationDays !== undefined
+          ? rollup.actualDurationDays
+          : Math.round(((rollup?.durationDays ?? 0) * (rollup?.durationPercentComplete ?? 0)) / 100);
+      return { text: fmtDays(ad, ctx.locale), tone: 'neutral', numericValue: ad };
     }
     case 'remainingDuration': {
-      const dur = rollup?.durationDays ?? 0;
-      const pct = rollup?.durationPercentComplete ?? 0;
-      return { text: fmtDays(Math.max(0, Math.round(dur * (1 - pct / 100))), ctx.locale), tone: 'neutral' };
+      const rd =
+        rollup?.remainingDurationDays !== undefined
+          ? rollup.remainingDurationDays
+          : Math.max(
+              0,
+              Math.round((rollup?.durationDays ?? 0) * (1 - (rollup?.durationPercentComplete ?? 0) / 100)),
+            );
+      return { text: fmtDays(rd, ctx.locale), tone: 'neutral', numericValue: rd };
     }
     case 'durationVariance': {
-      const bl = getBaselineRollup();
       if (!bl || !bl.minStart || !bl.maxFinish || !defaultEng) return { text: '—', tone: 'muted' };
       const blDur = defaultEng.durationFromISODates(bl.minStart, bl.maxFinish);
       const delta = (rollup?.durationDays ?? 0) - blDur;
       return {
         text: fmtSignedDays(delta, ctx.locale),
         tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
+        numericValue: delta,
       };
     }
     case 'start':
-    case 'earlyStart':
-      return { text: rollup?.earlyStart ?? '—', tone: 'neutral' };
+      return { text: fmtDate(summaryStart, 'start'), tone: 'neutral' };
     case 'finish':
+      return { text: fmtDate(summaryFinish, 'finish'), tone: 'neutral' };
+    case 'earlyStart':
+      return { text: fmtDate(rollup?.earlyStart, 'start'), tone: 'neutral' };
     case 'earlyFinish':
-      return { text: rollup?.earlyFinish ?? '—', tone: 'neutral' };
+      return { text: fmtDate(rollup?.earlyFinish, 'finish'), tone: 'neutral' };
     case 'lateStart':
-      return { text: rollup?.lateStart ?? '—', tone: 'muted' };
+      return { text: fmtDate(rollup?.lateStart, 'start'), tone: 'muted' };
     case 'lateFinish':
-      return { text: rollup?.lateFinish ?? '—', tone: 'muted' };
+      return { text: fmtDate(rollup?.lateFinish, 'finish'), tone: 'muted' };
+    case 'actualStart':
+      return {
+        text: fmtDate(rollup?.actualStart, 'start'),
+        tone: rollup?.actualStart ? 'positive' : 'muted',
+      };
+    case 'actualFinish':
+      return {
+        text: fmtDate(rollup?.actualFinish, 'finish'),
+        tone: rollup?.actualFinish ? 'positive' : 'muted',
+      };
     case 'baselineStart':
-      return { text: getBaselineRollup()?.minStart ?? '—', tone: 'muted' };
+      return { text: fmtDate(bl?.minStart, 'start'), tone: 'muted' };
     case 'baselineFinish':
-      return { text: getBaselineRollup()?.maxFinish ?? '—', tone: 'muted' };
+      return { text: fmtDate(bl?.maxFinish, 'finish'), tone: 'muted' };
     case 'startVariance': {
-      const bl = getBaselineRollup();
-      if (!bl?.minStart || !rollup?.earlyStart) return { text: '—', tone: 'muted' };
+      if (!bl?.minStart || !summaryStart) return { text: '—', tone: 'muted' };
       const blE = parseISODate(bl.minStart);
-      const curE = parseISODate(rollup.earlyStart);
+      const curE = parseISODate(summaryStart);
       const delta = defaultEng ? defaultEng.workingDaysDelta(blE, curE) : curE - blE;
       return {
         text: fmtSignedDays(delta, ctx.locale),
         tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
+        numericValue: delta,
       };
     }
     case 'finishVariance': {
-      const bl = getBaselineRollup();
-      if (!bl?.maxFinish || !rollup?.earlyFinish) return { text: '—', tone: 'muted' };
+      if (!bl?.maxFinish || !summaryFinish) return { text: '—', tone: 'muted' };
       const blE = parseISODate(bl.maxFinish);
-      const curE = parseISODate(rollup.earlyFinish);
+      const curE = parseISODate(summaryFinish);
       const delta = defaultEng ? defaultEng.workingDaysDelta(blE, curE) : curE - blE;
       return {
         text: fmtSignedDays(delta, ctx.locale),
         tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
+        numericValue: delta,
       };
+    }
+    case 'status': {
+      const st = rollup?.status ?? 'not_started';
+      if (st === 'completed') {
+        return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
+      }
+      if (st === 'in_progress') {
+        return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
+      }
+      return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
     }
     case 'totalFloat':
       return {
@@ -843,7 +865,10 @@ export function formatWbsCell(
         tone: rollup?.isCritical ? 'critical' : 'muted',
       };
     case 'freeFloat':
-      return { text: '—', tone: 'muted' };
+      return {
+        text: rollup?.freeFloat !== undefined ? String(rollup.freeFloat) : '—',
+        tone: 'muted',
+      };
     case 'critical':
       return {
         text: rollup?.isCritical ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No',
@@ -860,7 +885,6 @@ export function formatWbsCell(
     case 'remainingCost':
       return { text: fmtMoney(rollup?.remainingCostBase ?? 0, ctx.baseCurrency), tone: 'neutral' };
     case 'costVariance': {
-      const bl = getBaselineRollup();
       if (!bl || !rollup) return { text: '—', tone: 'muted' };
       const cv = bl.plannedSum - rollup.plannedCostBase;
       return {
@@ -871,4 +895,61 @@ export function formatWbsCell(
     default:
       return { text: '—', tone: 'muted' };
   }
+}
+
+/**
+ * Pure cell value formatter for a WBS rollup row.
+ */
+export function formatWbsCell(
+  colId: WbsColumnId,
+  wbs: WBSNode,
+  rollup: WBSRollup | undefined,
+  ctx: ColumnFormatContext,
+): FormattedColumnCell {
+  const isAr = ctx.locale === 'ar';
+  let bl: { minStart?: string | null; maxFinish?: string | null; plannedSum: number } | null = null;
+  if (
+    colId === 'baselineStart' ||
+    colId === 'baselineFinish' ||
+    colId === 'startVariance' ||
+    colId === 'finishVariance' ||
+    colId === 'durationVariance' ||
+    colId === 'costVariance'
+  ) {
+    const descIds = collectDescendantActivityIds(wbs.id, ctx);
+    let minStart: string | undefined;
+    let maxFinish: string | undefined;
+    let plannedSum = 0;
+    let hasAny = false;
+    for (const id of descIds) {
+      const b = ctx.baselineByActivityId.get(id);
+      if (!b) continue;
+      hasAny = true;
+      if (!minStart || b.startDate < minStart) minStart = b.startDate;
+      if (!maxFinish || b.finishDate > maxFinish) maxFinish = b.finishDate;
+      plannedSum += b.plannedCostBase;
+    }
+    bl = hasAny ? { minStart, maxFinish, plannedSum } : null;
+  }
+  return formatSummaryRollupCell(colId, wbs.code, isAr ? wbs.nameAr : wbs.name, rollup, bl, ctx);
+}
+
+/**
+ * Pure cell value formatter for a custom Activity-Code / Group summary row.
+ */
+export function formatGroupCell(
+  colId: WbsColumnId,
+  label: string,
+  rollup: WBSRollup,
+  ctx: ColumnFormatContext,
+): FormattedColumnCell {
+  const bl =
+    rollup.baselineStart || rollup.baselineFinish
+      ? {
+          minStart: rollup.baselineStart ?? null,
+          maxFinish: rollup.baselineFinish ?? null,
+          plannedSum: rollup.baselineCostBase ?? 0,
+        }
+      : null;
+  return formatSummaryRollupCell(colId, '', label, rollup, bl, ctx);
 }

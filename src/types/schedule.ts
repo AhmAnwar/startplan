@@ -43,8 +43,18 @@ export interface WBSRollup {
   actualCostBase: number;
   remainingCostBase: number;
   totalFloat: number;
+  freeFloat?: number;
   isCritical: boolean;
   activityCount: number;
+  // Extended Primavera P6 summary rollup fields
+  actualStart?: ISODateString | null;
+  actualFinish?: ISODateString | null;
+  status?: 'not_started' | 'in_progress' | 'completed';
+  actualDurationDays?: number;
+  remainingDurationDays?: number;
+  baselineStart?: ISODateString | null;
+  baselineFinish?: ISODateString | null;
+  baselineCostBase?: number;
 }
 
 export interface ScheduledDependency {

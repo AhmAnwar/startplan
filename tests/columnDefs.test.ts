@@ -116,5 +116,21 @@ describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts)', () => {
       rootWbs.nameAr,
     );
     expect(getDefaultColumnConfig().filter((c) => c.visible).map((c) => c.id)).toContain('name');
+
+    // Verify full P6 WBS rollup formatting (AS, AF, BL START/FIN, VAR S/F, status)
+    const wbs2 = nextBundle.wbsNodes.find((w) => w.id === 'wbs-2')!;
+    const wbs2Roll = schedAfter.wbsRollups['wbs-2']!;
+    expect(formatWbsCell('actualStart', wbs2, wbs2Roll, ctxEn).text).toBe(wbs2Roll.actualStart);
+    expect(formatWbsCell('actualFinish', wbs2, wbs2Roll, ctxEn).text).toBe(wbs2Roll.actualFinish);
+    expect(formatWbsCell('status', wbs2, wbs2Roll, ctxEn).text).toBe('Completed');
+
+    const wbs3 = nextBundle.wbsNodes.find((w) => w.id === 'wbs-3')!;
+    const wbs3Roll = schedAfter.wbsRollups['wbs-3']!;
+    expect(formatWbsCell('actualStart', wbs3, wbs3Roll, ctxEn).text).toBe(wbs3Roll.actualStart);
+    expect(formatWbsCell('actualFinish', wbs3, wbs3Roll, ctxEn).text).toBe('—'); // incomplete WBS has no AF
+    expect(formatWbsCell('status', wbs3, wbs3Roll, ctxEn).text).toBe('In Progress');
+    expect(formatWbsCell('baselineStart', wbs3, wbs3Roll, ctxEn).text).not.toBe('—');
+    expect(formatWbsCell('baselineFinish', wbs3, wbs3Roll, ctxEn).text).not.toBe('—');
+    expect(formatWbsCell('finishVariance', wbs3, wbs3Roll, ctxEn).numericValue).toBeGreaterThan(0);
   });
 });

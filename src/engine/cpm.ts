@@ -817,7 +817,12 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     let totalPhysCostWeight = 0;
     let weightedPhysCostPct = 0;
     let weightedPhysDurPct = 0;
-    let anyCritical = false;
+    let anyIncompleteCritical = false;
+    let minActualStart: string | null = null;
+    let maxActualFinish: string | null = null;
+    let allCompleted = descendants.length > 0;
+    let anyStarted = false;
+    let minFF = Infinity;
 
     for (const act of descendants) {
       const s = scheduledActivities[act.id]!;
@@ -829,7 +834,21 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       plannedCostBase += s.plannedCostBase;
       actualCostBase += s.actualCostBase;
       remainingCostBase += s.remainingCostBase;
-      if (s.isCritical) anyCritical = true;
+      if (!act.actualFinish && s.isCritical) anyIncompleteCritical = true;
+      if (s.freeFloat < minFF) minFF = s.freeFloat;
+
+      if (act.actualStart) {
+        anyStarted = true;
+        if (!minActualStart || act.actualStart < minActualStart) minActualStart = act.actualStart;
+      } else if (act.physicalPercentComplete > 0 || act.durationPercentComplete > 0) {
+        anyStarted = true;
+      }
+      if (act.actualFinish) {
+        anyStarted = true;
+        if (!maxActualFinish || act.actualFinish > maxActualFinish) maxActualFinish = act.actualFinish;
+      } else {
+        allCompleted = false;
+      }
 
       const dur = act.nodeType === 'milestone' ? 0 : Math.max(0, act.durationDays);
       if (dur > 0) {
@@ -843,8 +862,29 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       }
     }
 
+    const rolledActualFinish = allCompleted ? maxActualFinish : null;
+    const rolledStatus: 'not_started' | 'in_progress' | 'completed' = allCompleted
+      ? 'completed'
+      : anyStarted
+        ? 'in_progress'
+        : 'not_started';
+
     const durDays = projectCal.workingDaysDelta(minES, maxEF);
     const totalFloat = projectCal.workingDaysDelta(maxEF, maxLF);
+    const actualDurationDays = minActualStart
+      ? Math.max(
+          0,
+          projectCal.durationFromISODates(
+            minActualStart,
+            rolledActualFinish ?? project.dataDate,
+          ),
+        )
+      : 0;
+    const remStartEpoch = Math.max(minES, projectCal.snapForward(ddEpoch + 1));
+    const remainingDurationDays = allCompleted
+      ? 0
+      : Math.max(0, projectCal.workingDaysDelta(remStartEpoch, maxEF));
+
     const durationPercentComplete =
       totalDurWeight > 0 ? weightedDurPct / totalDurWeight : 0;
     const physicalPercentComplete =
@@ -875,8 +915,14 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       actualCostBase,
       remainingCostBase,
       totalFloat,
-      isCritical: anyCritical,
+      freeFloat: Number.isFinite(minFF) ? minFF : 0,
+      isCritical: anyIncompleteCritical,
       activityCount: descendants.length,
+      actualStart: minActualStart,
+      actualFinish: rolledActualFinish,
+      status: rolledStatus,
+      actualDurationDays,
+      remainingDurationDays,
     };
   }
 

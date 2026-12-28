@@ -13,6 +13,7 @@ import {
 import {
   buildColumnFormatContext,
   formatActivityCell,
+  formatGroupCell,
   formatWbsCell,
   getColumnDef,
   getVisibleColumns,
@@ -340,33 +341,26 @@ export function WbsGrid({
                       );
                     }
 
-                    const valText =
-                      col.id === 'duration'
-                        ? `${r.durationDays}${isAr ? 'ي' : 'd'}`
-                        : col.id === 'start' || col.id === 'earlyStart'
-                          ? r.earlyStart || '—'
-                          : col.id === 'finish' || col.id === 'earlyFinish'
-                            ? r.earlyFinish || '—'
-                            : col.id === 'totalFloat'
-                              ? String(r.totalFloat)
-                              : col.id === 'physicalPercent'
-                                ? `${Math.round(r.physicalPercentComplete)}%`
-                                : col.id === 'budgetedCost'
-                                  ? `${Math.round(r.plannedCostBase).toLocaleString('en-US')} ${project?.baseCurrency ?? 'USD'}`
-                                  : col.id === 'actualCost'
-                                    ? `${Math.round(r.actualCostBase).toLocaleString('en-US')} ${project?.baseCurrency ?? 'USD'}`
-                                    : '';
+                    const cell = formatGroupCell(
+                      col.id,
+                      isAr ? row.labelAr : row.label,
+                      r,
+                      fmtCtx,
+                    );
 
                     return (
                       <div
                         key={col.id}
                         style={{ width: col.width }}
-                        title={valText || undefined}
+                        title={cell.text || undefined}
                         className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
                           def.align,
-                        )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} text-text-secondary`}
+                        )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${toneClass(
+                          cell.tone,
+                          def.isVariance,
+                        )}`}
                       >
-                        <span className="truncate">{valText}</span>
+                        <span className="truncate">{cell.text}</span>
                       </div>
                     );
                   })}

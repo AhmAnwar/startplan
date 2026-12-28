@@ -11,6 +11,7 @@ import { CalendarEngine } from '@/engine/calendar';
 import {
   buildColumnFormatContext,
   formatActivityCell,
+  formatGroupCell,
   formatWbsCell,
   type CellTone,
   type WbsColumnId,
@@ -721,23 +722,12 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
             row.kind === 'wbs'
               ? formatWbsCell(colId, row.wbs, row.rollup, fmtCtx)
               : row.kind === 'group'
-                ? {
-                    text:
-                      colId === 'name'
-                        ? `${isAr ? row.labelAr : row.label} (${row.activityCount})`
-                        : colId === 'duration'
-                          ? `${row.rollup.durationDays}${isAr ? 'ي' : 'd'}`
-                          : colId === 'start' || colId === 'earlyStart'
-                            ? row.rollup.earlyStart
-                            : colId === 'finish' || colId === 'earlyFinish'
-                              ? row.rollup.earlyFinish
-                              : colId === 'physicalPercent'
-                                ? `${Math.round(row.rollup.physicalPercentComplete)}%`
-                                : colId === 'totalFloat'
-                                  ? String(row.rollup.totalFloat)
-                                  : '',
-                    tone: 'neutral' as CellTone,
-                  }
+                ? formatGroupCell(
+                    colId,
+                    `${isAr ? row.labelAr : row.label} (${row.activityCount})`,
+                    row.rollup,
+                    fmtCtx,
+                  )
                 : formatActivityCell(colId, row.activity, row.scheduled, fmtCtx);
 
           if (preset.showGridLines) {

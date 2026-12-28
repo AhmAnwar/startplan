@@ -575,4 +575,55 @@ describe('CPM Engine — P6 Reschedule (F9) Data Date, Remaining Duration & Comp
     expect(after.projectFinish > before.projectFinish).toBe(true);
     expect(after.projectFinish).toBe('2026-02-01');
   });
+
+  it('rolls up WBS actualStart, actualFinish (all-completed rule), status, AD, RD, and incomplete critical flag', () => {
+    const wbsNodes: WBSNode[] = [
+      { id: 'w-done', projectId: 'p1', parentId: null, code: '1', name: 'Done Phase', nameAr: 'مرحلة مكتملة', sortOrder: 10, isCollapsed: false },
+      { id: 'w-ip', projectId: 'p1', parentId: null, code: '2', name: 'Active Phase', nameAr: 'مرحلة جارية', sortOrder: 20, isCollapsed: false },
+      { id: 'w-ns', projectId: 'p1', parentId: null, code: '3', name: 'Future Phase', nameAr: 'مرحلة قادمة', sortOrder: 30, isCollapsed: false },
+    ];
+    const activities: Activity[] = [
+      act('d1', 3, { wbsId: 'w-done', sortOrder: 1, actualStart: '2026-01-04', actualFinish: '2026-01-06', durationPercentComplete: 100, physicalPercentComplete: 100 }),
+      act('d2', 2, { wbsId: 'w-done', sortOrder: 2, actualStart: '2026-01-07', actualFinish: '2026-01-08', durationPercentComplete: 100, physicalPercentComplete: 100 }),
+      act('i1', 4, { wbsId: 'w-ip', sortOrder: 3, actualStart: '2026-01-04', actualFinish: '2026-01-07', durationPercentComplete: 100, physicalPercentComplete: 100 }),
+      act('i2', 6, { wbsId: 'w-ip', sortOrder: 4 }), // incomplete!
+      act('n1', 5, { wbsId: 'w-ns', sortOrder: 5 }),
+    ];
+    const res = computeSchedule({
+      project: { ...BASE_PROJECT, startDate: '2026-01-04', dataDate: '2026-01-08' },
+      calendars: [MENA_CAL],
+      wbsNodes,
+      activities,
+      dependencies: [
+        dep('l1', 'd1', 'd2', 'FS', 0),
+        dep('l2', 'i1', 'i2', 'FS', 0),
+      ],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Fully completed WBS: earliest AS, latest AF, status completed, RD=0, critical=false
+    const rDone = res.wbsRollups['w-done']!;
+    expect(rDone.actualStart).toBe('2026-01-04');
+    expect(rDone.actualFinish).toBe('2026-01-08');
+    expect(rDone.status).toBe('completed');
+    expect(rDone.remainingDurationDays).toBe(0);
+    expect(rDone.isCritical).toBe(false);
+
+    // Mixed WBS (1 done, 1 incomplete): earliest AS, AF MUST be null, status in_progress, RD > 0
+    const rIp = res.wbsRollups['w-ip']!;
+    expect(rIp.actualStart).toBe('2026-01-04');
+    expect(rIp.actualFinish).toBeNull();
+    expect(rIp.status).toBe('in_progress');
+    expect(rIp.remainingDurationDays).toBeGreaterThan(0);
+
+    // Unstarted WBS: AS/AF null, status not_started
+    const rNs = res.wbsRollups['w-ns']!;
+    expect(rNs.actualStart).toBeNull();
+    expect(rNs.actualFinish).toBeNull();
+    expect(rNs.status).toBe('not_started');
+  });
 });
