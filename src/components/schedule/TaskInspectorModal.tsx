@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, ListChecks, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowDown, ArrowUp, ListChecks, Plus, Trash2, X, Zap } from 'lucide-react';
 import {
   applyStepTemplateToActivity,
   computePhysicalPercentFromSteps,
@@ -47,9 +47,23 @@ export function TaskInspectorModal() {
   const [newPredId, setNewPredId] = useState('');
   const [newType, setNewType] = useState<DependencyType>('FS');
   const [newLag, setNewLag] = useState(0);
+  const [newSuccId, setNewSuccId] = useState('');
+  const [newSuccType, setNewSuccType] = useState<DependencyType>('FS');
+  const [newSuccLag, setNewSuccLag] = useState(0);
   const [cycleError, setCycleError] = useState<string | null>(null);
+  const [succCycleError, setSuccCycleError] = useState<string | null>(null);
   const [actualDateError, setActualDateError] = useState<string | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(STEP_TEMPLATES[0]!.id);
+
+  useEffect(() => {
+    setCycleError(null);
+    setSuccCycleError(null);
+    setActualDateError(null);
+    setNewPredId('');
+    setNewSuccId('');
+    setNewLag(0);
+    setNewSuccLag(0);
+  }, [inspectorActivityId]);
 
   const stepsForActivity = useMemo(
     () =>
@@ -235,13 +249,91 @@ export function TaskInspectorModal() {
     showToast(isAr ? 'تمت إضافة العلاقة وإعادة حساب CPM' : 'Relationship added & CPM recalculated', 'success');
   };
 
+  const handleAddSuccessor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSuccId) return;
+    setSuccCycleError(null);
+    const res = await addDependency(activity.id, newSuccId, newSuccType, newSuccLag);
+    if (!res.ok) {
+      setSuccCycleError(res.error.message);
+      return;
+    }
+    setNewSuccId('');
+    setNewSuccLag(0);
+    showToast(isAr ? 'تمت إضافة العلاقة وإعادة حساب CPM' : 'Relationship added & CPM recalculated', 'success');
+  };
+
+  const getTaskStatus = (a: typeof activity | undefined): 'completed' | 'in_progress' | 'not_started' => {
+    if (!a) return 'not_started';
+    if (a.actualFinish || a.physicalPercentComplete >= 100) return 'completed';
+    if (a.actualStart || a.physicalPercentComplete > 0) return 'in_progress';
+    return 'not_started';
+  };
+
+  const renderStatusBadge = (a: typeof activity | undefined) => {
+    const st = getTaskStatus(a);
+    if (st === 'completed') {
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+          {t.actuals.completed}
+        </span>
+      );
+    }
+    if (st === 'in_progress') {
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 bg-blue-500/15 text-blue-700 dark:text-blue-400">
+          {t.actuals.inProgress}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 bg-slate-500/15 text-slate-600 dark:text-slate-300">
+        {t.actuals.notStarted}
+      </span>
+    );
+  };
+
+  const isDepDriving = (depId: string): boolean => {
+    if (!schedule?.ok) return false;
+    return (
+      schedule.drivingDependencyIds.has(depId) ||
+      Boolean(schedule.dependencies[depId]?.isDriving)
+    );
+  };
+
+  const renderDrivingBadge = (depId: string) => {
+    const driving = isDepDriving(depId);
+    if (driving) {
+      return (
+        <span
+          data-testid={`driving-badge-${depId}`}
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 bg-purple-600/15 text-purple-700 dark:text-purple-300 border border-purple-500/35"
+        >
+          <Zap className="h-2.5 w-2.5 fill-current" />
+          <span>{t.logic.driving}</span>
+        </span>
+      );
+    }
+    return (
+      <span
+        data-testid={`nondriving-badge-${depId}`}
+        className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap shrink-0 text-text-muted/80 bg-app-surface-alt border border-app-border"
+      >
+        {t.logic.nonDriving}
+      </span>
+    );
+  };
+
+  const predDrivingCount = predecessors.filter((d) => isDepDriving(d.id)).length;
+  const succDrivingCount = successors.filter((d) => isDepDriving(d.id)).length;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
       onClick={() => setInspectorActivityId(null)}
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl border border-app-border-strong bg-app-surface shadow-2xl overflow-hidden"
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl border border-app-border-strong bg-app-surface shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         data-testid="task-inspector-modal"
       >
@@ -829,10 +921,15 @@ export function TaskInspectorModal() {
           })()}
 
           {/* Predecessors Editor */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
-              {isAr ? 'الأنشطة السابقة (Predecessors)' : 'Predecessors'}
-            </h3>
+          <div className="space-y-2.5" data-testid="inspector-predecessors-section">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
+                <span>{isAr ? 'الأنشطة السابقة (Predecessors)' : 'Predecessors'}</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-app-surface-alt border border-app-border font-mono text-[10px] normal-case text-text-secondary">
+                  {predecessors.length} · {predDrivingCount} {t.logic.driving}
+                </span>
+              </h3>
+            </div>
 
             {cycleError && (
               <div
@@ -856,17 +953,27 @@ export function TaskInspectorModal() {
                   return (
                     <div
                       key={d.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs bg-app-surface"
+                      data-testid={`pred-row-${pred?.activityCode ?? d.predecessorId}`}
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 text-xs bg-app-surface hover:bg-app-surface-alt/50 transition-colors"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono font-bold text-brand">
+                      <button
+                        type="button"
+                        data-testid={`jump-pred-${pred?.activityCode ?? d.predecessorId}`}
+                        title={t.logic.openActivity}
+                        onClick={() => pred && setInspectorActivityId(pred.id)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-start group cursor-pointer"
+                      >
+                        <span className="font-mono font-bold text-brand group-hover:underline shrink-0">
                           {pred?.activityCode ?? d.predecessorId}
                         </span>
-                        <span className="truncate text-text-secondary">
+                        <span className="truncate text-text-secondary group-hover:text-text-primary group-hover:underline">
                           {pred ? (isAr ? pred.nameAr : pred.name) : ''}
                         </span>
-                      </div>
+                      </button>
+
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {renderStatusBadge(pred)}
+                        {renderDrivingBadge(d.id)}
                         <select
                           value={d.type}
                           onChange={(e) =>
@@ -890,7 +997,7 @@ export function TaskInspectorModal() {
                             })
                           }
                           title={isAr ? 'تأخير (+) / تقديم (-)' : 'Lag (+) / Lead (-)'}
-                          className="w-14 h-7 px-1.5 text-center rounded border border-app-border bg-app-surface-alt font-mono text-[11px]"
+                          className="w-12 h-7 px-1 text-center rounded border border-app-border bg-app-surface-alt font-mono text-[11px]"
                         />
                         <button
                           type="button"
@@ -947,6 +1054,148 @@ export function TaskInspectorModal() {
               <button
                 type="submit"
                 data-testid="add-pred-btn"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{isAr ? 'ربط' : 'Link'}</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Successors Editor (matching P6 Status + Driving + Click-to-Navigate) */}
+          <div className="space-y-2.5 pt-2 border-t border-app-border" data-testid="inspector-successors-section">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
+                <span>{isAr ? 'الأنشطة اللاحقة (Successors)' : 'Successors'}</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-app-surface-alt border border-app-border font-mono text-[10px] normal-case text-text-secondary">
+                  {successors.length} · {succDrivingCount} {t.logic.driving}
+                </span>
+              </h3>
+            </div>
+
+            {succCycleError && (
+              <div
+                role="alert"
+                data-testid="succ-cycle-error-banner"
+                className="flex items-start gap-2 p-2.5 rounded-lg border border-critical/40 bg-critical-soft text-critical text-xs font-medium"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{succCycleError}</span>
+              </div>
+            )}
+
+            <div className="rounded-lg border border-app-border divide-y divide-app-border overflow-hidden">
+              {successors.length === 0 ? (
+                <div className="p-3 text-center text-xs text-text-muted">
+                  {isAr ? 'لا توجد علاقات لاحقة' : 'No successors linked'}
+                </div>
+              ) : (
+                successors.map((d) => {
+                  const succ = actMap.get(d.successorId);
+                  return (
+                    <div
+                      key={d.id}
+                      data-testid={`succ-row-${succ?.activityCode ?? d.successorId}`}
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 text-xs bg-app-surface hover:bg-app-surface-alt/50 transition-colors"
+                    >
+                      <button
+                        type="button"
+                        data-testid={`jump-succ-${succ?.activityCode ?? d.successorId}`}
+                        title={t.logic.openActivity}
+                        onClick={() => succ && setInspectorActivityId(succ.id)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-start group cursor-pointer"
+                      >
+                        <span className="font-mono font-bold text-brand group-hover:underline shrink-0">
+                          {succ?.activityCode ?? d.successorId}
+                        </span>
+                        <span className="truncate text-text-secondary group-hover:text-text-primary group-hover:underline">
+                          {succ ? (isAr ? succ.nameAr : succ.name) : ''}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {renderStatusBadge(succ)}
+                        {renderDrivingBadge(d.id)}
+                        <select
+                          value={d.type}
+                          onChange={(e) =>
+                            void updateDependency(d.id, {
+                              type: e.target.value as DependencyType,
+                            })
+                          }
+                          className="h-7 px-1.5 rounded border border-app-border bg-app-surface-alt font-mono text-[11px]"
+                        >
+                          <option value="FS">FS</option>
+                          <option value="SS">SS</option>
+                          <option value="FF">FF</option>
+                          <option value="SF">SF</option>
+                        </select>
+                        <input
+                          type="number"
+                          value={d.lagDays}
+                          onChange={(e) =>
+                            void updateDependency(d.id, {
+                              lagDays: Number(e.target.value) || 0,
+                            })
+                          }
+                          title={isAr ? 'تأخير (+) / تقديم (-)' : 'Lag (+) / Lead (-)'}
+                          className="w-12 h-7 px-1 text-center rounded border border-app-border bg-app-surface-alt font-mono text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void deleteDependency(d.id)}
+                          className="p-1 text-text-muted hover:text-critical cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form onSubmit={handleAddSuccessor} className="flex flex-wrap gap-2 items-center">
+              <select
+                required
+                data-testid="add-succ-select"
+                value={newSuccId}
+                onChange={(e) => {
+                  setNewSuccId(e.target.value);
+                  setSuccCycleError(null);
+                }}
+                className="flex-1 min-w-[180px] h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
+              >
+                <option value="">
+                  {isAr ? 'اختر نشاطًا لاحقًا...' : 'Select successor...'}
+                </option>
+                {availablePreds.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.activityCode} — {isAr ? a.nameAr : a.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={newSuccType}
+                onChange={(e) => setNewSuccType(e.target.value as DependencyType)}
+                className="h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs"
+              >
+                <option value="FS">FS</option>
+                <option value="SS">SS</option>
+                <option value="FF">FF</option>
+                <option value="SF">SF</option>
+              </select>
+              <input
+                type="number"
+                value={newSuccLag}
+                onChange={(e) => setNewSuccLag(Number(e.target.value) || 0)}
+                placeholder="Lag"
+                title={isAr ? 'أيام عمل (موجب تأخير / سالب تقديم)' : 'Working days (+ lag / - lead)'}
+                className="w-16 h-8 px-2 text-center rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs"
+              />
+              <button
+                type="submit"
+                data-testid="add-succ-btn"
                 className="inline-flex items-center gap-1 h-8 px-3 rounded bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1037,34 +1286,6 @@ export function TaskInspectorModal() {
               </div>
             );
           })()}
-
-          {/* Successors Read-Only Summary */}
-          {successors.length > 0 && (
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
-                {isAr ? 'الأنشطة اللاحقة (Successors)' : 'Successors'}
-              </h3>
-              <div className="flex flex-wrap gap-1.5">
-                {successors.map((d) => {
-                  const succ = actMap.get(d.successorId);
-                  return (
-                    <span
-                      key={d.id}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-app-surface-alt border border-app-border text-[11px] font-mono"
-                    >
-                      <span className="font-bold text-text-primary">
-                        {succ?.activityCode ?? d.successorId}
-                      </span>
-                      <span className="text-text-muted">
-                        ({d.type}
-                        {d.lagDays !== 0 ? (d.lagDays > 0 ? `+${d.lagDays}` : d.lagDays) : ''})
-                      </span>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          )}
             </>
           )}
         </div>

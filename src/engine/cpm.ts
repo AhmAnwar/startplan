@@ -228,6 +228,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       activities: {},
       wbsRollups: emptyRollups,
       dependencies: {},
+      drivingDependencyIds: new Set(),
       criticalActivityIds: [],
       topologicalOrder: [],
     };
@@ -531,6 +532,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
 
   // 5. Total Float, Free Float, Driving Links & Display Dates for Core (Non-LOE) Activities
   const scheduledDependencies: Record<string, ScheduledDependency> = {};
+  const drivingDependencyIds = new Set<string>();
   const scheduledActivities: Record<string, ScheduledActivity> = {};
   const criticalActivityIds: string[] = [];
 
@@ -580,11 +582,31 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
           }
         }
 
+        const vCompleted = Boolean(v.actualFinish);
+        const vInProgress = Boolean(v.actualStart) && !vCompleted;
+        const uSatisfied =
+          edge.type === 'FS' || edge.type === 'FF'
+            ? Boolean(act.actualFinish)
+            : Boolean(act.actualStart);
+
+        let isDriving = false;
+        if (vCompleted) {
+          isDriving = false;
+        } else if (logicMode === 'progress_override' && vInProgress) {
+          isDriving = false;
+        } else if (vInProgress && uSatisfied && !waitingOnPredMap.get(v.id)) {
+          // Completed predecessor no longer actively drives remaining work of an in-progress successor
+          isDriving = false;
+        } else {
+          isDriving = slack <= 0;
+        }
+
         scheduledDependencies[edge.id] = {
           dependencyId: edge.id,
           slackDays: slack,
-          isDriving: slack <= 0,
+          isDriving,
         };
+        if (isDriving) drivingDependencyIds.add(edge.id);
         if (slack < freeFloat) freeFloat = slack;
       }
       if (!Number.isFinite(freeFloat)) freeFloat = 0;
@@ -884,6 +906,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     activities: scheduledActivities,
     wbsRollups,
     dependencies: scheduledDependencies,
+    drivingDependencyIds,
     criticalActivityIds,
     topologicalOrder: topoOrder,
   };

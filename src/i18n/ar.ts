@@ -88,7 +88,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 2.9',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 2.9.1',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {
@@ -198,5 +198,10 @@ export const ar = {
     viewTable: 'الجدول',
     viewGantt: 'جانت',
     hideEmptyWbs: 'إخفاء WBS الفارغة',
+  },
+  logic: {
+    driving: 'قائد',
+    nonDriving: 'غير قائد',
+    openActivity: 'فتح النشاط',
   },
 } as const;

@@ -69,6 +69,7 @@ export interface ScheduleResult {
   activities: Record<string, ScheduledActivity>;
   wbsRollups: Record<string, WBSRollup>;
   dependencies: Record<string, ScheduledDependency>;
+  drivingDependencyIds: Set<string>;
   criticalActivityIds: string[];
   topologicalOrder: string[];
 }

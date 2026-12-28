@@ -441,3 +441,76 @@ describe('CPM Engine — WBS Multi-Level Rollup & Seed Project', () => {
     expect(totalCost).toBeGreaterThan(500_000);
   });
 });
+
+describe('CPM Engine — Driving vs Non-Driving Relationship Detection', () => {
+  it('flags tight FS/SS links as driving and loose FS/FF links as non-driving with drivingDependencyIds synced', () => {
+    const res = computeSchedule({
+      project: BASE_PROJECT,
+      calendars: [MENA_CAL],
+      wbsNodes: [],
+      activities: [
+        act('a', 6, { sortOrder: 1 }), // Sun 4..Sun 11 (ES=Jan4, EF=Jan12)
+        act('b', 3, { sortOrder: 2 }), // Sun 4..Tue 6 (ES=Jan4, EF=Jan7)
+        act('c', 4, { sortOrder: 3 }), // Driven by A->C (SS+3 -> Jan7) and A->C (FF+0 -> EF Jan12 => ES Jan6), so SS+3 wins!
+        act('d', 2, { sortOrder: 4 }), // Driven tightly by C->D (FS+0), loosely by B->D (FS+0)
+      ],
+      dependencies: [
+        dep('a-c-ss', 'a', 'c', 'SS', 3),
+        dep('a-c-ff', 'a', 'c', 'FF', 0),
+        dep('c-d-fs', 'c', 'd', 'FS', 0),
+        dep('b-d-fs', 'b', 'd', 'FS', 0),
+      ],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // A -> C: SS+3 drives C's ES; FF+0 has slack because C finishes 1d after A
+    expect(res.dependencies['a-c-ss']?.isDriving).toBe(true);
+    expect(res.drivingDependencyIds.has('a-c-ss')).toBe(true);
+    expect(res.dependencies['a-c-ff']?.isDriving).toBe(false);
+    expect(res.drivingDependencyIds.has('a-c-ff')).toBe(false);
+
+    // C -> D drives D; B -> D has positive slack (non-driving)
+    expect(res.dependencies['c-d-fs']?.isDriving).toBe(true);
+    expect(res.drivingDependencyIds.has('c-d-fs')).toBe(true);
+    expect(res.dependencies['b-d-fs']?.isDriving).toBe(false);
+    expect(res.drivingDependencyIds.has('b-d-fs')).toBe(false);
+  });
+
+  it('clears isDriving for completed successors and bypassed links under progress_override', () => {
+    const projectOverride = {
+      ...BASE_PROJECT,
+      dataDate: '2026-01-11',
+      scheduleLogicMode: 'progress_override' as const,
+    };
+
+    const res = computeSchedule({
+      project: projectOverride,
+      calendars: [MENA_CAL],
+      wbsNodes: [],
+      activities: [
+        act('p1', 10, { sortOrder: 1 }), // unfinished
+        act('s-inprog', 4, { sortOrder: 2, actualStart: '2026-01-06', remainingDurationDays: 2, durationPercentComplete: 50 }),
+        act('s-done', 3, { sortOrder: 3, actualStart: '2026-01-04', actualFinish: '2026-01-06', durationPercentComplete: 100, physicalPercentComplete: 100 }),
+      ],
+      dependencies: [
+        dep('d-inprog', 'p1', 's-inprog', 'FS', 0),
+        dep('d-done', 'p1', 's-done', 'FS', 0),
+      ],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // Progress Override bypasses p1 -> s-inprog; s-done is completed
+    expect(res.dependencies['d-inprog']?.isDriving).toBe(false);
+    expect(res.drivingDependencyIds.has('d-inprog')).toBe(false);
+    expect(res.dependencies['d-done']?.isDriving).toBe(false);
+    expect(res.drivingDependencyIds.has('d-done')).toBe(false);
+  });
+});
