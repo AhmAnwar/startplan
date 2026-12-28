@@ -1,5 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, GitFork, ListChecks, Plus, Trash2, X, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  GitFork,
+  ListChecks,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import { RelationshipColumnsPopover } from './RelationshipColumnsPopover';
 import {
   RELATIONSHIP_COLUMN_MAP,
@@ -29,6 +43,8 @@ export function TaskInspectorModal() {
     locale,
     inspectorActivityId,
     setInspectorActivityId,
+    inspectorTab: tab,
+    setInspectorTab: setTab,
     timeDisplayMode,
     relationshipColumns,
     setRelationshipColumns,
@@ -61,7 +77,6 @@ export function TaskInspectorModal() {
   } = useProjectStore();
   const isAr = locale === 'ar';
 
-  const [tab, setTab] = useState<'details' | 'relationships' | 'steps'>('details');
   const [newPredId, setNewPredId] = useState('');
   const [newType, setNewType] = useState<DependencyType>('FS');
   const [newLag, setNewLag] = useState(0);
@@ -571,54 +586,37 @@ export function TaskInspectorModal() {
           </button>
         </div>
 
-        {/* Sub-Tabs */}
-        <div className="px-5 flex items-center gap-2 border-b border-app-border bg-app-surface text-xs overflow-x-auto">
-          <button
-            type="button"
-            data-testid="inspector-tab-details"
-            onClick={() => setTab('details')}
-            className={`px-3 py-2 font-semibold border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
-              tab === 'details'
-                ? 'border-brand text-brand'
-                : 'border-transparent text-text-muted hover:text-text-primary'
-            }`}
-          >
-            {t.logic.tabDetails}
-          </button>
-          <button
-            type="button"
-            data-testid="inspector-tab-relationships"
-            onClick={() => setTab('relationships')}
-            className={`px-3 py-2 font-semibold border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              tab === 'relationships'
-                ? 'border-brand text-brand'
-                : 'border-transparent text-text-muted hover:text-text-primary'
-            }`}
-          >
-            <GitFork className="h-3.5 w-3.5" />
-            <span>{t.logic.tabRelationships}</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-brand/15 text-brand text-[10px] font-mono">
-              {predecessors.length + successors.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="inspector-tab-steps"
-            onClick={() => setTab('steps')}
-            className={`px-3 py-2 font-semibold border-b-2 cursor-pointer inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              tab === 'steps'
-                ? 'border-brand text-brand'
-                : 'border-transparent text-text-muted hover:text-text-primary'
-            }`}
-          >
-            <ListChecks className="h-3.5 w-3.5" />
-            <span>{t.steps.tabLabel}</span>
-            {stepsForActivity.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-brand/15 text-brand text-[10px] font-mono">
-                {stepsForActivity.length}
-              </span>
-            )}
-          </button>
+        {/* Elevated Segmented Tabs */}
+        <div className="px-5 py-2.5 border-b border-app-border bg-app-surface overflow-x-auto">
+          <SegmentedTabs
+            value={tab}
+            onChange={setTab}
+            ariaLabel={isAr ? 'أقسام تفاصيل النشاط' : 'Task inspector sections'}
+            items={[
+              {
+                id: 'details',
+                label: t.logic.tabDetails,
+                icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+                testId: 'inspector-tab-details',
+              },
+              {
+                id: 'relationships',
+                label: t.logic.tabRelationships,
+                icon: <GitFork className="h-3.5 w-3.5" />,
+                badge: predecessors.length + successors.length,
+                badgeTone: 'brand',
+                testId: 'inspector-tab-relationships',
+              },
+              {
+                id: 'steps',
+                label: t.steps.tabLabel,
+                icon: <ListChecks className="h-3.5 w-3.5" />,
+                badge: stepsForActivity.length > 0 ? stepsForActivity.length : undefined,
+                badgeTone: 'brand',
+                testId: 'inspector-tab-steps',
+              },
+            ]}
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -1312,6 +1310,27 @@ export function TaskInspectorModal() {
               </div>
             );
           })()}
+
+          {/* Quick-Jump Bar to Relationships Tab */}
+          <button
+            type="button"
+            data-testid="details-quick-jump-relationships"
+            onClick={() => setTab('relationships')}
+            className="w-full px-3.5 py-2.5 rounded-lg border border-app-border bg-app-surface-alt/70 hover:border-brand hover:bg-brand-soft/40 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors group"
+          >
+            <span className="flex items-center gap-2 text-text-secondary font-medium min-w-0">
+              <GitFork className="h-3.5 w-3.5 text-brand shrink-0" />
+              <span className="truncate">
+                {isAr
+                  ? `العلاقات: ${predecessors.length} سابق · ${successors.length} لاحق`
+                  : `Relationships: ${predecessors.length} Predecessors · ${successors.length} Successors`}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 font-semibold text-brand group-hover:underline shrink-0 whitespace-nowrap">
+              <span>{isAr ? 'عرض وتعديل' : 'View / Edit'}</span>
+              {isAr ? <ArrowLeft className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+            </span>
+          </button>
 
           {/* P6 Activity Codes Assignment */}
           {activityCodeTypes.length > 0 && (

@@ -6,6 +6,7 @@ import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { RateUnit, Resource, ResourceCurveId, ResourceType } from '@/types/domain';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import { CurveSparkline } from './CurveSparkline';
 import { ResourceDiagramTab } from './ResourceDiagramTab';
 
@@ -169,30 +170,26 @@ export function ResourcesView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-app-border bg-app-surface overflow-hidden h-8 text-xs">
-            <button
-              type="button"
-              data-testid="resources-subtab-sheet"
-              onClick={() => setSubTab('sheet')}
-              className={`h-full px-3 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'sheet' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>{isAr ? 'جدول الموارد' : 'Resource Sheet'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="resources-subtab-diagram"
-              onClick={() => setSubTab('diagram')}
-              className={`h-full px-3 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'diagram' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
-              }`}
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              <span>{isAr ? 'مخطط الموارد' : 'Resource Diagram'}</span>
-            </button>
-          </div>
+          {/* Elevated Sub-Tabs: Resource Sheet vs Resource Diagram */}
+          <SegmentedTabs
+            value={subTab}
+            onChange={setSubTab}
+            ariaLabel={isAr ? 'عرض الموارد' : 'Resource view'}
+            items={[
+              {
+                id: 'sheet',
+                label: isAr ? 'جدول الموارد' : 'Resource Sheet',
+                icon: <Users className="h-3.5 w-3.5" />,
+                testId: 'resources-subtab-sheet',
+              },
+              {
+                id: 'diagram',
+                label: isAr ? 'مخطط الموارد' : 'Resource Diagram',
+                icon: <BarChart3 className="h-3.5 w-3.5" />,
+                testId: 'resources-subtab-diagram',
+              },
+            ]}
+          />
 
           {subTab === 'sheet' && (
             <>

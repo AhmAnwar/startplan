@@ -30,6 +30,7 @@ import {
 import { buildGanttPdfPlan, generateGanttPdf } from '@/engine/exporters/ganttPdfExporter';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import type { GanttZoom } from '@/types/domain';
 import type {
   PaperSize,
@@ -719,23 +720,20 @@ export function GanttPrintModal({ rows }: GanttPrintModalProps) {
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left/Start Settings Sidebar */}
           <div className="w-[340px] shrink-0 border-e border-app-border bg-app-surface flex flex-col overflow-hidden">
-            {/* Tabs */}
-            <div className="grid grid-cols-5 border-b border-app-border bg-app-surface-alt shrink-0">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-testid={`print-tab-${t.id}`}
-                  onClick={() => setTab(t.id)}
-                  className={`py-2 text-[11px] font-semibold cursor-pointer transition-colors border-b-2 ${
-                    tab === t.id
-                      ? 'border-brand text-brand bg-app-surface'
-                      : 'border-transparent text-text-muted hover:text-text-primary'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+            {/* Elevated Segmented Tabs */}
+            <div className="p-2 border-b border-app-border bg-app-surface shrink-0">
+              <SegmentedTabs
+                fullWidth
+                size="sm"
+                value={tab}
+                onChange={setTab}
+                ariaLabel={isAr ? 'أقسام إعدادات الطباعة' : 'Print setup sections'}
+                items={tabs.map((item) => ({
+                  id: item.id,
+                  label: item.label,
+                  testId: `print-tab-${item.id}`,
+                }))}
+              />
             </div>
 
             {/* Tab Content */}

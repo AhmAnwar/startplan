@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   BarChart3,
   CalendarClock,
@@ -10,15 +11,17 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
+import { CalendarEngine } from '@/engine/calendar';
+import { detectOutOfSequence } from '@/engine/outOfSequence';
 import type { ActiveView } from '@/types/domain';
 import { getDictionary } from '@/i18n';
+import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 
 const NAV_ITEMS: Array<{
   id: ActiveView;
   icon: typeof GanttChartSquare;
   labelKey: 'schedule' | 'resources' | 'leveling' | 'evm' | 'dcma' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
-  phase?: number;
 }> = [
   { id: 'schedule', icon: GanttChartSquare, labelKey: 'schedule' },
   { id: 'resources', icon: Users, labelKey: 'resources' },
@@ -34,7 +37,22 @@ const NAV_ITEMS: Array<{
 
 export function SidebarNav() {
   const { locale, activeView, setActiveView } = useUIStore();
+  const { project, calendars, activities, dependencies, schedule } = useProjectStore();
   const t = getDictionary(locale);
+  const isAr = locale === 'ar';
+
+  const oosCount = useMemo(() => {
+    if (!project || !schedule?.ok) return 0;
+    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
+    if (!cal) return 0;
+    return detectOutOfSequence(
+      activities,
+      dependencies,
+      new CalendarEngine(cal),
+      project.dataDate,
+      new Set(schedule.criticalActivityIds),
+    ).length;
+  }, [project, calendars, activities, dependencies, schedule]);
 
   return (
     <aside className="w-64 shrink-0 border-e border-app-border bg-app-surface flex flex-col justify-between">
@@ -42,12 +60,20 @@ export function SidebarNav() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
+          const showOosBadge = item.id === 'dcma' && oosCount > 0;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
               data-testid={`nav-${item.id}`}
+              title={
+                showOosBadge
+                  ? isAr
+                    ? `${t.nav[item.labelKey]} — ${oosCount} تعارض تسلسل (OOS)`
+                    : `${t.nav[item.labelKey]} — ${oosCount} Out-of-Sequence links`
+                  : undefined
+              }
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                 active
                   ? 'bg-brand text-white shadow-sm'
@@ -58,9 +84,17 @@ export function SidebarNav() {
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t.nav[item.labelKey]}</span>
               </span>
-              {item.phase && !active && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-app-canvas text-text-muted border border-app-border">
-                  P{item.phase}
+              {showOosBadge && (
+                <span
+                  dir="ltr"
+                  data-testid="sidebar-oos-badge"
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold leading-none shrink-0 ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
+                  }`}
+                >
+                  {oosCount}
                 </span>
               )}
             </button>

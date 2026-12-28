@@ -24,9 +24,15 @@ import { downloadBinaryFile } from '@/utils/download';
 type FilterChip = 'all' | 'delayed' | 'critical_flip' | 'added_deleted' | 'logic' | 'cost_positive';
 
 export function ScheduleCompareView() {
-  const { locale, showToast } = useUIStore();
-  const { project, schedule, getProjectBundle } = useProjectStore();
+  const { locale, showToast, setActiveView, setInspectorActivityId } = useUIStore();
+  const { project, schedule, activities, getProjectBundle } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const activityIdByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const act of activities) map.set(act.activityCode, act.id);
+    return map;
+  }, [activities]);
 
   const [sourceMode, setSourceMode] = useState<'baseline' | 'xer'>('baseline');
   const [baseXer, setBaseXer] = useState<{ name: string; bundle: ProjectBundle } | null>(null);
@@ -255,14 +261,25 @@ export function ScheduleCompareView() {
       )}
 
       {!report && !errorMsg && (
-        <div className="rounded-xl border border-dashed border-app-border-strong bg-app-surface p-10 text-center text-sm text-text-muted">
-          {sourceMode === 'baseline'
-            ? isAr
-              ? 'يرجى تفعيل خط أساس من صفحة خطوط الأساس لإجراء المقارنة.'
-              : 'Please select an Active Baseline in the Baselines view to compare.'
-            : isAr
-              ? 'ارفع ملفَّي Primavera P6 (.xer) لعرض تقرير الفروقات والتدقيق.'
-              : 'Upload both Baseline and Update .xer files to generate the audit report.'}
+        <div className="rounded-xl border border-dashed border-app-border-strong bg-app-surface p-10 text-center space-y-3">
+          <div className="text-sm text-text-muted">
+            {sourceMode === 'baseline'
+              ? isAr
+                ? 'لا يوجد خط أساس نشط حالياً. فعّل خط أساس أو أنشئ لقطة جديدة للمقارنة.'
+                : 'No active baseline is selected. Set an active baseline or capture a new snapshot to compare.'
+              : isAr
+                ? 'ارفع ملفَّي Primavera P6 (.xer) لعرض تقرير الفروقات والتدقيق.'
+                : 'Upload both Baseline and Update .xer files to generate the audit report.'}
+          </div>
+          {sourceMode === 'baseline' && (
+            <button
+              type="button"
+              onClick={() => setActiveView('baselines')}
+              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
+            >
+              {isAr ? 'الانتقال إلى خطوط الأساس' : 'Go to Baselines'}
+            </button>
+          )}
         </div>
       )}
 
@@ -363,7 +380,21 @@ export function ScheduleCompareView() {
                 <tbody className="divide-y divide-app-border">
                   {filteredActivities.map((a) => (
                     <tr key={a.activityCode} className="hover:bg-app-surface-alt/60">
-                      <td className="py-1.5 px-3 font-mono font-semibold text-text-primary">{a.activityCode}</td>
+                      <td className="py-1.5 px-3 font-mono font-semibold text-text-primary">
+                        {activityIdByCode.has(a.activityCode) ? (
+                          <button
+                            type="button"
+                            dir="ltr"
+                            onClick={() => setInspectorActivityId(activityIdByCode.get(a.activityCode)!)}
+                            title={isAr ? 'فتح تفاصيل النشاط' : 'Open task details'}
+                            className="text-brand hover:underline cursor-pointer"
+                          >
+                            {a.activityCode}
+                          </button>
+                        ) : (
+                          a.activityCode
+                        )}
+                      </td>
                       <td className="py-1.5 px-3 max-w-[260px] truncate">{isAr ? a.nameAr : a.name}</td>
                       <td className="py-1.5 px-2 text-center">
                         <StatusBadge status={a.status} isAr={isAr} />

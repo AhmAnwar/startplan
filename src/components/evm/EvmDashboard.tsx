@@ -14,6 +14,7 @@ import {
 import { BarChart3, CalendarRange, Lock, TrendingUp } from 'lucide-react';
 import { computeEvm } from '@/engine/evm';
 import { buildSplicedEvmSeries } from '@/engine/financialPeriods';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import { FinancialPeriodsTab } from './FinancialPeriodsTab';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -153,44 +154,31 @@ export function EvmDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Sub-Tabs */}
-          <div className="inline-flex rounded-md border border-app-border bg-app-surface overflow-hidden h-8">
-            <button
-              type="button"
-              data-testid="evm-subtab-dashboard"
-              onClick={() => setSubTab('evm')}
-              className={`h-full px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'evm'
-                  ? 'bg-brand text-white'
-                  : 'text-text-secondary hover:bg-app-surface-alt'
-              }`}
-            >
-              <TrendingUp className="h-3.5 w-3.5" />
-              <span>{t.financialPeriods.tabEvm}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="evm-subtab-periods"
-              onClick={() => setSubTab('periods')}
-              className={`h-full px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'periods'
-                  ? 'bg-brand text-white'
-                  : 'text-text-secondary hover:bg-app-surface-alt'
-              }`}
-            >
-              <CalendarRange className="h-3.5 w-3.5" />
-              <span>{t.financialPeriods.tabPeriods}</span>
-              {closedPeriodsCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                    subTab === 'periods' ? 'bg-white/25 text-white' : 'bg-positive/20 text-positive'
-                  }`}
-                >
-                  {closedPeriodsCount}
-                </span>
-              )}
-            </button>
-          </div>
+          {/* Elevated Sub-Tabs */}
+          <SegmentedTabs
+            value={subTab}
+            onChange={setSubTab}
+            ariaLabel={isAr ? 'أقسام التكاليف والقيمة المكتسبة' : 'Cost and EVM sections'}
+            items={[
+              {
+                id: 'evm',
+                label: t.financialPeriods.tabEvm,
+                icon: <TrendingUp className="h-3.5 w-3.5" />,
+                testId: 'evm-subtab-dashboard',
+              },
+              {
+                id: 'periods',
+                label: t.financialPeriods.tabPeriods,
+                icon: <CalendarRange className="h-3.5 w-3.5" />,
+                badge:
+                  financialPeriods.length > 0
+                    ? `${closedPeriodsCount}/${financialPeriods.length}`
+                    : undefined,
+                badgeTone: closedPeriodsCount > 0 ? 'positive' : 'neutral',
+                testId: 'evm-subtab-periods',
+              },
+            ]}
+          />
 
           {subTab === 'evm' && (
             <>

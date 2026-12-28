@@ -40,6 +40,7 @@ const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
 const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
+export type InspectorTab = 'details' | 'relationships' | 'steps';
 
 function loadPersistedAutoSchedule(): boolean {
   try {
@@ -176,6 +177,7 @@ interface UIState {
   showDataDate: boolean;
   selectedActivityId: string | null;
   inspectorActivityId: string | null;
+  inspectorTab: InspectorTab;
   columnChooserOpen: boolean;
   printModalOpen: boolean;
   activityCodesModalOpen: boolean;
@@ -214,7 +216,8 @@ interface UIState {
   toggleShowLinks: () => void;
   toggleShowDataDate: () => void;
   setSelectedActivityId: (id: string | null) => void;
-  setInspectorActivityId: (id: string | null) => void;
+  setInspectorActivityId: (id: string | null, tab?: InspectorTab) => void;
+  setInspectorTab: (tab: InspectorTab) => void;
   setColumnChooserOpen: (open: boolean) => void;
   setPrintModalOpen: (open: boolean) => void;
   setActivityCodesModalOpen: (open: boolean) => void;
@@ -264,6 +267,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   showDataDate: true,
   selectedActivityId: null,
   inspectorActivityId: null,
+  inspectorTab: 'details',
   columnChooserOpen: false,
   printModalOpen: false,
   activityCodesModalOpen: false,
@@ -329,7 +333,12 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleShowLinks: () => set((s) => ({ showLinks: !s.showLinks })),
   toggleShowDataDate: () => set((s) => ({ showDataDate: !s.showDataDate })),
   setSelectedActivityId: (selectedActivityId) => set({ selectedActivityId }),
-  setInspectorActivityId: (inspectorActivityId) => set({ inspectorActivityId }),
+  setInspectorActivityId: (inspectorActivityId, tab) =>
+    set((s) => ({
+      inspectorActivityId,
+      inspectorTab: inspectorActivityId ? (tab ?? s.inspectorTab) : 'details',
+    })),
+  setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setColumnChooserOpen: (columnChooserOpen) => set({ columnChooserOpen }),
   setPrintModalOpen: (printModalOpen) => set({ printModalOpen }),
   setActivityCodesModalOpen: (activityCodesModalOpen) => set({ activityCodesModalOpen }),

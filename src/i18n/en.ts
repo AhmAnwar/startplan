@@ -13,7 +13,7 @@ export const en = {
     resources: 'Resources',
     leveling: 'Resource Leveling',
     evm: 'Cost & EVM',
-    dcma: 'Schedule Health (DCMA)',
+    dcma: 'Schedule Health',
     compare: 'Compare Schedules',
     tia: 'Time Impact (TIA)',
     calendars: 'Calendars & FX',
@@ -90,7 +90,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.9.6',
+    phase1Badge: 'Production Ready — v2.9.7',
     dbName: 'DB: StartPlanDB',
   },
   common: {

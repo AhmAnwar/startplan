@@ -731,9 +731,9 @@ export function WbsGrid({
                     data-testid={`inspect-${act.activityCode}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setInspectorActivityId(act.id);
+                      setInspectorActivityId(act.id, 'relationships');
                     }}
-                    title={isAr ? 'تفاصيل النشاط والعلاقات' : 'Inspect & Link Predecessors'}
+                    title={isAr ? 'عرض وتعديل العلاقات (Predecessors / Successors)' : 'View & edit Relationships (Predecessors / Successors)'}
                     className="p-1 rounded text-text-muted hover:text-brand hover:bg-brand-soft cursor-pointer"
                   >
                     <Link2 className="h-3.5 w-3.5" />

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Edit3,
   ExternalLink,
@@ -12,7 +13,9 @@ import {
   SlidersHorizontal,
   XCircle,
 } from 'lucide-react';
-import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
+import { CalendarEngine } from '@/engine/calendar';
+import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { OutOfSequenceTab } from './OutOfSequenceTab';
 import {
   DEFAULT_DCMA_THRESHOLDS,
@@ -82,7 +85,7 @@ const THRESHOLD_FIELDS: Array<{
 export function DcmaAuditView() {
   const { locale, dcmaTab, setDcmaTab, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } =
     useUIStore();
-  const { project, schedule, baselines, getProjectBundle } = useProjectStore();
+  const { project, calendars, activities, dependencies, schedule, baselines, getProjectBundle } = useProjectStore();
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
 
@@ -104,6 +107,19 @@ export function DcmaAuditView() {
       baselines,
     });
   }, [project, schedule, thresholds, baselines, getProjectBundle, runVersion]);
+
+  const oosCount = useMemo(() => {
+    if (!project || !schedule?.ok) return 0;
+    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
+    if (!cal) return 0;
+    return detectOutOfSequence(
+      activities,
+      dependencies,
+      new CalendarEngine(cal),
+      project.dataDate,
+      new Set(schedule.criticalActivityIds),
+    ).length;
+  }, [project, calendars, activities, dependencies, schedule]);
 
   if (!project || !schedule?.ok || !report) return null;
 
@@ -251,32 +267,36 @@ export function DcmaAuditView() {
         </div>
       </div>
 
-      {/* Sub-Tabs: DCMA 14-Point vs Out-of-Sequence & 3-Mode Logic Comparison */}
-      <div className="flex items-center gap-1 border-b border-app-border">
-        <button
-          type="button"
-          data-testid="dcma-subtab-dcma"
-          onClick={() => setDcmaTab('dcma')}
-          className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-            dcmaTab === 'dcma'
-              ? 'border-brand text-brand'
-              : 'border-transparent text-text-muted hover:text-text-primary'
-          }`}
-        >
-          {isAr ? 'فحص DCMA (14 معياراً)' : 'DCMA 14-Point'}
-        </button>
-        <button
-          type="button"
-          data-testid="dcma-subtab-oos"
-          onClick={() => setDcmaTab('oos')}
-          className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-            dcmaTab === 'oos'
-              ? 'border-brand text-brand'
-              : 'border-transparent text-text-muted hover:text-text-primary'
-          }`}
-        >
-          {isAr ? 'تعارضات التسلسل وأوضاع الجدولة (OOS)' : 'Out-of-Sequence & Logic Modes'}
-        </button>
+      {/* Elevated Sub-Tabs: DCMA 14-Point vs Out-of-Sequence & 3-Mode Logic Comparison */}
+      <div>
+        <SegmentedTabs
+          value={dcmaTab}
+          onChange={setDcmaTab}
+          ariaLabel={isAr ? 'أقسام جودة الجدول' : 'Schedule health sections'}
+          items={[
+            {
+              id: 'dcma',
+              label: isAr ? 'فحص DCMA (14 معياراً)' : 'DCMA 14-Point',
+              icon: <ShieldCheck className="h-3.5 w-3.5" />,
+              badge: `${report.overallScore}%`,
+              badgeTone:
+                report.overallScore >= 85
+                  ? 'positive'
+                  : report.overallScore >= 65
+                    ? 'amber'
+                    : 'critical',
+              testId: 'dcma-subtab-dcma',
+            },
+            {
+              id: 'oos',
+              label: isAr ? 'تعارضات التسلسل وأوضاع الجدولة (OOS)' : 'Out-of-Sequence & Logic Modes',
+              icon: <AlertTriangle className="h-3.5 w-3.5" />,
+              badge: oosCount > 0 ? oosCount : undefined,
+              badgeTone: 'amber',
+              testId: 'dcma-subtab-oos',
+            },
+          ]}
+        />
       </div>
 
       {dcmaTab === 'oos' ? (
@@ -529,9 +549,15 @@ export function DcmaAuditView() {
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span dir="ltr" className="font-mono font-bold text-text-primary shrink-0">
+                      <button
+                        type="button"
+                        dir="ltr"
+                        onClick={() => setInspectorActivityId(item.activityId)}
+                        title={isAr ? 'فتح تفاصيل النشاط' : 'Open task details'}
+                        className="font-mono font-bold text-brand hover:underline cursor-pointer shrink-0"
+                      >
                         {item.code}
-                      </span>
+                      </button>
                       <span className="truncate text-text-secondary">
                         {isAr ? item.nameAr : item.name}
                       </span>
@@ -572,9 +598,6 @@ export function DcmaAuditView() {
       </div>
         </>
       )}
-
-      {/* Allows instant inline editing right from DCMA offending items */}
-      <TaskInspectorModal />
     </div>
   );
 }

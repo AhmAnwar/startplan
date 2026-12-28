@@ -251,13 +251,29 @@ export function OutOfSequenceTab() {
                 report.oosItems.map((item) => (
                   <tr key={item.dependencyId} className="hover:bg-app-surface-alt/60">
                     <td className="py-2 px-3">
-                      <span dir="ltr" className="font-mono font-bold text-text-primary">{item.predecessorCode}</span>
+                      <button
+                        type="button"
+                        dir="ltr"
+                        onClick={() => setInspectorActivityId(item.predecessorId)}
+                        title={isAr ? 'فتح تفاصيل النشاط السابق' : 'Open predecessor details'}
+                        className="font-mono font-bold text-brand hover:underline cursor-pointer"
+                      >
+                        {item.predecessorCode}
+                      </button>
                       <div className="text-[10.5px] text-text-muted truncate max-w-[160px]">
                         {isAr ? item.predecessorNameAr : item.predecessorName}
                       </div>
                     </td>
                     <td className="py-2 px-3">
-                      <span dir="ltr" className="font-mono font-bold text-text-primary">{item.successorCode}</span>
+                      <button
+                        type="button"
+                        dir="ltr"
+                        onClick={() => setInspectorActivityId(item.successorId)}
+                        title={isAr ? 'فتح تفاصيل النشاط اللاحق' : 'Open successor details'}
+                        className="font-mono font-bold text-brand hover:underline cursor-pointer"
+                      >
+                        {item.successorCode}
+                      </button>
                       <div className="text-[10.5px] text-text-muted truncate max-w-[160px]">
                         {isAr ? item.successorNameAr : item.successorName}
                       </div>
@@ -343,7 +359,16 @@ export function OutOfSequenceTab() {
               ) : (
                 report.shiftedActivities.map((a) => (
                   <tr key={a.activityId} className="hover:bg-app-surface-alt/60">
-                    <td dir="ltr" className="py-1.5 px-3 font-mono font-bold">{a.activityCode}</td>
+                    <td dir="ltr" className="py-1.5 px-3 font-mono font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setInspectorActivityId(a.activityId)}
+                        title={isAr ? 'فتح تفاصيل النشاط' : 'Open task details'}
+                        className="text-brand hover:underline cursor-pointer"
+                      >
+                        {a.activityCode}
+                      </button>
+                    </td>
                     <td className="py-1.5 px-3 truncate max-w-[240px]">{isAr ? a.nameAr : a.name}</td>
                     <td dir="ltr" className="py-1.5 px-2 text-center font-mono">{a.retainedFinish}</td>
                     <td dir="ltr" className="py-1.5 px-2 text-center font-mono">{a.overrideFinish}</td>

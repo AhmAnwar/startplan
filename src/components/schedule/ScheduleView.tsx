@@ -11,7 +11,6 @@ import { GanttPrintModal } from './GanttPrintModal';
 import { GanttToolbar } from './GanttToolbar';
 import { GlobalChangeModal } from './GlobalChangeModal';
 import { GroupSortFilterModal } from './GroupSortFilterModal';
-import { TaskInspectorModal } from './TaskInspectorModal';
 import { WbsGrid } from './WbsGrid';
 
 export function ScheduleView() {
@@ -254,7 +253,6 @@ export function ScheduleView() {
         )}
       </div>
 
-      <TaskInspectorModal />
       <ColumnChooserModal />
       <GanttPrintModal rows={rows} />
       <ActivityCodesModal />

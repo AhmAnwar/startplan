@@ -13,6 +13,7 @@ import { CalendarsView } from '@/components/settings/CalendarsView';
 import { ShortcutsModal } from '@/components/common/ShortcutsModal';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
+import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
 import { useUIStore } from '@/store/useUIStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { getDictionary } from '@/i18n';
@@ -137,6 +138,7 @@ export function App() {
       {activeView === 'baselines' && <BaselinesView />}
       {activeView === 'io' && <ImportExportView />}
 
+      <TaskInspectorModal />
       <ScheduleF9Modal />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ConfirmDialog

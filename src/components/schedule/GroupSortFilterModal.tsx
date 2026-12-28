@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Filter, Layers, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import {
   SmartFilterValueInput,
   getDefaultValueForField,
@@ -168,30 +169,36 @@ export function GroupSortFilterModal() {
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="grid grid-cols-3 border-b border-app-border bg-app-surface-alt text-xs font-semibold">
-          {(
-            [
-              ['group', Layers, isAr ? 'التجميع والفرز' : 'Group & Sort'],
-              ['filters', Filter, isAr ? `الفلاتر (${draftFilter.rules.length})` : `Filters (${draftFilter.rules.length})`],
-              ['presets', Zap, isAr ? 'فلاتر سريعة' : 'Quick Presets'],
-            ] as const
-          ).map(([id, Icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`gsf-tab-${id}`}
-              onClick={() => setTab(id)}
-              className={`py-2.5 inline-flex items-center justify-center gap-1.5 border-b-2 cursor-pointer transition-colors ${
-                tab === id
-                  ? 'border-brand text-brand bg-app-surface'
-                  : 'border-transparent text-text-muted hover:text-text-primary'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+        {/* Elevated Segmented Tabs */}
+        <div className="px-4 py-2.5 border-b border-app-border bg-app-surface">
+          <SegmentedTabs
+            fullWidth
+            value={tab}
+            onChange={setTab}
+            ariaLabel={isAr ? 'أقسام التجميع والفلترة' : 'Group, Sort & Filter sections'}
+            items={[
+              {
+                id: 'group',
+                label: isAr ? 'التجميع والفرز' : 'Group & Sort',
+                icon: <Layers className="h-3.5 w-3.5" />,
+                testId: 'gsf-tab-group',
+              },
+              {
+                id: 'filters',
+                label: isAr ? 'الفلاتر' : 'Filters',
+                icon: <Filter className="h-3.5 w-3.5" />,
+                badge: draftFilter.rules.length > 0 ? draftFilter.rules.length : undefined,
+                badgeTone: 'brand',
+                testId: 'gsf-tab-filters',
+              },
+              {
+                id: 'presets',
+                label: isAr ? 'فلاتر سريعة' : 'Quick Presets',
+                icon: <Zap className="h-3.5 w-3.5" />,
+                testId: 'gsf-tab-presets',
+              },
+            ]}
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">

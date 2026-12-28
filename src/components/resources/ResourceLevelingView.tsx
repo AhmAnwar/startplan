@@ -28,7 +28,7 @@ import type { LevelingMode, LevelingPreview } from '@/types/analysis';
 import type { ResourceType } from '@/types/domain';
 
 export function ResourceLevelingView() {
-  const { locale, theme, showToast } = useUIStore();
+  const { locale, theme, showToast, setInspectorActivityId } = useUIStore();
   const {
     project,
     resources,
@@ -378,7 +378,16 @@ export function ResourceLevelingView() {
                 <tbody className="divide-y divide-app-border">
                   {preview.shiftedActivities.map((sh) => (
                     <tr key={sh.activityId} className="hover:bg-app-surface-alt/60">
-                      <td className="py-1.5 px-3 font-mono font-semibold text-brand">{sh.activityCode}</td>
+                      <td className="py-1.5 px-3 font-mono font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setInspectorActivityId(sh.activityId)}
+                          title={isAr ? 'فتح تفاصيل النشاط' : 'Open task details'}
+                          className="text-brand hover:underline cursor-pointer"
+                        >
+                          {sh.activityCode}
+                        </button>
+                      </td>
                       <td className="py-1.5 px-3">{isAr ? sh.nameAr : sh.name}</td>
                       <td className="py-1.5 px-3 text-center font-mono text-text-muted">
                         {sh.oldStart} → {sh.oldFinish}
