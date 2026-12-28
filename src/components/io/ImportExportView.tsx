@@ -22,7 +22,7 @@ import type { ImportDiagnostic } from '@/types/io';
 import { downloadBinaryFile, downloadTextFile } from '@/utils/download';
 
 export function ImportExportView() {
-  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen } = useUIStore();
+  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen, setSpreadsheetImportOpen } = useUIStore();
   const {
     project,
     schedule,
@@ -217,7 +217,27 @@ export function ImportExportView() {
       </div>
 
       {/* Import Section */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-xl border border-dashed border-emerald-500/50 bg-app-surface p-5 space-y-3">
+          <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <span>{isAr ? 'استيراد من Excel / Google Sheets' : 'Import from Excel / Sheets'}</span>
+          </div>
+          <p className="text-xs text-text-muted">
+            {isAr
+              ? 'رفع ملف .xlsx/.csv أو لصق مباشر مع ربط الأعمدة والتحديث (Upsert) وإنشاء WBS تلقائياً.'
+              : 'Upload .xlsx/.csv or copy-paste rows with smart column mapping, upsert & auto-WBS.'}
+          </p>
+          <button
+            type="button"
+            data-testid="io-open-spreadsheet-import"
+            onClick={() => setSpreadsheetImportOpen(true)}
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>{isAr ? 'فتح مستورد الجداول' : 'Open Importer'}</span>
+          </button>
+        </div>
         <div className="rounded-xl border border-dashed border-app-border-strong bg-app-surface p-5 space-y-3">
           <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
             <Upload className="h-4 w-4 text-brand" />

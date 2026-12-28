@@ -47,6 +47,13 @@ import { db } from '@/db/database';
 import { computeSchedule, validateNewDependency } from '@/engine/cpm';
 import { moveWbsNodeInList } from '@/engine/wbsOrder';
 import { computePhysicalPercentFromSteps } from '@/engine/steps';
+import {
+  planCloneActivities,
+  planMoveActivities,
+  type ClonePlanResult,
+  type CopyActivityOptions,
+} from '@/engine/activityClipboard';
+import type { SpreadsheetImportPlan } from '@/engine/spreadsheetImport';
 import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
 import { useUIStore } from './useUIStore';
@@ -107,6 +114,13 @@ interface ProjectState {
     nextActivities: Activity[],
     nextAssignments: ResourceAssignment[],
   ) => Promise<void>;
+  commitSpreadsheetImport: (plan: SpreadsheetImportPlan) => Promise<void>;
+  moveActivitiesToWbs: (activityIds: string[], targetWbsId: string) => Promise<number>;
+  cloneActivitiesToWbs: (
+    activityIds: string[],
+    targetWbsId: string,
+    options: CopyActivityOptions,
+  ) => Promise<ClonePlanResult | null>;
   renameBaseline: (baselineId: string, name: string, nameAr: string) => Promise<void>;
   setActiveBaseline: (baselineId: string | null) => Promise<void>;
   deleteBaseline: (baselineId: string) => Promise<void>;
@@ -1059,6 +1073,126 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (nextActivities.length) await db.activities.bulkPut(nextActivities);
       if (nextAssignments.length) await db.assignments.bulkPut(nextAssignments);
     });
+  },
+
+  commitSpreadsheetImport: async (plan) => {
+    const state = get();
+    if (!state.project) return;
+    if (
+      plan.newWbsNodes.length === 0 &&
+      plan.newActivities.length === 0 &&
+      plan.updatedActivities.length === 0 &&
+      plan.newDependencies.length === 0
+    ) {
+      return;
+    }
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const updatedMap = new Map(plan.updatedActivities.map((a) => [a.id, a]));
+    const nextWbsNodes = [...state.wbsNodes, ...plan.newWbsNodes];
+    const nextActivities = [
+      ...state.activities.map((a) => updatedMap.get(a.id) ?? a),
+      ...plan.newActivities,
+    ];
+    const nextDependencies = [...state.dependencies, ...plan.newDependencies];
+
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      wbsNodes: nextWbsNodes,
+      activities: nextActivities,
+      dependencies: nextDependencies,
+    });
+
+    set({
+      wbsNodes: nextWbsNodes,
+      activities: nextActivities,
+      dependencies: nextDependencies,
+      schedule,
+    });
+
+    await db.transaction('rw', [db.wbsNodes, db.activities, db.dependencies], async () => {
+      if (plan.newWbsNodes.length) await db.wbsNodes.bulkPut(plan.newWbsNodes);
+      if (plan.newActivities.length) await db.activities.bulkPut(plan.newActivities);
+      if (plan.updatedActivities.length) await db.activities.bulkPut(plan.updatedActivities);
+      if (plan.newDependencies.length) await db.dependencies.bulkPut(plan.newDependencies);
+    });
+  },
+
+  moveActivitiesToWbs: async (activityIds, targetWbsId) => {
+    const state = get();
+    if (!state.project || activityIds.length === 0) return 0;
+    const validTarget = state.wbsNodes.some((w) => w.id === targetWbsId);
+    if (!validTarget) return 0;
+
+    const prevBundle = state.getProjectBundle();
+    const nextActivities = planMoveActivities(state.activities, activityIds, targetWbsId);
+    const changed = nextActivities.filter((a, i) => a !== state.activities[i]);
+    if (changed.length === 0) return 0;
+
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      activities: nextActivities,
+    });
+
+    set({ activities: nextActivities, schedule });
+    await db.activities.bulkPut(changed);
+    return changed.length;
+  },
+
+  cloneActivitiesToWbs: async (activityIds, targetWbsId, options) => {
+    const state = get();
+    if (!state.project || activityIds.length === 0) return null;
+    const sourceSet = new Set(activityIds);
+    const sourceActivities = state.activities.filter((a) => sourceSet.has(a.id));
+    if (sourceActivities.length === 0) return null;
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const plan = planCloneActivities({
+      sourceActivities,
+      allActivities: state.activities,
+      dependencies: state.dependencies,
+      assignments: state.assignments,
+      steps: state.activitySteps,
+      targetWbsId,
+      options,
+    });
+
+    const nextActivities = [...state.activities, ...plan.newActivities];
+    const nextDependencies = [...state.dependencies, ...plan.newDependencies];
+    const nextAssignments = [...state.assignments, ...plan.newAssignments];
+    const nextSteps = [...state.activitySteps, ...plan.newSteps];
+
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      activities: nextActivities,
+      dependencies: nextDependencies,
+      assignments: nextAssignments,
+    });
+
+    set({
+      activities: nextActivities,
+      dependencies: nextDependencies,
+      assignments: nextAssignments,
+      activitySteps: nextSteps,
+      schedule,
+    });
+
+    await db.transaction(
+      'rw',
+      [db.activities, db.dependencies, db.assignments, db.activitySteps],
+      async () => {
+        if (plan.newActivities.length) await db.activities.bulkPut(plan.newActivities);
+        if (plan.newDependencies.length) await db.dependencies.bulkPut(plan.newDependencies);
+        if (plan.newAssignments.length) await db.assignments.bulkPut(plan.newAssignments);
+        if (plan.newSteps.length) await db.activitySteps.bulkPut(plan.newSteps);
+      },
+    );
+
+    return plan;
   },
 
   renameBaseline: async (baselineId, name, nameAr) => {

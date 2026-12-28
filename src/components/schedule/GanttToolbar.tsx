@@ -6,9 +6,12 @@ import {
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
+  ClipboardPaste,
   Columns3,
+  Copy,
   Diamond,
   Eye,
+  FileSpreadsheet,
   Flame,
   FolderPlus,
   GitCommitHorizontal,
@@ -19,6 +22,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Scissors,
   Table2,
   Tags,
   Trash2,
@@ -97,6 +101,13 @@ export function GanttToolbar({
     timeDisplayMode,
     setTimeDisplayMode,
     setGlobalChangeOpen,
+    setSpreadsheetImportOpen,
+    setPasteModalTargetWbsId,
+    selectedActivityId,
+    selectedActivityIds,
+    selectedWbsId,
+    clipboard,
+    setClipboard,
     setCollapsedGroupIds,
     hideEmptyWbsWhenFiltered,
     toggleHideEmptyWbsWhenFiltered,
@@ -119,6 +130,7 @@ export function GanttToolbar({
     updateProjectFields,
     setAllWbsCollapsed,
     recalculateSchedule,
+    moveActivitiesToWbs,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
@@ -301,6 +313,15 @@ export function GanttToolbar({
             </button>
           ))}
         </div>
+
+        {selectedActivityIds.length > 1 && (
+          <span
+            data-testid="selection-count-badge"
+            className="inline-flex items-center h-6 px-2 rounded-full bg-brand-soft text-brand text-[10.5px] font-semibold shrink-0 whitespace-nowrap"
+          >
+            {isAr ? `${selectedActivityIds.length} محدد` : `${selectedActivityIds.length} selected`}
+          </span>
+        )}
 
         {schedule?.ok && (
           <div className="hidden 2xl:flex items-center gap-1.5 text-[10.5px] px-2 py-0.5 rounded bg-app-surface-alt border border-app-border text-text-secondary tabular-nums ms-1 shrink-0 whitespace-nowrap">
@@ -644,6 +665,89 @@ export function GanttToolbar({
               <Wand2 className="h-3.5 w-3.5 text-brand" />
               <span>{isAr ? 'التعديل الشامل (Global Change)...' : 'Global Change...'}</span>
             </button>
+            <button
+              type="button"
+              data-testid="open-spreadsheet-import-btn"
+              onClick={() => {
+                setSpreadsheetImportOpen(true);
+                closeMenus();
+              }}
+              className="w-full h-8 px-2 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start font-medium text-text-primary cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{isAr ? 'استيراد من Excel / Sheets...' : 'Import from Excel / Sheets...'}</span>
+            </button>
+            <div className="my-1 border-t border-app-border" />
+            <div className="grid grid-cols-3 gap-1 py-0.5">
+              <button
+                type="button"
+                data-testid="tools-cut-btn"
+                disabled={selectedActivityIds.length === 0}
+                onClick={() => {
+                  setClipboard({ mode: 'cut', activityIds: [...selectedActivityIds] });
+                  closeMenus();
+                  showToast(
+                    isAr ? `تم قص ${selectedActivityIds.length} نشاط` : `Cut ${selectedActivityIds.length} activity(s)`,
+                    'info',
+                  );
+                }}
+                className="h-7 px-1.5 rounded border border-app-border bg-app-surface-alt hover:border-brand disabled:opacity-40 inline-flex items-center justify-center gap-1 text-[11px] font-medium cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Scissors className="h-3 w-3 text-amber-500" />
+                <span>{isAr ? 'قص' : 'Cut'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="tools-copy-btn"
+                disabled={selectedActivityIds.length === 0}
+                onClick={() => {
+                  setClipboard({ mode: 'copy', activityIds: [...selectedActivityIds] });
+                  closeMenus();
+                  showToast(
+                    isAr ? `تم نسخ ${selectedActivityIds.length} نشاط` : `Copied ${selectedActivityIds.length} activity(s)`,
+                    'info',
+                  );
+                }}
+                className="h-7 px-1.5 rounded border border-app-border bg-app-surface-alt hover:border-brand disabled:opacity-40 inline-flex items-center justify-center gap-1 text-[11px] font-medium cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Copy className="h-3 w-3 text-brand" />
+                <span>{isAr ? 'نسخ' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="tools-paste-btn"
+                disabled={!clipboard || clipboard.activityIds.length === 0}
+                onClick={() => {
+                  const targetWbsId =
+                    selectedWbsId ??
+                    (selectedActivityId
+                      ? activities.find((a) => a.id === selectedActivityId)?.wbsId
+                      : null) ??
+                    wbsNodes.find((w) => w.parentId === null)?.id ??
+                    wbsNodes[0]?.id ??
+                    null;
+                  closeMenus();
+                  if (!clipboard || !targetWbsId) return;
+                  if (clipboard.mode === 'cut') {
+                    void moveActivitiesToWbs(clipboard.activityIds, targetWbsId).then((count) => {
+                      if (count > 0) {
+                        showToast(
+                          isAr ? `تم نقل ${count} نشاط بنجاح` : `Moved ${count} activity(s)`,
+                          'success',
+                        );
+                      }
+                      setClipboard(null);
+                    });
+                  } else {
+                    setPasteModalTargetWbsId(targetWbsId);
+                  }
+                }}
+                className="h-7 px-1.5 rounded border border-app-border bg-app-surface-alt hover:border-brand disabled:opacity-40 inline-flex items-center justify-center gap-1 text-[11px] font-medium cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ClipboardPaste className="h-3 w-3 text-emerald-500" />
+                <span>{isAr ? 'لصق' : 'Paste'}</span>
+              </button>
+            </div>
             <button
               type="button"
               data-testid="toggle-auto-schedule-menu"

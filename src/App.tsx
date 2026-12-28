@@ -14,6 +14,8 @@ import { ShortcutsModal } from '@/components/common/ShortcutsModal';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
 import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
+import { SpreadsheetImportModal } from '@/components/schedule/SpreadsheetImportModal';
+import { PasteOptionsModal } from '@/components/schedule/PasteOptionsModal';
 import { useUIStore } from '@/store/useUIStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { getDictionary } from '@/i18n';
@@ -34,10 +36,13 @@ export function App() {
     setGroupFilterModalOpen,
     setScheduleF9Open,
     setGlobalChangeOpen,
+    setSpreadsheetImportOpen,
+    setPasteModalTargetWbsId,
+    setClipboard,
     showToast,
     initPreferences,
   } = useUIStore();
-  const { loading, error, bootstrap, undo, redo, resetToSeed } = useProjectStore();
+  const { loading, error, bootstrap, undo, redo, resetToSeed, moveActivitiesToWbs } = useProjectStore();
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
 
@@ -64,6 +69,8 @@ export function App() {
         setGroupFilterModalOpen(false);
         setScheduleF9Open(false);
         setGlobalChangeOpen(false);
+        setSpreadsheetImportOpen(false);
+        setPasteModalTargetWbsId(null);
         setShortcutsOpen(false);
         setResetConfirmOpen(false);
         return;
@@ -86,12 +93,64 @@ export function App() {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
-      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'c' && !e.shiftKey && useUIStore.getState().activeView === 'schedule') {
+        const ids = useUIStore.getState().selectedActivityIds;
+        if (ids.length > 0) {
+          e.preventDefault();
+          setClipboard({ mode: 'copy', activityIds: [...ids] });
+          showToast(
+            isAr ? `تم نسخ ${ids.length} نشاط إلى الحافظة` : `Copied ${ids.length} activity(s) to clipboard`,
+            'info',
+          );
+        }
+      } else if (lower === 'x' && !e.shiftKey && useUIStore.getState().activeView === 'schedule') {
+        const ids = useUIStore.getState().selectedActivityIds;
+        if (ids.length > 0) {
+          e.preventDefault();
+          setClipboard({ mode: 'cut', activityIds: [...ids] });
+          showToast(
+            isAr ? `تم قص ${ids.length} نشاط للنقل` : `Cut ${ids.length} activity(s) ready to paste`,
+            'info',
+          );
+        }
+      } else if (lower === 'v' && !e.shiftKey && useUIStore.getState().activeView === 'schedule') {
+        const uiState = useUIStore.getState();
+        const projState = useProjectStore.getState();
+        const clip = uiState.clipboard;
+        if (!clip || clip.activityIds.length === 0) return;
+
+        // Resolve target WBS from selected WBS row or selected activity's WBS
+        const targetWbsId =
+          uiState.selectedWbsId ??
+          (uiState.selectedActivityId
+            ? projState.activities.find((a) => a.id === uiState.selectedActivityId)?.wbsId
+            : null) ??
+          projState.wbsNodes.find((w) => w.parentId === null)?.id ??
+          projState.wbsNodes[0]?.id ??
+          null;
+
+        if (!targetWbsId) return;
+        e.preventDefault();
+        if (clip.mode === 'cut') {
+          void moveActivitiesToWbs(clip.activityIds, targetWbsId).then((count) => {
+            if (count > 0) {
+              showToast(
+                isAr ? `تم نقل ${count} نشاط بنجاح` : `Moved ${count} activity(s) to target WBS`,
+                'success',
+              );
+            }
+            setClipboard(null);
+          });
+        } else {
+          setPasteModalTargetWbsId(targetWbsId);
+        }
+      } else if (lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         void undo().then((ok) => {
           if (ok) showToast(isAr ? 'تم التراجع عن آخر تعديل' : 'Undid last change', 'info');
         });
-      } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+      } else if (lower === 'y' || (lower === 'z' && e.shiftKey)) {
         e.preventDefault();
         void redo().then((ok) => {
           if (ok) showToast(isAr ? 'تمت إعادة التعديل' : 'Redid change', 'info');
@@ -101,7 +160,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen]);
+  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setPasteModalTargetWbsId, setClipboard]);
 
   if (!initialized || loading) {
     return (
@@ -139,6 +198,8 @@ export function App() {
       {activeView === 'io' && <ImportExportView />}
 
       <TaskInspectorModal />
+      <SpreadsheetImportModal />
+      <PasteOptionsModal />
       <ScheduleF9Modal />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ConfirmDialog

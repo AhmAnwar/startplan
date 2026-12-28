@@ -42,6 +42,11 @@ const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
 export type InspectorTab = 'details' | 'relationships' | 'steps';
 
+export interface ActivityClipboard {
+  mode: 'copy' | 'cut';
+  activityIds: string[];
+}
+
 function loadPersistedAutoSchedule(): boolean {
   try {
     const raw =
@@ -176,6 +181,12 @@ interface UIState {
   showLinks: boolean;
   showDataDate: boolean;
   selectedActivityId: string | null;
+  selectedActivityIds: string[];
+  selectionAnchorId: string | null;
+  selectedWbsId: string | null;
+  clipboard: ActivityClipboard | null;
+  spreadsheetImportOpen: boolean;
+  pasteModalTargetWbsId: string | null;
   inspectorActivityId: string | null;
   inspectorTab: InspectorTab;
   columnChooserOpen: boolean;
@@ -216,6 +227,12 @@ interface UIState {
   toggleShowLinks: () => void;
   toggleShowDataDate: () => void;
   setSelectedActivityId: (id: string | null) => void;
+  toggleSelectedActivityId: (id: string) => void;
+  setSelectedActivityIds: (ids: string[], anchorId?: string | null) => void;
+  setSelectedWbsId: (id: string | null) => void;
+  setClipboard: (clip: ActivityClipboard | null) => void;
+  setSpreadsheetImportOpen: (open: boolean) => void;
+  setPasteModalTargetWbsId: (wbsId: string | null) => void;
   setInspectorActivityId: (id: string | null, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   setColumnChooserOpen: (open: boolean) => void;
@@ -266,6 +283,12 @@ export const useUIStore = create<UIState>((set, get) => ({
   showLinks: true,
   showDataDate: true,
   selectedActivityId: null,
+  selectedActivityIds: [],
+  selectionAnchorId: null,
+  selectedWbsId: null,
+  clipboard: null,
+  spreadsheetImportOpen: false,
+  pasteModalTargetWbsId: null,
   inspectorActivityId: null,
   inspectorTab: 'details',
   columnChooserOpen: false,
@@ -332,7 +355,47 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleShowBaseline: () => set((s) => ({ showBaseline: !s.showBaseline })),
   toggleShowLinks: () => set((s) => ({ showLinks: !s.showLinks })),
   toggleShowDataDate: () => set((s) => ({ showDataDate: !s.showDataDate })),
-  setSelectedActivityId: (selectedActivityId) => set({ selectedActivityId }),
+  setSelectedActivityId: (selectedActivityId) =>
+    set({
+      selectedActivityId,
+      selectedActivityIds: selectedActivityId ? [selectedActivityId] : [],
+      selectionAnchorId: selectedActivityId,
+      ...(selectedActivityId ? { selectedWbsId: null } : {}),
+    }),
+  toggleSelectedActivityId: (id) =>
+    set((s) => {
+      const exists = s.selectedActivityIds.includes(id);
+      const next = exists
+        ? s.selectedActivityIds.filter((x) => x !== id)
+        : [...s.selectedActivityIds, id];
+      return {
+        selectedActivityIds: next,
+        selectedActivityId: next[next.length - 1] ?? null,
+        selectionAnchorId: id,
+        selectedWbsId: null,
+      };
+    }),
+  setSelectedActivityIds: (ids, anchorId) =>
+    set((s) => ({
+      selectedActivityIds: ids,
+      selectedActivityId: ids[ids.length - 1] ?? null,
+      selectionAnchorId: anchorId !== undefined ? anchorId : s.selectionAnchorId,
+      selectedWbsId: ids.length > 0 ? null : s.selectedWbsId,
+    })),
+  setSelectedWbsId: (selectedWbsId) =>
+    set(
+      selectedWbsId
+        ? {
+            selectedWbsId,
+            selectedActivityId: null,
+            selectedActivityIds: [],
+            selectionAnchorId: null,
+          }
+        : { selectedWbsId: null },
+    ),
+  setClipboard: (clipboard) => set({ clipboard }),
+  setSpreadsheetImportOpen: (spreadsheetImportOpen) => set({ spreadsheetImportOpen }),
+  setPasteModalTargetWbsId: (pasteModalTargetWbsId) => set({ pasteModalTargetWbsId }),
   setInspectorActivityId: (inspectorActivityId, tab) =>
     set((s) => ({
       inspectorActivityId,

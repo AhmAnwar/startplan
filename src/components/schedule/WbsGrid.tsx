@@ -1,13 +1,18 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
+  Diamond,
   IndentDecrease,
   IndentIncrease,
   Link2,
+  Plus,
+  Scissors,
   SquarePen,
   Trash2,
 } from 'lucide-react';
@@ -49,7 +54,16 @@ export function WbsGrid({
   const {
     locale,
     selectedActivityId,
+    selectedActivityIds,
+    selectionAnchorId,
+    selectedWbsId,
+    clipboard,
     setSelectedActivityId,
+    toggleSelectedActivityId,
+    setSelectedActivityIds,
+    setSelectedWbsId,
+    setClipboard,
+    setPasteModalTargetWbsId,
     setInspectorActivityId,
     columnConfig,
     resizeColumn,
@@ -69,6 +83,8 @@ export function WbsGrid({
     activitySteps,
     schedule,
     toggleWbsCollapse,
+    addActivity,
+    moveActivitiesToWbs,
     updateActivity,
     updateWbsNode,
     deleteActivity,
@@ -78,6 +94,93 @@ export function WbsGrid({
     moveWbsNode,
   } = useProjectStore();
   const isAr = locale === 'ar';
+
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    kind: 'activity' | 'wbs';
+    id: string;
+    wbsId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onClose = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('click', onClose);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onClose);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
+  const visibleActivityIds = useMemo(
+    () => rows.filter((r) => r.kind === 'activity').map((r) => r.id),
+    [rows],
+  );
+
+  const selectedSet = useMemo(() => new Set(selectedActivityIds), [selectedActivityIds]);
+  const cutSet = useMemo(
+    () => new Set(clipboard?.mode === 'cut' ? clipboard.activityIds : []),
+    [clipboard],
+  );
+
+  const handleActivityRowClick = (e: React.MouseEvent, actId: string) => {
+    if (e.shiftKey && selectionAnchorId) {
+      const a = visibleActivityIds.indexOf(selectionAnchorId);
+      const b = visibleActivityIds.indexOf(actId);
+      if (a >= 0 && b >= 0) {
+        const [start, end] = a <= b ? [a, b] : [b, a];
+        setSelectedActivityIds(visibleActivityIds.slice(start, end + 1), selectionAnchorId);
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      toggleSelectedActivityId(actId);
+      return;
+    }
+    setSelectedActivityId(actId);
+  };
+
+  const openContextMenu = (
+    e: React.MouseEvent,
+    kind: 'activity' | 'wbs',
+    id: string,
+    wbsId: string,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (kind === 'activity' && !selectedSet.has(id)) {
+      setSelectedActivityId(id);
+    } else if (kind === 'wbs') {
+      setSelectedWbsId(id);
+    }
+    const menuW = 224;
+    const menuH = kind === 'activity' ? 236 : 136;
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - menuW - 8));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - menuH - 8));
+    setContextMenu({ x, y, kind, id, wbsId });
+  };
+
+  const handlePasteIntoWbs = async (targetWbsId: string) => {
+    setContextMenu(null);
+    if (!clipboard || clipboard.activityIds.length === 0) return;
+    if (clipboard.mode === 'cut') {
+      const count = await moveActivitiesToWbs(clipboard.activityIds, targetWbsId);
+      if (count > 0) {
+        showToast(
+          isAr ? `تم نقل ${count} نشاط بنجاح` : `Moved ${count} activity(s) to target WBS`,
+          'success',
+        );
+      }
+      setClipboard(null);
+    } else {
+      setPasteModalTargetWbsId(targetWbsId);
+    }
+  };
 
   const [editingCell, setEditingCell] = useState<{
     id: string;
@@ -374,11 +477,18 @@ export function WbsGrid({
               return (
                 <div
                   key={row.id}
+                  data-testid={`wbs-row-${row.wbs.code}`}
                   style={{ height: ROW_HEIGHT }}
+                  onClick={() => setSelectedWbsId(row.id)}
+                  onContextMenu={(e) => openContextMenu(e, 'wbs', row.id, row.id)}
                   onMouseEnter={() => onHoverId(row.id)}
                   onMouseLeave={() => onHoverId(null)}
-                  className={`flex items-center border-b border-app-border text-xs font-bold transition-colors ${
-                    isHovered ? 'bg-brand-soft/90' : 'bg-brand-soft/55'
+                  className={`flex items-center border-b border-app-border text-xs font-bold transition-colors cursor-pointer ${
+                    selectedWbsId === row.id
+                      ? 'bg-brand-soft ring-1 ring-inset ring-brand/40'
+                      : isHovered
+                        ? 'bg-brand-soft/90'
+                        : 'bg-brand-soft/55'
                   } text-text-primary`}
                 >
                   {visibleCols.map((col) => {
@@ -505,22 +615,27 @@ export function WbsGrid({
             const act = row.activity;
             const s = row.scheduled;
             const isCrit = s?.isCritical ?? false;
+            const isMultiSelected = selectedSet.has(act.id) || isSelected;
+            const isCutPending = cutSet.has(act.id);
 
             return (
               <div
                 key={row.id}
                 data-testid={`row-${act.activityCode}`}
                 style={{ height: ROW_HEIGHT }}
-                onClick={() => setSelectedActivityId(act.id)}
+                onClick={(e) => handleActivityRowClick(e, act.id)}
+                onContextMenu={(e) => openContextMenu(e, 'activity', act.id, act.wbsId)}
                 onDoubleClick={() => setInspectorActivityId(act.id, 'details')}
                 onMouseEnter={() => onHoverId(row.id)}
                 onMouseLeave={() => onHoverId(null)}
-                className={`group flex items-center border-b border-app-border text-xs transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-brand/10'
-                    : isHovered
-                      ? 'bg-app-surface-alt'
-                      : 'bg-app-surface'
+                className={`group flex items-center border-b text-xs transition-colors cursor-pointer ${
+                  isCutPending
+                    ? 'border-dashed border-amber-500/70 bg-amber-500/10 opacity-65'
+                    : isMultiSelected
+                      ? 'border-app-border bg-brand/12'
+                      : isHovered
+                        ? 'border-app-border bg-app-surface-alt'
+                        : 'border-app-border bg-app-surface'
                 }`}
               >
                 {visibleCols.map((col) => {
@@ -813,6 +928,167 @@ export function WbsGrid({
           })}
         </div>
       </div>
+
+      {/* Viewport-edge-safe, RTL-safe Right-Click Context Menu */}
+      {contextMenu && (
+        <div
+          role="menu"
+          data-testid="wbs-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 w-56 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-1.5 text-xs space-y-0.5"
+        >
+          {contextMenu.kind === 'activity' ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setInspectorActivityId(contextMenu.id, 'details');
+                  setContextMenu(null);
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <SquarePen className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'فتح التفاصيل' : 'Open Details'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setInspectorActivityId(contextMenu.id, 'relationships');
+                  setContextMenu(null);
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <Link2 className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'فتح العلاقات' : 'Open Relationships'}</span>
+              </button>
+              <div className="my-1 border-t border-app-border" />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-cut-btn"
+                onClick={() => {
+                  const ids = selectedActivityIds.length > 0 ? selectedActivityIds : [contextMenu.id];
+                  setClipboard({ mode: 'cut', activityIds: [...ids] });
+                  setContextMenu(null);
+                  showToast(
+                    isAr ? `تم قص ${ids.length} نشاط للنقل` : `Cut ${ids.length} activity(s) ready to move`,
+                    'info',
+                  );
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Scissors className="h-3.5 w-3.5 text-amber-500" />
+                  <span>{isAr ? 'قص' : 'Cut'}</span>
+                </span>
+                <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+X</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-copy-btn"
+                onClick={() => {
+                  const ids = selectedActivityIds.length > 0 ? selectedActivityIds : [contextMenu.id];
+                  setClipboard({ mode: 'copy', activityIds: [...ids] });
+                  setContextMenu(null);
+                  showToast(
+                    isAr ? `تم نسخ ${ids.length} نشاط إلى الحافظة` : `Copied ${ids.length} activity(s) to clipboard`,
+                    'info',
+                  );
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Copy className="h-3.5 w-3.5 text-brand" />
+                  <span>{isAr ? 'نسخ' : 'Copy'}</span>
+                </span>
+                <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+C</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-paste-btn"
+                disabled={!clipboard || clipboard.activityIds.length === 0}
+                onClick={() => void handlePasteIntoWbs(contextMenu.wbsId)}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>
+                    {isAr ? 'لصق في WBS' : 'Paste into WBS'}
+                    {clipboard && clipboard.activityIds.length > 0 ? ` (${clipboard.activityIds.length})` : ''}
+                  </span>
+                </span>
+                <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+V</kbd>
+              </button>
+              <div className="my-1 border-t border-app-border" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetRow = rows.find((r) => r.id === contextMenu.id);
+                  setContextMenu(null);
+                  if (targetRow) void handleDeleteRow(targetRow);
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-critical-soft flex items-center gap-2 text-start text-critical cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{isAr ? 'حذف النشاط' : 'Delete Activity'}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const wId = contextMenu.id;
+                  setContextMenu(null);
+                  void addActivity(wId, 'task');
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'إضافة نشاط' : 'Add Activity'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const wId = contextMenu.id;
+                  setContextMenu(null);
+                  void addActivity(wId, 'milestone');
+                }}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <Diamond className="h-3.5 w-3.5 text-amber-500" />
+                <span>{isAr ? 'إضافة معلم رئيسي' : 'Add Milestone'}</span>
+              </button>
+              <div className="my-1 border-t border-app-border" />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-paste-wbs-btn"
+                disabled={!clipboard || clipboard.activityIds.length === 0}
+                onClick={() => void handlePasteIntoWbs(contextMenu.id)}
+                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>
+                    {isAr ? 'لصق الأنشطة هنا' : 'Paste Activities Here'}
+                    {clipboard && clipboard.activityIds.length > 0 ? ` (${clipboard.activityIds.length})` : ''}
+                  </span>
+                </span>
+                <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+V</kbd>
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

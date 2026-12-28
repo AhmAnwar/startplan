@@ -14,21 +14,31 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   const items: Array<{ keys: string[]; label: string }> = isAr
     ? [
         { keys: ['F9'], label: 'فتح نافذة إعادة الجدولة (Schedule) وسجل الجدولة' },
+        { keys: ['Ctrl', 'C'], label: 'نسخ الأنشطة المحددة (Copy Activities)' },
+        { keys: ['Ctrl', 'X'], label: 'قص الأنشطة المحددة للنقل بين WBS (Cut)' },
+        { keys: ['Ctrl', 'V'], label: 'لصق الأنشطة داخل الـ WBS المحدد (Paste)' },
+        { keys: ['Ctrl', 'Click'], label: 'تحديد / إلغاء تحديد أنشطة متعددة' },
+        { keys: ['Shift', 'Click'], label: 'تحديد نطاق متتابع من الأنشطة' },
         { keys: ['Ctrl', 'Z'], label: 'تراجع عن آخر تعديل (Undo)' },
         { keys: ['Ctrl', 'Y'], label: 'إعادة التعديل (Redo)' },
         { keys: ['Ctrl', 'Shift', 'Z'], label: 'إعادة التعديل (Redo)' },
-        { keys: ['Esc'], label: 'إغلاق النوافذ المنبثقة المفتوحة' },
+        { keys: ['Esc'], label: 'إغلاق النوافذ المنبثقة والقوائم المفتوحة' },
         { keys: ['?'], label: 'عرض / إخفاء نافذة الاختصارات' },
         { keys: ['Double Click'], label: 'تحرير الخلية مباشرة في جدول WBS أو فتح تفاصيل النشاط' },
       ]
     : [
         { keys: ['F9'], label: 'Open Schedule (F9) reschedule dialog & log' },
+        { keys: ['Ctrl', 'C'], label: 'Copy selected activities to clipboard' },
+        { keys: ['Ctrl', 'X'], label: 'Cut selected activities to move across WBS' },
+        { keys: ['Ctrl', 'V'], label: 'Paste activities into selected WBS' },
+        { keys: ['Ctrl', 'Click'], label: 'Toggle multiple activities in selection' },
+        { keys: ['Shift', 'Click'], label: 'Select contiguous range of activities' },
         { keys: ['Ctrl', 'Z'], label: 'Undo last project edit' },
         { keys: ['Ctrl', 'Y'], label: 'Redo undone edit' },
         { keys: ['Ctrl', 'Shift', 'Z'], label: 'Redo undone edit (alternative)' },
-        { keys: ['Esc'], label: 'Close open modal or dialog' },
+        { keys: ['Esc'], label: 'Close open modal, dialog, or context menu' },
         { keys: ['?'], label: 'Toggle keyboard shortcuts guide' },
-        { keys: ['Double Click'], label: 'Inline edit WBS cells or open Task Inspector on Gantt bar' },
+        { keys: ['Double Click'], label: 'Inline edit WBS cells or open Task Inspector on row' },
       ];
 
   return (
