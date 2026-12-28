@@ -28,6 +28,8 @@ export function RibbonBar() {
     setShortcutsOpen,
     setResetConfirmOpen,
     setScheduleF9Open,
+    autoSchedule,
+    scheduleDirty,
   } = useUIStore();
   const { project, baselines, undo, redo } = useProjectStore();
   const pastCount = useHistoryStore((s) => s.past.length);
@@ -118,12 +120,33 @@ export function RibbonBar() {
           <button
             type="button"
             data-testid="ribbon-schedule-f9-btn"
+            data-dirty={scheduleDirty ? 'true' : 'false'}
             onClick={() => setScheduleF9Open(true)}
-            title={isAr ? 'إعادة جدولة المشروع (F9)' : 'Reschedule Project (F9)'}
-            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title={
+              !autoSchedule && scheduleDirty
+                ? `${t.ribbon.pendingF9} — ${isAr ? 'تعديلات غير مجدولة بانتظار F9' : 'Unscheduled edits waiting for F9'}`
+                : !autoSchedule
+                  ? isAr
+                    ? 'إعادة الجدولة التلقائية متوقفة — اضغط F9 عند الانتهاء'
+                    : 'Auto-Schedule is OFF — press F9 when ready'
+                  : isAr
+                    ? 'إعادة جدولة المشروع (F9)'
+                    : 'Reschedule Project (F9)'
+            }
+            className={`relative inline-flex items-center gap-1 h-8 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              !autoSchedule
+                ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                : 'bg-brand hover:bg-brand-hover text-white'
+            }`}
           >
             <Play className="h-3.5 w-3.5" />
             <span>{t.ribbon.scheduleF9}</span>
+            {!autoSchedule && scheduleDirty && (
+              <span
+                data-testid="ribbon-f9-dirty-dot"
+                className="h-2 w-2 rounded-full bg-critical ring-2 ring-white/80 shrink-0"
+              />
+            )}
           </button>
         )}
 

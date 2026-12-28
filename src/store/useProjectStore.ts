@@ -49,6 +49,7 @@ import { moveWbsNodeInList } from '@/engine/wbsOrder';
 import { computePhysicalPercentFromSteps } from '@/engine/steps';
 import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
+import { useUIStore } from './useUIStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType, ScheduleLogicMode } from '@/types/domain';
@@ -181,6 +182,28 @@ function runCpmFromState(state: {
   });
 }
 
+function applyMaybeSchedule(
+  state: ProjectState,
+  nextState: {
+    project: Project | null;
+    calendars: WorkCalendar[];
+    wbsNodes: WBSNode[];
+    activities: Activity[];
+    dependencies: Dependency[];
+    resources: Resource[];
+    assignments: ResourceAssignment[];
+    exchangeRates: ExchangeRate[];
+  },
+): ScheduleComputation | null {
+  const { autoSchedule, setScheduleDirty } = useUIStore.getState();
+  if (!autoSchedule) {
+    setScheduleDirty(true);
+    return state.schedule;
+  }
+  setScheduleDirty(false);
+  return runCpmFromState(nextState);
+}
+
 export const useProjectStore = create<ProjectState>((set, get) => ({
   loading: true,
   error: null,
@@ -206,6 +229,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   recalculateSchedule: () => {
     const schedule = runCpmFromState(get());
+    useUIStore.getState().setScheduleDirty(false);
     set({ schedule });
   },
 
@@ -331,6 +355,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     await setSetting(APP_SETTING_KEYS.activeProjectId, seed.project.id);
     useHistoryStore.getState().clear();
     const schedule = runCpmFromState(seed);
+    useUIStore.getState().setScheduleDirty(false);
     set({
       projectsList: [seed.project],
       project: seed.project,
@@ -368,7 +393,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({
       project: updated,
       projectsList: nextState.projectsList.map((p) => (p.id === updated.id ? updated : p)),
-      schedule: runCpmFromState(nextState),
+      schedule: applyMaybeSchedule(get(), nextState),
     });
     await updateProjectMeta(updated);
   },
@@ -397,7 +422,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({
       calendars: nextCals,
       project: updatedProject,
-      schedule: runCpmFromState(nextState),
+      schedule: applyMaybeSchedule(get(), nextState),
     });
 
     await saveCalendarsBulk(nextCals);
@@ -421,7 +446,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextCals = state.calendars.filter((c) => c.id !== calendarId);
     set({
       calendars: nextCals,
-      schedule: runCpmFromState({ ...state, calendars: nextCals }),
+      schedule: applyMaybeSchedule(state, { ...state, calendars: nextCals }),
     });
     await db.calendars.delete(calendarId);
     return { ok: true };
@@ -482,7 +507,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextState = { ...state, activities: nextActivities };
     set({
       activities: nextActivities,
-      schedule: runCpmFromState(nextState),
+      schedule: applyMaybeSchedule(state, nextState),
     });
     await saveActivitiesBulk([updated]);
   },
@@ -534,7 +559,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextActivities = [...state.activities, newAct];
     set({
       activities: nextActivities,
-      schedule: runCpmFromState({ ...state, activities: nextActivities }),
+      schedule: applyMaybeSchedule(state, { ...state, activities: nextActivities }),
     });
     await saveActivitiesBulk([newAct]);
     return newAct;
@@ -561,7 +586,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       dependencies: nextDeps,
       assignments: nextAssignments,
       activitySteps: nextSteps,
-      schedule: runCpmFromState(nextState),
+      schedule: applyMaybeSchedule(state, nextState),
     });
 
     await db.transaction(
@@ -706,6 +731,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       scheduleLogicMode: logicMode,
     };
     const nextSchedule = runCpmFromState({ ...state, project: updatedProject });
+    useUIStore.getState().setScheduleDirty(false);
     set({
       project: updatedProject,
       projectsList: state.projectsList.map((p) => (p.id === updatedProject.id ? updatedProject : p)),
@@ -761,7 +787,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextState = { ...state, dependencies: nextDeps };
     set({
       dependencies: nextDeps,
-      schedule: runCpmFromState(nextState),
+      schedule: applyMaybeSchedule(state, nextState),
     });
     await saveDependenciesBulk([newDep]);
     return { ok: true, dependency: newDep };
@@ -781,7 +807,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextDeps = state.dependencies.map((d) => (d.id === depId ? updated : d));
     set({
       dependencies: nextDeps,
-      schedule: runCpmFromState({ ...state, dependencies: nextDeps }),
+      schedule: applyMaybeSchedule(state, { ...state, dependencies: nextDeps }),
     });
     await saveDependenciesBulk([updated]);
   },
@@ -793,7 +819,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextDeps = state.dependencies.filter((d) => d.id !== depId);
     set({
       dependencies: nextDeps,
-      schedule: runCpmFromState({ ...state, dependencies: nextDeps }),
+      schedule: applyMaybeSchedule(state, { ...state, dependencies: nextDeps }),
     });
     await db.dependencies.delete(depId);
   },
@@ -1019,7 +1045,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const state = get();
     const prevBundle = state.getProjectBundle();
     if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
-    const schedule = runCpmFromState({
+    const schedule = applyMaybeSchedule(state, {
       ...state,
       activities: nextActivities,
       assignments: nextAssignments,
@@ -1278,7 +1304,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({
       activitySteps: nextSteps,
       activities: nextActivities,
-      schedule: shouldDrive ? runCpmFromState(nextState) : state.schedule,
+      schedule: shouldDrive ? applyMaybeSchedule(state, nextState) : state.schedule,
     });
     await replaceActivityStepsForActivity(activityId, normalized);
     if (updatedAct) await saveActivitiesBulk([updatedAct]);
@@ -1299,7 +1325,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const nextActivities = state.activities.map((a) => (a.id === activityId ? updatedAct : a));
     set({
       activities: nextActivities,
-      schedule: runCpmFromState({ ...state, activities: nextActivities }),
+      schedule: applyMaybeSchedule(state, { ...state, activities: nextActivities }),
     });
     await saveActivitiesBulk([updatedAct]);
   },
@@ -1333,6 +1359,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     await setSetting(APP_SETTING_KEYS.activeProjectId, bundle.project.id);
     useHistoryStore.getState().clear();
     const schedule = runCpmFromState(bundle);
+    useUIStore.getState().setScheduleDirty(false);
     const existingList = get().projectsList.filter((p) => p.id !== bundle.project.id);
     set({
       projectsList: [bundle.project, ...existingList],
@@ -1363,6 +1390,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const restored = useHistoryStore.getState().consumeUndo(current);
     if (!restored) return false;
     const schedule = runCpmFromState(restored);
+    useUIStore.getState().setScheduleDirty(false);
     set({
       project: restored.project,
       calendars: restored.calendars,
@@ -1393,6 +1421,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const restored = useHistoryStore.getState().consumeRedo(current);
     if (!restored) return false;
     const schedule = runCpmFromState(restored);
+    useUIStore.getState().setScheduleDirty(false);
     set({
       project: restored.project,
       calendars: restored.calendars,

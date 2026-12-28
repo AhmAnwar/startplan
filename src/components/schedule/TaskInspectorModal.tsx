@@ -871,7 +871,12 @@ export function TaskInspectorModal() {
                 className="flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
               >
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.actuals.afterDataDateWarning} ({dataDate})</span>
+                <span>
+                  {t.actuals.afterDataDateWarning.replace(
+                    '{date}',
+                    isAr ? `\u2066${dataDate}\u2069` : dataDate,
+                  )}
+                </span>
               </div>
             )}
           </div>

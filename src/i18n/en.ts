@@ -29,6 +29,8 @@ export const en = {
     undo: 'Undo',
     redo: 'Redo',
     scheduleF9: 'Schedule (F9)',
+    pendingF9: 'Pending F9',
+    autoSchedule: 'Auto-Schedule',
     language: 'العربية',
     themeLight: 'Light',
     themeDark: 'Dark',
@@ -88,7 +90,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v2.9.1',
+    phase1Badge: 'Production Ready — v2.9.2',
     dbName: 'DB: StartPlanDB',
   },
   common: {
@@ -187,7 +189,7 @@ export const en = {
     actualFinish: 'Actual Finish',
     remainingDuration: 'Remaining Dur (d)',
     finishBeforeStartError: 'Actual Finish cannot be earlier than Actual Start.',
-    afterDataDateWarning: 'DCMA #9 Warning: actual date is after Data Date',
+    afterDataDateWarning: 'Actual date is after current Data Date ({date}). If updating for the next period, advance Data Date when pressing Schedule (F9).',
   },
   toolbar: {
     expandAll: 'Expand All',

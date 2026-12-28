@@ -54,6 +54,9 @@ export function ScheduleF9Modal() {
     setScheduleF9Open,
     setActiveView,
     setDcmaTab,
+    autoSchedule,
+    scheduleDirty,
+    setAutoSchedule,
     showToast,
   } = useUIStore();
   const {
@@ -65,6 +68,7 @@ export function ScheduleF9Modal() {
     schedule,
     getProjectBundle,
     rescheduleF9,
+    recalculateSchedule,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
@@ -349,6 +353,42 @@ export function ScheduleF9Modal() {
               </span>
             </div>
           </div>
+
+          {/* Primavera P6 Auto-Schedule Option */}
+          <label
+            data-testid="auto-schedule-toggle-f9-label"
+            className="flex items-start justify-between gap-3 rounded-lg border border-app-border bg-app-surface-alt px-3 py-2.5 cursor-pointer hover:border-brand/50 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-text-primary">
+                {isAr ? 'إعادة الجدولة تلقائياً عند التعديل' : 'Auto-Schedule on edits'}
+              </div>
+              <div className="text-[11px] text-text-muted">
+                {isAr
+                  ? 'أوقفها لإدخال تحديثات الموقع كاملة قبل ضغط F9.'
+                  : 'Turn OFF to enter batch progress updates before pressing F9.'}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              data-testid="auto-schedule-toggle-f9"
+              checked={autoSchedule}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoSchedule(next);
+                if (next && scheduleDirty) {
+                  recalculateSchedule();
+                  showToast(
+                    isAr
+                      ? 'تم تفعيل الجدولة التلقائية وإعادة الحساب'
+                      : 'Auto-Schedule enabled & schedule recalculated',
+                    'success',
+                  );
+                }
+              }}
+              className="mt-0.5 h-4 w-4 accent-blue-600 shrink-0 cursor-pointer"
+            />
+          </label>
 
           {/* Inline Schedule Log (shown after running F9) */}
           {log && (

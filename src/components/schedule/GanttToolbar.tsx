@@ -100,6 +100,9 @@ export function GanttToolbar({
     setCollapsedGroupIds,
     hideEmptyWbsWhenFiltered,
     toggleHideEmptyWbsWhenFiltered,
+    autoSchedule,
+    scheduleDirty,
+    setAutoSchedule,
     showToast,
   } = useUIStore();
   const t = getDictionary(locale);
@@ -115,6 +118,7 @@ export function GanttToolbar({
     schedule,
     updateProjectFields,
     setAllWbsCollapsed,
+    recalculateSchedule,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
@@ -639,6 +643,39 @@ export function GanttToolbar({
             >
               <Wand2 className="h-3.5 w-3.5 text-brand" />
               <span>{isAr ? 'التعديل الشامل (Global Change)...' : 'Global Change...'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-auto-schedule-menu"
+              onClick={() => {
+                const next = !autoSchedule;
+                setAutoSchedule(next);
+                if (next && scheduleDirty) {
+                  recalculateSchedule();
+                }
+                showToast(
+                  next
+                    ? isAr
+                      ? 'تم تفعيل الجدولة التلقائية'
+                      : 'Auto-Schedule enabled'
+                    : isAr
+                      ? 'تم إيقاف الجدولة التلقائية (وضع الإدخال المجمّع)'
+                      : 'Auto-Schedule paused (batch entry mode)',
+                  'info',
+                );
+              }}
+              className="w-full h-8 px-2 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start font-medium text-text-primary cursor-pointer"
+            >
+              <span>{t.ribbon.autoSchedule}</span>
+              <span
+                className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
+                  autoSchedule
+                    ? 'border-brand bg-brand text-white'
+                    : 'border-app-border-strong bg-app-surface'
+                }`}
+              >
+                {autoSchedule && <Check className="h-3 w-3" />}
+              </span>
             </button>
           </div>
 

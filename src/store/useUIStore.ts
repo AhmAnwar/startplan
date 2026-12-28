@@ -28,8 +28,32 @@ const TCPI_BASIS_STORAGE_KEY = 'startplan.tcpiBasis.v1';
 const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
 const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
 const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
+const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
+
+function loadPersistedAutoSchedule(): boolean {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(AUTO_SCHEDULE_STORAGE_KEY)
+        : null;
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function persistAutoSchedule(value: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(AUTO_SCHEDULE_STORAGE_KEY, value ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadPersistedHideEmptyWbs(): boolean {
   try {
@@ -134,6 +158,8 @@ interface UIState {
   globalChangeOpen: boolean;
   scheduleF9Open: boolean;
   hideEmptyWbsWhenFiltered: boolean;
+  autoSchedule: boolean;
+  scheduleDirty: boolean;
   activeLayoutId: string | null;
   dcmaTab: 'dcma' | 'oos';
   tcpiBasis: TcpiBasis;
@@ -175,6 +201,8 @@ interface UIState {
   setScheduleF9Open: (open: boolean) => void;
   setHideEmptyWbsWhenFiltered: (hide: boolean) => void;
   toggleHideEmptyWbsWhenFiltered: () => void;
+  setAutoSchedule: (enabled: boolean) => void;
+  setScheduleDirty: (dirty: boolean) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
   setDcmaTab: (tab: 'dcma' | 'oos') => void;
@@ -214,6 +242,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   globalChangeOpen: false,
   scheduleF9Open: false,
   hideEmptyWbsWhenFiltered: loadPersistedHideEmptyWbs(),
+  autoSchedule: loadPersistedAutoSchedule(),
+  scheduleDirty: false,
   activeLayoutId: null,
   dcmaTab: 'dcma',
   tcpiBasis: loadPersistedTcpiBasis(),
@@ -308,6 +338,11 @@ export const useUIStore = create<UIState>((set, get) => ({
     persistHideEmptyWbs(next);
     set({ hideEmptyWbsWhenFiltered: next });
   },
+  setAutoSchedule: (autoSchedule) => {
+    persistAutoSchedule(autoSchedule);
+    set({ autoSchedule });
+  },
+  setScheduleDirty: (scheduleDirty) => set({ scheduleDirty }),
   applyScheduleLayout: (layout) => {
     const visibleSet = new Set(layout.visibleColumns);
     const ordered: WbsColumnState[] = [];
