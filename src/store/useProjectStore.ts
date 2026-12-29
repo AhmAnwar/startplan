@@ -54,6 +54,19 @@ import {
   type CopyActivityOptions,
 } from '@/engine/activityClipboard';
 import type { SpreadsheetImportPlan } from '@/engine/spreadsheetImport';
+import {
+  dissolveActivity,
+  fillDownField,
+  linkActivitiesSequentially,
+  renumberActivityIds,
+  type DissolveResult,
+  type FillDownFieldKey,
+  type FillDownResult,
+  type LinkChainResult,
+  type RenumberOptions,
+  type RenumberResult,
+} from '@/engine/p6ContextOps';
+import type { ResourceCurveId } from '@/types/domain';
 import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
 import { useUIStore } from './useUIStore';
@@ -121,6 +134,24 @@ interface ProjectState {
     targetWbsId: string,
     options: CopyActivityOptions,
   ) => Promise<ClonePlanResult | null>;
+  dissolveActivityById: (activityId: string) => Promise<DissolveResult | null>;
+  linkSelectedActivities: (selectedIdsInDisplayOrder: string[]) => Promise<LinkChainResult>;
+  renumberSelectedActivities: (
+    selectedIdsInDisplayOrder: string[],
+    options: RenumberOptions,
+  ) => Promise<RenumberResult>;
+  fillDownSelectedActivities: (
+    selectedIdsInDisplayOrder: string[],
+    fieldKey: FillDownFieldKey,
+  ) => Promise<FillDownResult>;
+  quickAssignToActivities: (
+    activityIds: string[],
+    payload:
+      | { kind: 'resource'; resourceId: string; plannedUnits: number; curveId: ResourceCurveId }
+      | { kind: 'predecessor'; linkedActivityId: string; type: DependencyType; lagDays: number }
+      | { kind: 'successor'; linkedActivityId: string; type: DependencyType; lagDays: number }
+      | { kind: 'code'; codeTypeId: string; valueId: string | null },
+  ) => Promise<{ addedCount: number; skippedCount: number }>;
   renameBaseline: (baselineId: string, name: string, nameAr: string) => Promise<void>;
   setActiveBaseline: (baselineId: string | null) => Promise<void>;
   deleteBaseline: (baselineId: string) => Promise<void>;
@@ -1193,6 +1224,228 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     );
 
     return plan;
+  },
+
+  dissolveActivityById: async (activityId) => {
+    const state = get();
+    if (!state.project) return null;
+    const target = state.activities.find((a) => a.id === activityId);
+    if (!target) return null;
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const res = dissolveActivity(state.activities, state.dependencies, activityId);
+    const nextAssignments = state.assignments.filter((a) => a.activityId !== activityId);
+    const nextSteps = state.activitySteps.filter((s) => s.activityId !== activityId);
+    const removedDepIds = state.dependencies
+      .filter((d) => d.predecessorId === activityId || d.successorId === activityId)
+      .map((d) => d.id);
+    const newDepsOnly = res.nextDependencies.filter(
+      (d) => !state.dependencies.some((old) => old.id === d.id),
+    );
+
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      activities: res.nextActivities,
+      dependencies: res.nextDependencies,
+      assignments: nextAssignments,
+    });
+
+    set({
+      activities: res.nextActivities,
+      dependencies: res.nextDependencies,
+      assignments: nextAssignments,
+      activitySteps: nextSteps,
+      schedule,
+    });
+
+    await db.transaction(
+      'rw',
+      [db.activities, db.dependencies, db.assignments, db.activitySteps],
+      async () => {
+        await db.activities.delete(activityId);
+        if (removedDepIds.length) await db.dependencies.bulkDelete(removedDepIds);
+        if (newDepsOnly.length) await db.dependencies.bulkPut(newDepsOnly);
+        await db.assignments.where('activityId').equals(activityId).delete();
+        await db.activitySteps.where('activityId').equals(activityId).delete();
+      },
+    );
+
+    return res;
+  },
+
+  linkSelectedActivities: async (selectedIdsInDisplayOrder) => {
+    const state = get();
+    const res = linkActivitiesSequentially(
+      state.activities,
+      selectedIdsInDisplayOrder,
+      state.dependencies,
+    );
+    if (res.addedCount === 0) return res;
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const existingIds = new Set(state.dependencies.map((d) => d.id));
+    const added = res.nextDependencies.filter((d) => !existingIds.has(d.id));
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      dependencies: res.nextDependencies,
+    });
+    set({ dependencies: res.nextDependencies, schedule });
+    if (added.length) await db.dependencies.bulkPut(added);
+    return res;
+  },
+
+  renumberSelectedActivities: async (selectedIdsInDisplayOrder, options) => {
+    const state = get();
+    const res = renumberActivityIds(state.activities, selectedIdsInDisplayOrder, options);
+    if (!res.ok) return res;
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const changed = res.nextActivities.filter((a, i) => a !== state.activities[i]);
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      activities: res.nextActivities,
+    });
+    set({ activities: res.nextActivities, schedule });
+    if (changed.length) await db.activities.bulkPut(changed);
+    return res;
+  },
+
+  fillDownSelectedActivities: async (selectedIdsInDisplayOrder, fieldKey) => {
+    const state = get();
+    const res = fillDownField(
+      state.activities,
+      selectedIdsInDisplayOrder,
+      fieldKey,
+      state.project?.dataDate,
+    );
+    if (res.changedCount === 0) return res;
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const changed = res.nextActivities.filter((a, i) => a !== state.activities[i]);
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      activities: res.nextActivities,
+    });
+    set({ activities: res.nextActivities, schedule });
+    if (changed.length) await db.activities.bulkPut(changed);
+    return res;
+  },
+
+  quickAssignToActivities: async (activityIds, payload) => {
+    const state = get();
+    if (!state.project || activityIds.length === 0) {
+      return { addedCount: 0, skippedCount: 0 };
+    }
+    const prevBundle = state.getProjectBundle();
+
+    if (payload.kind === 'resource') {
+      const existingKeys = new Set(
+        state.assignments.map((a) => `${a.activityId}::${a.resourceId}`),
+      );
+      const newAsgs: ResourceAssignment[] = [];
+      let skippedCount = 0;
+      const now = Date.now();
+      for (const actId of activityIds) {
+        const key = `${actId}::${payload.resourceId}`;
+        if (existingKeys.has(key)) {
+          skippedCount++;
+          continue;
+        }
+        existingKeys.add(key);
+        newAsgs.push({
+          id: `qa-asg-${now}-${newAsgs.length + 1}`,
+          projectId: state.project.id,
+          activityId: actId,
+          resourceId: payload.resourceId,
+          plannedUnits: Math.max(0, payload.plannedUnits),
+          actualUnits: 0,
+          remainingUnits: Math.max(0, payload.plannedUnits),
+          curveId: payload.curveId,
+        });
+      }
+      if (newAsgs.length === 0) return { addedCount: 0, skippedCount };
+      if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+      const nextAssignments = [...state.assignments, ...newAsgs];
+      const schedule = applyMaybeSchedule(state, { ...state, assignments: nextAssignments });
+      set({ assignments: nextAssignments, schedule });
+      await db.assignments.bulkPut(newAsgs);
+      return { addedCount: newAsgs.length, skippedCount };
+    }
+
+    if (payload.kind === 'code') {
+      const idSet = new Set(activityIds);
+      const changed: Activity[] = [];
+      const nextActs = state.activities.map((a) => {
+        if (!idSet.has(a.id)) return a;
+        const copy = { ...(a.codeValues ?? {}) };
+        if (payload.valueId) copy[payload.codeTypeId] = payload.valueId;
+        else delete copy[payload.codeTypeId];
+        const updated = {
+          ...a,
+          codeValues: Object.keys(copy).length > 0 ? copy : undefined,
+        };
+        changed.push(updated);
+        return updated;
+      });
+      if (changed.length === 0) return { addedCount: 0, skippedCount: 0 };
+      if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+      set({ activities: nextActs });
+      await db.activities.bulkPut(changed);
+      return { addedCount: changed.length, skippedCount: 0 };
+    }
+
+    // Predecessor / Successor link assignment (cycle-safe)
+    const nextDeps = [...state.dependencies];
+    const edgeKeys = new Set(nextDeps.map((d) => `${d.predecessorId}->${d.successorId}`));
+    const added: Dependency[] = [];
+    let skippedCount = 0;
+    const now = Date.now();
+    for (const actId of activityIds) {
+      const predId = payload.kind === 'predecessor' ? payload.linkedActivityId : actId;
+      const succId = payload.kind === 'predecessor' ? actId : payload.linkedActivityId;
+      if (predId === succId) {
+        skippedCount++;
+        continue;
+      }
+      const key = `${predId}->${succId}`;
+      if (edgeKeys.has(key)) {
+        skippedCount++;
+        continue;
+      }
+      const cycleErr = validateNewDependency(state.activities, nextDeps, {
+        predecessorId: predId,
+        successorId: succId,
+      });
+      if (cycleErr) {
+        skippedCount++;
+        continue;
+      }
+      edgeKeys.add(key);
+      const dep: Dependency = {
+        id: `qa-dep-${now}-${added.length + 1}`,
+        projectId: state.project.id,
+        predecessorId: predId,
+        successorId: succId,
+        type: payload.type,
+        lagDays: payload.lagDays,
+      };
+      nextDeps.push(dep);
+      added.push(dep);
+    }
+    if (added.length === 0) return { addedCount: 0, skippedCount };
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const schedule = applyMaybeSchedule(state, { ...state, dependencies: nextDeps });
+    set({ dependencies: nextDeps, schedule });
+    await db.dependencies.bulkPut(added);
+    return { addedCount: added.length, skippedCount };
   },
 
   renameBaseline: async (baselineId, name, nameAr) => {

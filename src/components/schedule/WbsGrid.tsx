@@ -1,24 +1,40 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   ArrowDown,
+  ArrowDownToLine,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ClipboardPaste,
+  Columns3,
   Copy,
   Diamond,
+  FileSpreadsheet,
+  Filter,
+  GitFork,
+  Hash,
   IndentDecrease,
   IndentIncrease,
   Layers,
   Link2,
+  ListOrdered,
   Plus,
   Scissors,
   SquarePen,
+  Tags,
   Trash2,
+  Unlink2,
+  Users,
 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { computeEvm } from '@/engine/evm';
+import { exportExcelUint8Array } from '@/engine/exporters/excelExporter';
+import { getDissolveSummary } from '@/engine/p6ContextOps';
+import { downloadBinaryFile } from '@/utils/download';
 import {
   buildColumnFormatContext,
   formatActivityCell,
@@ -52,6 +68,7 @@ interface WbsGridProps {
 }
 
 const ACTIONS_COL_WIDTH = 88;
+const LINE_NUM_COL_WIDTH = 36;
 
 export function WbsGrid({
   rows,
@@ -74,6 +91,14 @@ export function WbsGrid({
     setSelectedWbsId,
     setClipboard,
     setPasteModalTargetWbsId,
+    setQuickAssignMode,
+    setRenumberModalOpen,
+    setFillDownModalOpen,
+    setColumnChooserOpen,
+    setGroupFilterModalOpen,
+    showLineNumbers,
+    toggleShowLineNumbers,
+    tcpiBasis,
     setInspectorActivityId,
     columnConfig,
     resizeColumn,
@@ -101,6 +126,9 @@ export function WbsGrid({
     setAllWbsCollapsed,
     addActivity,
     moveActivitiesToWbs,
+    dissolveActivityById,
+    linkSelectedActivities,
+    getProjectBundle,
     updateActivity,
     updateWbsNode,
     deleteActivity,
@@ -119,6 +147,8 @@ export function WbsGrid({
     id: string;
     wbsId: string;
   } | null>(null);
+  const [assignSubmenuOpen, setAssignSubmenuOpen] = useState(false);
+  const [dissolveTargetId, setDissolveTargetId] = useState<string | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const maxLevel = useMemo(
@@ -216,9 +246,15 @@ export function WbsGrid({
 
   useEffect(() => {
     if (!contextMenu) return;
-    const onClose = () => setContextMenu(null);
+    const onClose = () => {
+      setContextMenu(null);
+      setAssignSubmenuOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setContextMenu(null);
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+        setAssignSubmenuOpen(false);
+      }
     };
     window.addEventListener('click', onClose);
     window.addEventListener('keydown', onKey);
@@ -270,13 +306,14 @@ export function WbsGrid({
       setSelectedWbsId(id);
     }
     // Initial estimate; useLayoutEffect refines using exact rendered bounds (flipping upward near bottom)
-    const menuW = 240;
-    const estH = kind === 'activity' ? 350 : kind === 'wbs' ? 280 : 170;
+    const menuW = 248;
+    const estH = kind === 'activity' ? 480 : kind === 'wbs' ? 320 : 210;
     const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - menuW - 8));
     const y =
       e.clientY + estH > window.innerHeight - 8
         ? Math.max(8, e.clientY - estH)
         : Math.max(8, e.clientY);
+    setAssignSubmenuOpen(false);
     setContextMenu({ x, y, kind, id, wbsId });
   };
 
@@ -320,9 +357,48 @@ export function WbsGrid({
   }, [activitySteps]);
 
   const totalWidth = useMemo(
-    () => visibleCols.reduce((sum, c) => sum + c.width, 0) + ACTIONS_COL_WIDTH,
-    [visibleCols],
+    () =>
+      visibleCols.reduce((sum, c) => sum + c.width, 0) +
+      ACTIONS_COL_WIDTH +
+      (showLineNumbers ? LINE_NUM_COL_WIDTH : 0),
+    [visibleCols, showLineNumbers],
   );
+
+  const selectedIdsInDisplayOrder = useMemo(() => {
+    const selSet = new Set(selectedActivityIds);
+    return visibleActivityIds.filter((id) => selSet.has(id));
+  }, [visibleActivityIds, selectedActivityIds]);
+
+  const dissolveTargetAct = useMemo(
+    () => (dissolveTargetId ? activities.find((a) => a.id === dissolveTargetId) ?? null : null),
+    [activities, dissolveTargetId],
+  );
+
+  const dissolveInfo = useMemo(
+    () => (dissolveTargetId ? getDissolveSummary(dependencies, dissolveTargetId) : null),
+    [dependencies, dissolveTargetId],
+  );
+
+  const handleExportExcelQuick = () => {
+    setContextMenu(null);
+    const bundle = getProjectBundle();
+    if (!bundle || !project || !schedule?.ok) return;
+    const evm = computeEvm({
+      project,
+      calendars,
+      activities,
+      schedule,
+      baselineActivities,
+      tcpiBasis,
+    });
+    const bytes = exportExcelUint8Array(bundle, schedule, evm, locale);
+    downloadBinaryFile(
+      `${project.code}.xlsx`,
+      bytes,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    showToast(isAr ? 'تم تصدير مصنف Excel (.xlsx)' : 'Exported Excel workbook (.xlsx)', 'success');
+  };
 
   const fmtCtx = useMemo(
     () =>
@@ -474,6 +550,16 @@ export function WbsGrid({
           style={{ height: HEADER_HEIGHT }}
           className="sticky top-0 z-20 flex items-center border-b border-app-border-strong bg-app-surface-alt text-[11px] font-bold text-text-muted uppercase tracking-wide"
         >
+          {showLineNumbers && (
+            <div
+              data-testid="col-header-line-num"
+              style={{ width: LINE_NUM_COL_WIDTH }}
+              title={isAr ? 'رقم السطر' : 'Line Number'}
+              className="shrink-0 h-full flex items-center justify-center border-e border-app-border font-mono text-[10px] text-text-muted bg-app-surface-alt sticky start-0 z-30"
+            >
+              #
+            </div>
+          )}
           {visibleCols.map((col) => {
             const def = getColumnDef(col.id, activityCodeTypes);
             if (!def) return null;
@@ -506,7 +592,7 @@ export function WbsGrid({
 
         {/* Rows strictly locked to ROW_HEIGHT (36px) */}
         <div>
-          {rows.map((row) => {
+          {rows.map((row, rowIndex) => {
             const isSelected = selectedActivityId === row.id;
             const isHovered = hoveredId === row.id;
             const indentPx = row.depth * 14;
@@ -525,6 +611,14 @@ export function WbsGrid({
                     isHovered ? 'bg-brand-soft/90' : 'bg-app-surface-alt'
                   } text-text-primary`}
                 >
+                  {showLineNumbers && (
+                    <div
+                      style={{ width: LINE_NUM_COL_WIDTH }}
+                      className="shrink-0 h-full flex items-center justify-center border-e border-app-border/60 font-mono text-[10px] text-text-muted bg-app-surface-alt sticky start-0 z-10 tabular-nums"
+                    >
+                      {rowIndex + 1}
+                    </div>
+                  )}
                   {visibleCols.map((col) => {
                     const def = getColumnDef(col.id, activityCodeTypes);
                     if (!def) return null;
@@ -607,6 +701,14 @@ export function WbsGrid({
                         : 'bg-brand-soft/55'
                   } text-text-primary`}
                 >
+                  {showLineNumbers && (
+                    <div
+                      style={{ width: LINE_NUM_COL_WIDTH }}
+                      className="shrink-0 h-full flex items-center justify-center border-e border-app-border/60 font-mono text-[10px] text-text-muted bg-brand-soft/80 sticky start-0 z-10 tabular-nums"
+                    >
+                      {rowIndex + 1}
+                    </div>
+                  )}
                   {visibleCols.map((col) => {
                     const def = getColumnDef(col.id, activityCodeTypes);
                     if (!def) return null;
@@ -754,6 +856,15 @@ export function WbsGrid({
                         : 'border-app-border bg-app-surface'
                 }`}
               >
+                {showLineNumbers && (
+                  <div
+                    data-testid={`line-num-${act.activityCode}`}
+                    style={{ width: LINE_NUM_COL_WIDTH }}
+                    className="shrink-0 h-full flex items-center justify-center border-e border-app-border font-mono text-[10px] text-text-muted bg-app-surface-alt/70 sticky start-0 z-10 tabular-nums"
+                  >
+                    {rowIndex + 1}
+                  </div>
+                )}
                 {visibleCols.map((col) => {
                   const def = getColumnDef(col.id, activityCodeTypes);
                   if (!def) return null;
@@ -1053,7 +1164,7 @@ export function WbsGrid({
           data-testid="wbs-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-60 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-1.5 text-xs space-y-0.5"
+          className="fixed z-50 w-64 max-h-[85vh] overflow-y-auto rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-1.5 text-xs space-y-0.5"
         >
           {contextMenu.kind === 'activity' && (
             <>
@@ -1064,7 +1175,7 @@ export function WbsGrid({
                   setInspectorActivityId(contextMenu.id, 'details');
                   setContextMenu(null);
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
               >
                 <SquarePen className="h-3.5 w-3.5 text-brand" />
                 <span>{isAr ? 'فتح التفاصيل' : 'Open Details'}</span>
@@ -1076,7 +1187,7 @@ export function WbsGrid({
                   setInspectorActivityId(contextMenu.id, 'relationships');
                   setContextMenu(null);
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
               >
                 <Link2 className="h-3.5 w-3.5 text-brand" />
                 <span>{isAr ? 'فتح العلاقات' : 'Open Relationships'}</span>
@@ -1095,7 +1206,7 @@ export function WbsGrid({
                     'info',
                   );
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Scissors className="h-3.5 w-3.5 text-amber-500" />
@@ -1116,7 +1227,7 @@ export function WbsGrid({
                     'info',
                   );
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Copy className="h-3.5 w-3.5 text-brand" />
@@ -1130,7 +1241,7 @@ export function WbsGrid({
                 data-testid="ctx-paste-btn"
                 disabled={!clipboard || clipboard.activityIds.length === 0}
                 onClick={() => void handlePasteIntoWbs(contextMenu.wbsId)}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
               >
                 <span className="inline-flex items-center gap-2">
                   <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
@@ -1141,7 +1252,52 @@ export function WbsGrid({
                 </span>
                 <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+V</kbd>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-fill-down-btn"
+                disabled={selectedActivityIds.length < 2}
+                onClick={() => {
+                  setContextMenu(null);
+                  setFillDownModalOpen(true);
+                }}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ArrowDownToLine className="h-3.5 w-3.5 text-brand" />
+                  <span>{isAr ? 'تعبئة للأسفل' : 'Fill Down'}</span>
+                </span>
+                <kbd dir="ltr" className="text-[10px] font-mono text-text-muted">Ctrl+E</kbd>
+              </button>
+
               <div className="my-1 border-t border-app-border" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const wId = contextMenu.wbsId;
+                  setContextMenu(null);
+                  void addActivity(wId, 'task');
+                }}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'إضافة نشاط' : 'Add Activity'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-dissolve-btn"
+                onClick={() => {
+                  const targetId = contextMenu.id;
+                  setContextMenu(null);
+                  setDissolveTargetId(targetId);
+                }}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-amber-500/10 flex items-center gap-2 text-start text-amber-700 dark:text-amber-300 cursor-pointer"
+              >
+                <Unlink2 className="h-3.5 w-3.5" />
+                <span>{isAr ? 'إذابة النشاط (Dissolve)' : 'Dissolve'}</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"
@@ -1150,10 +1306,133 @@ export function WbsGrid({
                   setContextMenu(null);
                   if (targetRow) void handleDeleteRow(targetRow);
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-critical-soft flex items-center gap-2 text-start text-critical cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-critical-soft flex items-center gap-2 text-start text-critical cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>{isAr ? 'حذف النشاط' : 'Delete Activity'}</span>
+              </button>
+
+              <div className="my-1 border-t border-app-border" />
+              {/* Assign ▸ Inline Expandable Submenu (never clips outside viewport) */}
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-assign-toggle"
+                onClick={() => setAssignSubmenuOpen((v) => !v)}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start font-semibold text-text-primary cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Users className="h-3.5 w-3.5 text-brand" />
+                  <span>{isAr ? 'تعيين (Assign)' : 'Assign'}</span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-text-muted transition-transform ${
+                    assignSubmenuOpen ? 'rotate-180' : isAr ? 'rotate-90' : '-rotate-90'
+                  }`}
+                />
+              </button>
+              {assignSubmenuOpen && (
+                <div className="ms-3 ps-2 border-s border-app-border space-y-0.5 py-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="ctx-assign-resources"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setAssignSubmenuOpen(false);
+                      setQuickAssignMode('resources');
+                    }}
+                    className="w-full h-7 px-2 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                  >
+                    <Users className="h-3 w-3 text-brand" />
+                    <span>{isAr ? 'الموارد...' : 'Resources...'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="ctx-assign-preds"
+                    onClick={() => {
+                      const singleId = selectedActivityIds.length <= 1 ? contextMenu.id : null;
+                      setContextMenu(null);
+                      setAssignSubmenuOpen(false);
+                      if (singleId) setInspectorActivityId(singleId, 'relationships');
+                      else setQuickAssignMode('predecessors');
+                    }}
+                    className="w-full h-7 px-2 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                  >
+                    <Link2 className="h-3 w-3 text-brand" />
+                    <span>{isAr ? 'السابق...' : 'Predecessors...'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="ctx-assign-succs"
+                    onClick={() => {
+                      const singleId = selectedActivityIds.length <= 1 ? contextMenu.id : null;
+                      setContextMenu(null);
+                      setAssignSubmenuOpen(false);
+                      if (singleId) setInspectorActivityId(singleId, 'relationships');
+                      else setQuickAssignMode('successors');
+                    }}
+                    className="w-full h-7 px-2 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                  >
+                    <GitFork className="h-3 w-3 text-brand" />
+                    <span>{isAr ? 'اللاحق...' : 'Successors...'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="ctx-assign-codes"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setAssignSubmenuOpen(false);
+                      setQuickAssignMode('codes');
+                    }}
+                    className="w-full h-7 px-2 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                  >
+                    <Tags className="h-3 w-3 text-brand" />
+                    <span>{isAr ? 'أكواد الأنشطة...' : 'Activity Codes...'}</span>
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-link-activities-btn"
+                disabled={selectedIdsInDisplayOrder.length < 2}
+                onClick={() => {
+                  const ids = [...selectedIdsInDisplayOrder];
+                  setContextMenu(null);
+                  void linkSelectedActivities(ids).then((res) => {
+                    showToast(
+                      isAr
+                        ? `تم ربط ${res.addedCount} علاقة متسلسلة (FS 0)${res.cycleSkipped > 0 ? ` — تم تخطي ${res.cycleSkipped} بسبب دورة` : ''}`
+                        : `Linked ${res.addedCount} sequential FS(0) edge(s)${res.cycleSkipped > 0 ? ` (${res.cycleSkipped} cycle skipped)` : ''}`,
+                      res.addedCount > 0 ? 'success' : 'info',
+                    );
+                  });
+                }}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center gap-2 text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+              >
+                <GitFork className="h-3.5 w-3.5 text-emerald-500" />
+                <span>
+                  {isAr ? 'ربط الأنشطة بالتسلسل' : 'Link Activities'}
+                  {selectedIdsInDisplayOrder.length >= 2 ? ` (${selectedIdsInDisplayOrder.length})` : ''}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="ctx-renumber-btn"
+                onClick={() => {
+                  setContextMenu(null);
+                  setRenumberModalOpen(true);
+                }}
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+              >
+                <Hash className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'إعادة ترقيم الرموز...' : 'Renumber Activity IDs...'}</span>
               </button>
             </>
           )}
@@ -1168,7 +1447,7 @@ export function WbsGrid({
                   setContextMenu(null);
                   void addActivity(wId, 'task');
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5 text-brand" />
                 <span>{isAr ? 'إضافة نشاط' : 'Add Activity'}</span>
@@ -1181,7 +1460,7 @@ export function WbsGrid({
                   setContextMenu(null);
                   void addActivity(wId, 'milestone');
                 }}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
               >
                 <Diamond className="h-3.5 w-3.5 text-amber-500" />
                 <span>{isAr ? 'إضافة معلم رئيسي' : 'Add Milestone'}</span>
@@ -1193,7 +1472,7 @@ export function WbsGrid({
                 data-testid="ctx-paste-wbs-btn"
                 disabled={!clipboard || clipboard.activityIds.length === 0}
                 onClick={() => void handlePasteIntoWbs(contextMenu.id)}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
+                className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt disabled:opacity-40 flex items-center justify-between text-start text-text-primary cursor-pointer disabled:cursor-not-allowed"
               >
                 <span className="inline-flex items-center gap-2">
                   <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
@@ -1207,8 +1486,84 @@ export function WbsGrid({
             </>
           )}
 
+          {/* Quick View / Columns / Filters / Export / Line Numbers Section */}
+          <div className="mt-1 pt-1 border-t border-app-border space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="ctx-export-excel-btn"
+              onClick={handleExportExcelQuick}
+              className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center gap-2 text-start text-text-primary cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{isAr ? 'تصدير إلى Excel (.xlsx)' : 'Export to Excel'}</span>
+            </button>
+            <div className="grid grid-cols-3 gap-1 px-1 py-0.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  setColumnChooserOpen(true);
+                }}
+                className="h-6 px-1 rounded border border-app-border bg-app-surface-alt hover:border-brand inline-flex items-center justify-center gap-1 text-[10px] font-medium cursor-pointer"
+              >
+                <Columns3 className="h-3 w-3 text-brand" />
+                <span>{isAr ? 'الأعمدة' : 'Cols'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  setGroupFilterModalOpen(true);
+                }}
+                className="h-6 px-1 rounded border border-app-border bg-app-surface-alt hover:border-brand inline-flex items-center justify-center gap-1 text-[10px] font-medium cursor-pointer"
+              >
+                <Filter className="h-3 w-3 text-brand" />
+                <span>{isAr ? 'تصفية' : 'Filters'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  setGroupFilterModalOpen(true);
+                }}
+                className="h-6 px-1 rounded border border-app-border bg-app-surface-alt hover:border-brand inline-flex items-center justify-center gap-1 text-[10px] font-medium cursor-pointer"
+              >
+                <Layers className="h-3 w-3 text-brand" />
+                <span>{isAr ? 'تجميع' : 'Group'}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="ctx-toggle-line-numbers"
+              onClick={() => {
+                toggleShowLineNumbers();
+                setContextMenu(null);
+              }}
+              className="w-full h-7 px-2.5 rounded-md hover:bg-app-surface-alt flex items-center justify-between text-start text-text-primary cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <ListOrdered className="h-3.5 w-3.5 text-brand" />
+                <span>{isAr ? 'أرقام الأسطر (#)' : 'Line Numbers (#)'}</span>
+              </span>
+              <span
+                className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
+                  showLineNumbers
+                    ? 'border-brand bg-brand text-white'
+                    : 'border-app-border-strong bg-app-surface'
+                }`}
+              >
+                {showLineNumbers && <Check className="h-3 w-3" />}
+              </span>
+            </button>
+          </div>
+
           {/* Hierarchy Section (Expand All / Collapse All / Level 1..N + Branch Toggle) */}
-          <div className={contextMenu.kind === 'group' ? 'space-y-1.5 px-1 py-0.5' : 'mt-1 pt-1.5 border-t border-app-border space-y-1.5 px-1 pb-0.5'}>
+          <div className="mt-1 pt-1.5 border-t border-app-border space-y-1.5 px-1 pb-0.5">
             <div className="px-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-text-muted">
               <Layers className="h-3 w-3" />
               <span>{isAr ? 'التسلسل الهرمي' : 'Hierarchy'}</span>
@@ -1287,6 +1642,37 @@ export function WbsGrid({
           </div>
         </div>
       )}
+
+      {/* Dissolve Activity Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(dissolveTargetAct && dissolveInfo)}
+        danger
+        title={isAr ? `إذابة النشاط ${dissolveTargetAct?.activityCode ?? ''}` : `Dissolve ${dissolveTargetAct?.activityCode ?? ''}`}
+        message={
+          dissolveInfo
+            ? isAr
+              ? `سيتم حذف هذا النشاط وربط ${dissolveInfo.predIds.length} نشاط سابق مع ${dissolveInfo.succIds.length} نشاط لاحق بعلاقات FS (Lag=0) بدون تكرار أو دورات.`
+              : `Deletes this activity and bridges ${dissolveInfo.predIds.length} predecessor(s) → ${dissolveInfo.succIds.length} successor(s) with FS Lag=0 (skipping duplicates/cycles).`
+            : ''
+        }
+        confirmLabel={isAr ? 'تأكيد الإذابة' : 'Dissolve'}
+        cancelLabel={isAr ? 'إلغاء' : 'Cancel'}
+        onCancel={() => setDissolveTargetId(null)}
+        onConfirm={() => {
+          const targetId = dissolveTargetId;
+          setDissolveTargetId(null);
+          if (!targetId) return;
+          void dissolveActivityById(targetId).then((res) => {
+            if (!res) return;
+            showToast(
+              isAr
+                ? `تمت إذابة ${res.removedActivityCode} وإنشاء ${res.addedLinksCount} علاقة جسر (FS 0)`
+                : `Dissolved ${res.removedActivityCode} — bridged ${res.addedLinksCount} FS(0) link(s)`,
+              'success',
+            );
+          });
+        }}
+      />
     </div>
   );
 }

@@ -38,9 +38,31 @@ const SCHEDULE_VIEW_MODE_STORAGE_KEY = 'startplan.scheduleViewMode.v1';
 const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
 const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
 const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
+const LINE_NUMBERS_STORAGE_KEY = 'startplan.showLineNumbers.v1';
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
 export type InspectorTab = 'details' | 'relationships' | 'steps';
+export type QuickAssignMode = 'resources' | 'predecessors' | 'successors' | 'codes';
+
+function loadPersistedLineNumbers(): boolean {
+  try {
+    return typeof window !== 'undefined'
+      ? window.localStorage.getItem(LINE_NUMBERS_STORAGE_KEY) === 'true'
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+function persistLineNumbers(value: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(LINE_NUMBERS_STORAGE_KEY, value ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface ActivityClipboard {
   mode: 'copy' | 'cut';
@@ -187,6 +209,10 @@ interface UIState {
   clipboard: ActivityClipboard | null;
   spreadsheetImportOpen: boolean;
   pasteModalTargetWbsId: string | null;
+  quickAssignMode: QuickAssignMode | null;
+  renumberModalOpen: boolean;
+  fillDownModalOpen: boolean;
+  showLineNumbers: boolean;
   inspectorActivityId: string | null;
   inspectorTab: InspectorTab;
   columnChooserOpen: boolean;
@@ -233,6 +259,10 @@ interface UIState {
   setClipboard: (clip: ActivityClipboard | null) => void;
   setSpreadsheetImportOpen: (open: boolean) => void;
   setPasteModalTargetWbsId: (wbsId: string | null) => void;
+  setQuickAssignMode: (mode: QuickAssignMode | null) => void;
+  setRenumberModalOpen: (open: boolean) => void;
+  setFillDownModalOpen: (open: boolean) => void;
+  toggleShowLineNumbers: () => void;
   setInspectorActivityId: (id: string | null, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   setColumnChooserOpen: (open: boolean) => void;
@@ -289,6 +319,10 @@ export const useUIStore = create<UIState>((set, get) => ({
   clipboard: null,
   spreadsheetImportOpen: false,
   pasteModalTargetWbsId: null,
+  quickAssignMode: null,
+  renumberModalOpen: false,
+  fillDownModalOpen: false,
+  showLineNumbers: loadPersistedLineNumbers(),
   inspectorActivityId: null,
   inspectorTab: 'details',
   columnChooserOpen: false,
@@ -396,6 +430,14 @@ export const useUIStore = create<UIState>((set, get) => ({
   setClipboard: (clipboard) => set({ clipboard }),
   setSpreadsheetImportOpen: (spreadsheetImportOpen) => set({ spreadsheetImportOpen }),
   setPasteModalTargetWbsId: (pasteModalTargetWbsId) => set({ pasteModalTargetWbsId }),
+  setQuickAssignMode: (quickAssignMode) => set({ quickAssignMode }),
+  setRenumberModalOpen: (renumberModalOpen) => set({ renumberModalOpen }),
+  setFillDownModalOpen: (fillDownModalOpen) => set({ fillDownModalOpen }),
+  toggleShowLineNumbers: () => {
+    const next = !get().showLineNumbers;
+    persistLineNumbers(next);
+    set({ showLineNumbers: next });
+  },
   setInspectorActivityId: (inspectorActivityId, tab) =>
     set((s) => ({
       inspectorActivityId,

@@ -16,6 +16,9 @@ import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
 import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
 import { SpreadsheetImportModal } from '@/components/schedule/SpreadsheetImportModal';
 import { PasteOptionsModal } from '@/components/schedule/PasteOptionsModal';
+import { QuickAssignModal } from '@/components/schedule/QuickAssignModal';
+import { RenumberIdsModal } from '@/components/schedule/RenumberIdsModal';
+import { FillDownModal } from '@/components/schedule/FillDownModal';
 import { useUIStore } from '@/store/useUIStore';
 import { useProjectStore } from '@/store/useProjectStore';
 import { getDictionary } from '@/i18n';
@@ -38,6 +41,9 @@ export function App() {
     setGlobalChangeOpen,
     setSpreadsheetImportOpen,
     setPasteModalTargetWbsId,
+    setQuickAssignMode,
+    setRenumberModalOpen,
+    setFillDownModalOpen,
     setClipboard,
     showToast,
     initPreferences,
@@ -71,6 +77,9 @@ export function App() {
         setGlobalChangeOpen(false);
         setSpreadsheetImportOpen(false);
         setPasteModalTargetWbsId(null);
+        setQuickAssignMode(null);
+        setRenumberModalOpen(false);
+        setFillDownModalOpen(false);
         setShortcutsOpen(false);
         setResetConfirmOpen(false);
         return;
@@ -145,6 +154,12 @@ export function App() {
         } else {
           setPasteModalTargetWbsId(targetWbsId);
         }
+      } else if (lower === 'e' && !e.shiftKey && useUIStore.getState().activeView === 'schedule') {
+        const ids = useUIStore.getState().selectedActivityIds;
+        if (ids.length >= 2) {
+          e.preventDefault();
+          setFillDownModalOpen(true);
+        }
       } else if (lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         void undo().then((ok) => {
@@ -160,7 +175,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setPasteModalTargetWbsId, setClipboard]);
+  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, setClipboard]);
 
   if (!initialized || loading) {
     return (
@@ -200,6 +215,9 @@ export function App() {
       <TaskInspectorModal />
       <SpreadsheetImportModal />
       <PasteOptionsModal />
+      <QuickAssignModal />
+      <RenumberIdsModal />
+      <FillDownModal />
       <ScheduleF9Modal />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ConfirmDialog
