@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Plus, Trash2, Users, X } from 'lucide-react';
+import { BarChart3, Plus, Trash2, Upload, Users, X } from 'lucide-react';
 import { computeAssignmentCost, createRateMap, getRateToBase } from '@/engine/currency';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
@@ -15,7 +15,7 @@ function fmtMoney(val: number, currency: string): string {
 }
 
 export function ResourcesView() {
-  const { locale, showToast } = useUIStore();
+  const { locale, showToast, setResourceImportModalOpen } = useUIStore();
   const {
     project,
     calendars,
@@ -200,6 +200,15 @@ export function ResourcesView() {
             <span className="text-text-muted">{isAr ? 'الفعلي:' : 'Actual:'} </span>
             <span className="font-bold text-brand">{fmtMoney(grandActualBase, base)}</span>
           </div>
+          <button
+            type="button"
+            data-testid="resources-open-import-btn"
+            onClick={() => setResourceImportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-600/40 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer transition-colors"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{isAr ? 'استيراد Excel / Sheets' : 'Import Excel / Sheets'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}

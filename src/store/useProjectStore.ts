@@ -54,6 +54,7 @@ import {
   type CopyActivityOptions,
 } from '@/engine/activityClipboard';
 import type { SpreadsheetImportPlan } from '@/engine/spreadsheetImport';
+import type { ResourceImportPlan } from '@/engine/resourceSpreadsheetImport';
 import {
   dissolveActivity,
   fillDownField,
@@ -128,6 +129,7 @@ interface ProjectState {
     nextAssignments: ResourceAssignment[],
   ) => Promise<void>;
   commitSpreadsheetImport: (plan: SpreadsheetImportPlan) => Promise<void>;
+  applyResourceSpreadsheetImport: (plan: ResourceImportPlan) => Promise<void>;
   moveActivitiesToWbs: (activityIds: string[], targetWbsId: string) => Promise<number>;
   cloneActivitiesToWbs: (
     activityIds: string[],
@@ -1147,6 +1149,65 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (plan.newActivities.length) await db.activities.bulkPut(plan.newActivities);
       if (plan.updatedActivities.length) await db.activities.bulkPut(plan.updatedActivities);
       if (plan.newDependencies.length) await db.dependencies.bulkPut(plan.newDependencies);
+    });
+  },
+
+  applyResourceSpreadsheetImport: async (plan) => {
+    const state = get();
+    if (!state.project) return;
+    if (
+      plan.newResources.length === 0 &&
+      plan.updatedResources.length === 0 &&
+      plan.newAssignments.length === 0 &&
+      plan.updatedAssignments.length === 0 &&
+      plan.replaceActivityIds.length === 0
+    ) {
+      return;
+    }
+
+    const prevBundle = state.getProjectBundle();
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    const updResMap = new Map(plan.updatedResources.map((r) => [r.id, r]));
+    const nextResources = [
+      ...state.resources.map((r) => updResMap.get(r.id) ?? r),
+      ...plan.newResources,
+    ];
+
+    const replaceActSet = new Set(plan.replaceActivityIds);
+    const removedAsgIds =
+      replaceActSet.size > 0
+        ? state.assignments.filter((a) => replaceActSet.has(a.activityId)).map((a) => a.id)
+        : [];
+    const baseAssignments =
+      replaceActSet.size > 0
+        ? state.assignments.filter((a) => !replaceActSet.has(a.activityId))
+        : state.assignments;
+
+    const updAsgMap = new Map(plan.updatedAssignments.map((a) => [a.id, a]));
+    const nextAssignments = [
+      ...baseAssignments.map((a) => updAsgMap.get(a.id) ?? a),
+      ...plan.newAssignments,
+    ];
+
+    const schedule = applyMaybeSchedule(state, {
+      ...state,
+      resources: nextResources,
+      assignments: nextAssignments,
+    });
+
+    set({
+      resources: nextResources,
+      assignments: nextAssignments,
+      schedule,
+    });
+
+    await db.transaction('rw', [db.resources, db.assignments], async () => {
+      if (plan.newResources.length) await db.resources.bulkPut(plan.newResources);
+      if (plan.updatedResources.length) await db.resources.bulkPut(plan.updatedResources);
+      if (removedAsgIds.length) await db.assignments.bulkDelete(removedAsgIds);
+      if (plan.updatedAssignments.length) await db.assignments.bulkPut(plan.updatedAssignments);
+      if (plan.newAssignments.length) await db.assignments.bulkPut(plan.newAssignments);
     });
   },
 

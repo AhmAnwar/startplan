@@ -229,6 +229,7 @@ interface UIState {
   selectedWbsId: string | null;
   clipboard: ActivityClipboard | null;
   spreadsheetImportOpen: boolean;
+  resourceImportModalOpen: boolean;
   pasteModalTargetWbsId: string | null;
   quickAssignMode: QuickAssignMode | null;
   renumberModalOpen: boolean;
@@ -280,6 +281,7 @@ interface UIState {
   setSelectedWbsId: (id: string | null) => void;
   setClipboard: (clip: ActivityClipboard | null) => void;
   setSpreadsheetImportOpen: (open: boolean) => void;
+  setResourceImportModalOpen: (open: boolean) => void;
   setPasteModalTargetWbsId: (wbsId: string | null) => void;
   setQuickAssignMode: (mode: QuickAssignMode | null) => void;
   setRenumberModalOpen: (open: boolean) => void;
@@ -342,6 +344,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   selectedWbsId: null,
   clipboard: null,
   spreadsheetImportOpen: false,
+  resourceImportModalOpen: false,
   pasteModalTargetWbsId: null,
   quickAssignMode: null,
   renumberModalOpen: false,
@@ -454,6 +457,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     ),
   setClipboard: (clipboard) => set({ clipboard }),
   setSpreadsheetImportOpen: (spreadsheetImportOpen) => set({ spreadsheetImportOpen }),
+  setResourceImportModalOpen: (resourceImportModalOpen) => set({ resourceImportModalOpen }),
   setPasteModalTargetWbsId: (pasteModalTargetWbsId) => set({ pasteModalTargetWbsId }),
   setQuickAssignMode: (quickAssignMode) => set({ quickAssignMode }),
   setRenumberModalOpen: (renumberModalOpen) => set({ renumberModalOpen }),

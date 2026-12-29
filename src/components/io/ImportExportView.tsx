@@ -22,7 +22,7 @@ import type { ImportDiagnostic } from '@/types/io';
 import { downloadBinaryFile, downloadTextFile } from '@/utils/download';
 
 export function ImportExportView() {
-  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen, setSpreadsheetImportOpen } = useUIStore();
+  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen, setSpreadsheetImportOpen, setResourceImportModalOpen } = useUIStore();
   const {
     project,
     schedule,
@@ -217,11 +217,11 @@ export function ImportExportView() {
       </div>
 
       {/* Import Section */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-xl border border-dashed border-emerald-500/50 bg-app-surface p-5 space-y-3">
           <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
             <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span>{isAr ? 'استيراد من Excel / Google Sheets' : 'Import from Excel / Sheets'}</span>
+            <span>{isAr ? 'استيراد الأنشطة (Excel / Sheets)' : 'Import Activities (Excel / Sheets)'}</span>
           </div>
           <p className="text-xs text-text-muted">
             {isAr
@@ -235,7 +235,27 @@ export function ImportExportView() {
             className="inline-flex items-center gap-2 h-9 px-4 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>{isAr ? 'فتح مستورد الجداول' : 'Open Importer'}</span>
+            <span>{isAr ? 'فتح مستورد الأنشطة' : 'Open Importer'}</span>
+          </button>
+        </div>
+        <div className="rounded-xl border border-dashed border-brand/50 bg-app-surface p-5 space-y-3">
+          <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
+            <FileSpreadsheet className="h-4 w-4 text-brand" />
+            <span>{isAr ? 'استيراد الموارد والتعيينات (Excel)' : 'Import Resources & Assignments'}</span>
+          </div>
+          <p className="text-xs text-text-muted">
+            {isAr
+              ? 'استيراد RSRC وTASKRSRC من ملف .xlsx متعدد الأوراق أو اللصق المباشر مع منحنيات P6.'
+              : 'Import RSRC & TASKRSRC multi-sheet .xlsx, .csv, or TSV paste with P6 resource curves.'}
+          </p>
+          <button
+            type="button"
+            data-testid="io-open-resource-import"
+            onClick={() => setResourceImportModalOpen(true)}
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>{isAr ? 'فتح مستورد الموارد' : 'Open Resource Importer'}</span>
           </button>
         </div>
         <div className="rounded-xl border border-dashed border-app-border-strong bg-app-surface p-5 space-y-3">
