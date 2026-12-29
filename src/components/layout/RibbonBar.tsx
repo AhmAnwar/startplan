@@ -50,18 +50,22 @@ export function RibbonBar() {
   };
 
   return (
-    <header className="h-14 shrink-0 border-b border-app-border bg-app-surface px-4 flex items-center justify-between gap-4">
-      {/* Brand Identity */}
-      <div className="flex items-center gap-2.5 shrink-0">
+    <header className="h-14 shrink-0 border-b border-app-border bg-app-surface px-4 flex items-center justify-between gap-3">
+      {/* Brand Identity (strict flex containment so long .xer project IDs never touch the divider) */}
+      <div className="flex items-center gap-2.5 min-w-0 max-w-[270px] xl:max-w-[310px] pe-3 border-e border-app-border/70 shrink-0">
         <div className="h-9 w-9 shrink-0 rounded-lg bg-brand text-white flex items-center justify-center shadow-sm">
           <HardHat className="h-5 w-5" />
         </div>
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-sm tracking-tight text-text-primary whitespace-nowrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-bold text-sm tracking-tight text-text-primary whitespace-nowrap shrink-0">
             {t.app.name}
           </span>
           {project && (
-            <span className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap shrink-0">
+            <span
+              title={project.code}
+              data-testid="ribbon-project-code"
+              className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap max-w-[148px] truncate"
+            >
               {project.code}
             </span>
           )}

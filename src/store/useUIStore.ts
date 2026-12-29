@@ -39,6 +39,27 @@ const TIME_DISPLAY_MODE_STORAGE_KEY = 'startplan.timeDisplayMode.v1';
 const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
 const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 const LINE_NUMBERS_STORAGE_KEY = 'startplan.showLineNumbers.v1';
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'startplan.sidebarCollapsed.v1';
+
+function loadPersistedSidebarCollapsed(): boolean {
+  try {
+    return typeof window !== 'undefined'
+      ? window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true'
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+function persistSidebarCollapsed(value: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, value ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
 export type InspectorTab = 'details' | 'relationships' | 'steps';
@@ -213,6 +234,7 @@ interface UIState {
   renumberModalOpen: boolean;
   fillDownModalOpen: boolean;
   showLineNumbers: boolean;
+  sidebarCollapsed: boolean;
   inspectorActivityId: string | null;
   inspectorTab: InspectorTab;
   columnChooserOpen: boolean;
@@ -263,6 +285,8 @@ interface UIState {
   setRenumberModalOpen: (open: boolean) => void;
   setFillDownModalOpen: (open: boolean) => void;
   toggleShowLineNumbers: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
   setInspectorActivityId: (id: string | null, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   setColumnChooserOpen: (open: boolean) => void;
@@ -323,6 +347,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   renumberModalOpen: false,
   fillDownModalOpen: false,
   showLineNumbers: loadPersistedLineNumbers(),
+  sidebarCollapsed: loadPersistedSidebarCollapsed(),
   inspectorActivityId: null,
   inspectorTab: 'details',
   columnChooserOpen: false,
@@ -437,6 +462,15 @@ export const useUIStore = create<UIState>((set, get) => ({
     const next = !get().showLineNumbers;
     persistLineNumbers(next);
     set({ showLineNumbers: next });
+  },
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    persistSidebarCollapsed(sidebarCollapsed);
+    set({ sidebarCollapsed });
+  },
+  toggleSidebarCollapsed: () => {
+    const next = !get().sidebarCollapsed;
+    persistSidebarCollapsed(next);
+    set({ sidebarCollapsed: next });
   },
   setInspectorActivityId: (inspectorActivityId, tab) =>
     set((s) => ({

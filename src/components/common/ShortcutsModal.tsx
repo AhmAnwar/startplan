@@ -14,6 +14,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   const items: Array<{ keys: string[]; label: string }> = isAr
     ? [
         { keys: ['F9'], label: 'فتح نافذة إعادة الجدولة (Schedule) وسجل الجدولة' },
+        { keys: ['Ctrl', 'B'], label: 'طي / توسيع القائمة الجانبية (Toggle Sidebar)' },
         { keys: ['Ctrl', 'C'], label: 'نسخ الأنشطة المحددة (Copy Activities)' },
         { keys: ['Ctrl', 'X'], label: 'قص الأنشطة المحددة للنقل بين WBS (Cut)' },
         { keys: ['Ctrl', 'V'], label: 'لصق الأنشطة داخل الـ WBS المحدد (Paste)' },
@@ -29,6 +30,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       ]
     : [
         { keys: ['F9'], label: 'Open Schedule (F9) reschedule dialog & log' },
+        { keys: ['Ctrl', 'B'], label: 'Toggle Sidebar collapse / expand' },
         { keys: ['Ctrl', 'C'], label: 'Copy selected activities to clipboard' },
         { keys: ['Ctrl', 'X'], label: 'Cut selected activities to move across WBS' },
         { keys: ['Ctrl', 'V'], label: 'Paste activities into selected WBS' },

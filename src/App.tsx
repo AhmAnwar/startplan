@@ -44,6 +44,7 @@ export function App() {
     setQuickAssignMode,
     setRenumberModalOpen,
     setFillDownModalOpen,
+    toggleSidebarCollapsed,
     setClipboard,
     showToast,
     initPreferences,
@@ -103,6 +104,11 @@ export function App() {
       if (!mod) return;
 
       const lower = e.key.toLowerCase();
+      if (lower === 'b' && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebarCollapsed();
+        return;
+      }
       if (lower === 'c' && !e.shiftKey && useUIStore.getState().activeView === 'schedule') {
         const ids = useUIStore.getState().selectedActivityIds;
         if (ids.length > 0) {
@@ -175,7 +181,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, setClipboard]);
+  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, toggleSidebarCollapsed, setClipboard]);
 
   if (!initialized || loading) {
     return (

@@ -563,13 +563,14 @@ export function WbsGrid({
           {visibleCols.map((col) => {
             const def = getColumnDef(col.id, activityCodeTypes);
             if (!def) return null;
+            const colPad = col.id === 'activityCode' ? 'ps-2.5 pe-2' : 'px-1.5';
             return (
               <div
                 key={col.id}
                 data-testid={`col-header-${col.id}`}
                 style={{ width: col.width }}
                 title={isAr ? def.labelAr : def.labelEn}
-                className={`relative shrink-0 px-1.5 border-e border-app-border h-full flex items-center ${alignClass(
+                className={`relative shrink-0 ${colPad} border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
                   def.align,
                 )}`}
               >
@@ -704,7 +705,7 @@ export function WbsGrid({
                   {showLineNumbers && (
                     <div
                       style={{ width: LINE_NUM_COL_WIDTH }}
-                      className="shrink-0 h-full flex items-center justify-center border-e border-app-border/60 font-mono text-[10px] text-text-muted bg-brand-soft/80 sticky start-0 z-10 tabular-nums"
+                      className="shrink-0 h-full flex items-center justify-center border-e border-app-border/60 font-mono text-[10px] text-text-muted bg-app-surface sticky start-0 z-10 tabular-nums"
                     >
                       {rowIndex + 1}
                     </div>
@@ -764,7 +765,9 @@ export function WbsGrid({
                         key={col.id}
                         style={{ width: col.width }}
                         title={cell.text}
-                        className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
+                        className={`shrink-0 ${
+                          col.id === 'activityCode' ? 'ps-2.5 pe-2' : 'px-1.5'
+                        } border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
                           def.align,
                         )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${toneClass(
                           cell.tone,
@@ -860,7 +863,7 @@ export function WbsGrid({
                   <div
                     data-testid={`line-num-${act.activityCode}`}
                     style={{ width: LINE_NUM_COL_WIDTH }}
-                    className="shrink-0 h-full flex items-center justify-center border-e border-app-border font-mono text-[10px] text-text-muted bg-app-surface-alt/70 sticky start-0 z-10 tabular-nums"
+                    className="shrink-0 h-full flex items-center justify-center border-e border-app-border font-mono text-[10px] text-text-muted bg-app-surface-alt sticky start-0 z-10 tabular-nums"
                   >
                     {rowIndex + 1}
                   </div>
@@ -1060,7 +1063,7 @@ export function WbsGrid({
                         key={col.id}
                         style={{ width: col.width }}
                         title={isAr ? `فتح تفاصيل ${cell.text}` : `Open details for ${cell.text}`}
-                        className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
+                        className={`shrink-0 ps-2.5 pe-2 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
                           def.align,
                         )} font-mono text-[10.5px] tabular-nums font-semibold`}
                       >
@@ -1071,7 +1074,7 @@ export function WbsGrid({
                             setSelectedActivityId(act.id);
                             setInspectorActivityId(act.id, 'details');
                           }}
-                          className="truncate text-text-primary hover:text-brand hover:underline cursor-pointer"
+                          className="min-w-0 truncate text-text-primary hover:text-brand hover:underline cursor-pointer text-start"
                         >
                           {cell.text}
                         </button>
