@@ -827,6 +827,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     let maxActualFinish: string | null = null;
     let allCompleted = descendants.length > 0;
     let anyStarted = false;
+    let minTF = Infinity;
     let minFF = Infinity;
 
     for (const act of descendants) {
@@ -839,8 +840,11 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       plannedCostBase += s.plannedCostBase;
       actualCostBase += s.actualCostBase;
       remainingCostBase += s.remainingCostBase;
-      if (!act.actualFinish && s.isCritical) anyIncompleteCritical = true;
-      if (s.freeFloat < minFF) minFF = s.freeFloat;
+      if (!act.actualFinish && act.nodeType !== 'loe') {
+        if (s.isCritical) anyIncompleteCritical = true;
+        if (s.totalFloat < minTF) minTF = s.totalFloat;
+        if (s.freeFloat < minFF) minFF = s.freeFloat;
+      }
 
       if (act.actualStart) {
         anyStarted = true;
@@ -875,7 +879,8 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         : 'not_started';
 
     const durDays = projectCal.workingDaysDelta(minES, maxEF);
-    const totalFloat = projectCal.workingDaysDelta(maxEF, maxLF);
+    // Primavera P6 WBS Total Float rollup = minimum Total Float across non-completed, non-LOE descendants
+    const totalFloat = Number.isFinite(minTF) ? minTF : 0;
     const actualDurationDays = minActualStart
       ? Math.max(
           0,

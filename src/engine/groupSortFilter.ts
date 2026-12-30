@@ -416,9 +416,11 @@ function computeGroupRollup(
       const w = s.plannedCostBase > 0 ? s.plannedCostBase : Math.max(1, a.durationDays);
       weightedPhys += a.physicalPercentComplete * w;
       weightedDur += a.durationPercentComplete * w;
-      if (s.totalFloat < minTf) minTf = s.totalFloat;
-      if (s.freeFloat < minFf) minFf = s.freeFloat;
-      if (!a.actualFinish && s.isCritical) anyIncompleteCritical = true;
+      if (!a.actualFinish && a.nodeType !== 'loe') {
+        if (s.totalFloat < minTf) minTf = s.totalFloat;
+        if (s.freeFloat < minFf) minFf = s.freeFloat;
+        if (s.isCritical) anyIncompleteCritical = true;
+      }
     }
 
     if (a.actualStart) {

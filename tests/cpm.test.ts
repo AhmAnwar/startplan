@@ -761,4 +761,55 @@ describe('CPM Regression Tests — Duration & Lag Cascading (v3.2.2)', () => {
       expect(r7.projectDurationDays - r4.projectDurationDays).toBe(3);
     }
   });
+
+  it('rolls up minimum Total Float across non-completed, non-LOE descendants (including negative float from FNLT constraint with no baseline)', () => {
+    const wbsNodes: WBSNode[] = [
+      { id: 'w-root', projectId: 'p1', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false },
+      { id: 'w-child', projectId: 'p1', parentId: 'w-root', code: '1.1', name: 'Child', nameAr: 'فرعي', sortOrder: 2, isCollapsed: false },
+    ];
+    const acts: Activity[] = [
+      // Longer normal task with TF = 0 finishing later (Jan 22)
+      act('long', 15, { wbsId: 'w-child', sortOrder: 1 }),
+      // Constrained task finishing earlier (Jan 18) with FNLT 2026-01-04 => negative TF = -10 working days!
+      act('neg', 11, {
+        wbsId: 'w-child',
+        sortOrder: 2,
+        constraintType: 'FNLT',
+        constraintDate: '2026-01-04',
+      }),
+      // Completed task whose negative TF must be ignored by parent WBS rollup
+      act('done', 2, {
+        wbsId: 'w-child',
+        sortOrder: 3,
+        actualStart: '2026-01-04',
+        actualFinish: '2026-01-05',
+        constraintType: 'FNLT',
+        constraintDate: '2025-12-01',
+      }),
+      // LOE task (must be ignored by WBS TF rollup)
+      act('loe1', 1, { wbsId: 'w-child', sortOrder: 4, nodeType: 'loe' }),
+    ];
+
+    const res = computeSchedule({
+      project: { ...BASE_PROJECT, activeBaselineId: null },
+      calendars: [MENA_CAL],
+      wbsNodes,
+      activities: acts,
+      dependencies: [],
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const negTf = res.activities['neg']!.totalFloat;
+    expect(negTf).toBe(-10);
+    expect(res.activities['long']!.totalFloat).toBe(0);
+    // Parent & child WBS MUST roll up -10 (NOT 0 from maxEF/maxLF, and NOT done task's float!)
+    expect(res.wbsRollups['w-child']!.totalFloat).toBe(-10);
+    expect(res.wbsRollups['w-root']!.totalFloat).toBe(-10);
+    expect(res.wbsRollups['w-child']!.isCritical).toBe(true);
+    expect(res.wbsRollups['w-root']!.isCritical).toBe(true);
+  });
 });

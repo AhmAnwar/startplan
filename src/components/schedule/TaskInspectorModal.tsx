@@ -1182,16 +1182,31 @@ export function TaskInspectorModal() {
             </label>
 
             <label className="space-y-1">
-              <span className="font-semibold text-text-secondary">
-                {isAr ? 'نوع القيد الزمني' : 'Constraint Type'}
+              <span className="font-semibold text-text-secondary flex items-center gap-1.5">
+                <span>{isAr ? 'نوع القيد الزمني' : 'Constraint Type'}</span>
+                {activity.constraintType !== 'ASAP' && activity.constraintDate && (
+                  <span
+                    data-testid="inspector-constraint-badge"
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                      scheduled && scheduled.totalFloat < 0
+                        ? 'bg-critical/15 text-critical'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {activity.constraintType} · {activity.constraintDate}
+                  </span>
+                )}
               </span>
               <select
+                data-testid="inspector-constraint-type"
                 value={activity.constraintType}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextType = e.target.value as ConstraintType;
                   void updateActivity(activity.id, {
-                    constraintType: e.target.value as ConstraintType,
-                  })
-                }
+                    constraintType: nextType,
+                    ...(nextType === 'ASAP' ? { constraintDate: undefined } : {}),
+                  });
+                }}
                 className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono"
               >
                 <option value="ASAP">ASAP</option>
@@ -1206,17 +1221,36 @@ export function TaskInspectorModal() {
               <span className="font-semibold text-text-secondary">
                 {isAr ? 'تاريخ القيد' : 'Constraint Date'}
               </span>
-              <input
-                type="date"
-                disabled={activity.constraintType === 'ASAP'}
-                value={activity.constraintDate ?? ''}
-                onChange={(e) =>
-                  void updateActivity(activity.id, {
-                    constraintDate: e.target.value || undefined,
-                  })
-                }
-                className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-40"
-              />
+              <div className="flex gap-1">
+                <input
+                  type="date"
+                  data-testid="inspector-constraint-date"
+                  disabled={activity.constraintType === 'ASAP'}
+                  value={activity.constraintDate ?? ''}
+                  onChange={(e) =>
+                    void updateActivity(activity.id, {
+                      constraintDate: e.target.value || undefined,
+                    })
+                  }
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-40"
+                />
+                {(activity.constraintType !== 'ASAP' || activity.constraintDate) && (
+                  <button
+                    type="button"
+                    data-testid="clear-constraint-btn"
+                    onClick={() =>
+                      void updateActivity(activity.id, {
+                        constraintType: 'ASAP',
+                        constraintDate: undefined,
+                      })
+                    }
+                    title={isAr ? 'إزالة القيد (إعادة إلى ASAP)' : 'Clear constraint (reset to ASAP)'}
+                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border border-app-border-strong bg-app-surface-alt text-text-muted hover:text-critical hover:border-critical cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </label>
           </div>
 
