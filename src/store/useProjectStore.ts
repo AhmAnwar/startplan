@@ -73,6 +73,11 @@ import { useHistoryStore } from './useHistoryStore';
 import { useUIStore } from './useUIStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import { mergeUnitsIntoList, type UnitOfMeasure } from '@/utils/unitsOfMeasure';
+import {
+  applyOOSResolutions,
+  type OOSResolutionLogEntry,
+  type OOSResolutionSelection,
+} from '@/engine/oosResolver';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType, ScheduleLogicMode } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
@@ -103,6 +108,7 @@ interface ProjectState {
   periodSnapshots: PeriodPerformanceSnapshot[];
   activitySteps: ActivityStep[];
   schedule: ScheduleComputation | null;
+  oosResolutionLog: OOSResolutionLogEntry[];
 
   bootstrap: () => Promise<void>;
   resetToSeed: () => Promise<void>;
@@ -206,6 +212,9 @@ interface ProjectState {
   ) => Promise<{ ok: true; dependency: Dependency } | { ok: false; error: CycleError }>;
   updateDependency: (depId: string, patch: Partial<Pick<Dependency, 'type' | 'lagDays'>>) => Promise<void>;
   deleteDependency: (depId: string) => Promise<void>;
+  applyOOSResolutionBatch: (
+    selections: OOSResolutionSelection[],
+  ) => Promise<{ appliedCount: number; logEntries: OOSResolutionLogEntry[] }>;
 }
 
 function runCpmFromState(state: {
@@ -275,6 +284,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   periodSnapshots: [],
   activitySteps: [],
   schedule: null,
+  oosResolutionLog: [],
 
   recalculateSchedule: () => {
     const schedule = runCpmFromState(get());
@@ -933,6 +943,40 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       schedule: applyMaybeSchedule(state, { ...state, dependencies: nextDeps }),
     });
     await db.dependencies.delete(depId);
+  },
+
+  applyOOSResolutionBatch: async (selections) => {
+    const state = get();
+    if (!state.project || selections.length === 0) {
+      return { appliedCount: 0, logEntries: [] };
+    }
+    const prevBundle = state.getProjectBundle();
+    const result = applyOOSResolutions(state.activities, state.dependencies, selections);
+    if (result.logEntries.length === 0) {
+      return { appliedCount: 0, logEntries: [] };
+    }
+
+    if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+
+    // Explicit Resolve always recalculates CPM immediately so dates & OOS badge refresh
+    const nextSchedule = runCpmFromState({
+      ...state,
+      dependencies: result.updatedDependencies,
+    });
+    useUIStore.getState().setScheduleDirty(false);
+
+    set({
+      dependencies: result.updatedDependencies,
+      schedule: nextSchedule,
+      oosResolutionLog: [...state.oosResolutionLog, ...result.logEntries],
+    });
+
+    await db.transaction('rw', [db.dependencies], async () => {
+      if (result.removedIds.length > 0) await db.dependencies.bulkDelete(result.removedIds);
+      if (result.modifiedDeps.length > 0) await db.dependencies.bulkPut(result.modifiedDeps);
+    });
+
+    return { appliedCount: result.logEntries.length, logEntries: result.logEntries };
   },
 
   upsertResource: async (resource) => {

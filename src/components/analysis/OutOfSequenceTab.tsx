@@ -2,14 +2,23 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Download,
   Edit3,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   GitBranch,
+  Wand2,
 } from 'lucide-react';
 import { compareScheduleLogicModes } from '@/engine/outOfSequence';
+import {
+  buildOOSResolutionPlans,
+  exportOOSResolutionLog,
+  type OOSFsStrategy,
+  type OOSResolutionSelection,
+} from '@/engine/oosResolver';
 import { exportOosExcel, exportOosPdf } from '@/engine/exporters/oosExporter';
+import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { ScheduleLogicMode } from '@/types/domain';
@@ -18,19 +27,105 @@ import { downloadBinaryFile } from '@/utils/download';
 export function OutOfSequenceTab() {
   const { locale, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } =
     useUIStore();
-  const { project, schedule, getProjectBundle, updateProjectFields } = useProjectStore();
+  const {
+    project,
+    calendars,
+    activities,
+    dependencies,
+    schedule,
+    oosResolutionLog,
+    getProjectBundle,
+    updateProjectFields,
+    applyOOSResolutionBatch,
+  } = useProjectStore();
   const isAr = locale === 'ar';
 
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [fsStrategy, setFsStrategy] = useState<OOSFsStrategy>('ss_actual_lag');
+  const [chosenOptionIds, setChosenOptionIds] = useState<Record<string, string>>({});
+  const [selectedDepIds, setSelectedDepIds] = useState<Set<string>>(new Set());
+  const [resolving, setResolving] = useState(false);
 
   const report = useMemo(() => {
     if (!project || !schedule?.ok) return null;
     const bundle = getProjectBundle();
     if (!bundle) return null;
     return compareScheduleLogicModes(bundle);
-  }, [project, schedule, getProjectBundle]);
+  }, [project, schedule, activities, dependencies, calendars, getProjectBundle]);
+
+  const plans = useMemo(() => {
+    if (!report || !project) return [];
+    return buildOOSResolutionPlans(report.oosItems, activities, dependencies, calendars, {
+      defaultFsStrategy: fsStrategy,
+      defaultCalendarId: project.defaultCalendarId,
+    });
+  }, [report, project, activities, dependencies, calendars, fsStrategy]);
 
   if (!project || !report) return null;
+
+  const getChosenOption = (plan: (typeof plans)[number]) => {
+    const manualId = chosenOptionIds[plan.item.dependencyId];
+    return (
+      plan.options.find((o) => o.id === manualId && !o.disabled) ??
+      plan.options.find((o) => o.id === plan.recommendedOptionId) ??
+      plan.options[0]!
+    );
+  };
+
+  const validSelectedDepIds = plans
+    .map((p) => p.item.dependencyId)
+    .filter((id) => selectedDepIds.has(id));
+  const allSelected = plans.length > 0 && validSelectedDepIds.length === plans.length;
+
+  const handleToggleSelectAll = () => {
+    if (allSelected) setSelectedDepIds(new Set());
+    else setSelectedDepIds(new Set(plans.map((p) => p.item.dependencyId)));
+  };
+
+  const handleToggleRow = (depId: string) => {
+    setSelectedDepIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(depId)) next.delete(depId);
+      else next.add(depId);
+      return next;
+    });
+  };
+
+  const handleApplySelections = async (selections: OOSResolutionSelection[]) => {
+    if (selections.length === 0) return;
+    setResolving(true);
+    try {
+      const res = await applyOOSResolutionBatch(selections);
+      if (res.appliedCount > 0) {
+        setSelectedDepIds((prev) => {
+          const next = new Set(prev);
+          for (const s of selections) next.delete(s.dependencyId);
+          return next;
+        });
+        showToast(
+          isAr
+            ? `تم حل ${res.appliedCount} تعارض تسلسل — يمكنك التراجع عبر Ctrl+Z`
+            : `Resolved ${res.appliedCount} OOS link(s) — Undo (Ctrl+Z) available`,
+          'success',
+        );
+      }
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  const handleExportLog = () => {
+    const bytes = exportOOSResolutionLog(oosResolutionLog, locale);
+    downloadBinaryFile(
+      'StartPlan_OOS_Resolution_Log.xlsx',
+      bytes,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    showToast(
+      isAr ? 'تم تصدير سجل حل تعارضات التسلسل (.xlsx)' : 'Exported StartPlan_OOS_Resolution_Log.xlsx',
+      'success',
+    );
+  };
 
   const currentMode: ScheduleLogicMode = project.scheduleLogicMode ?? 'retained_logic';
 
@@ -213,33 +308,112 @@ export function OutOfSequenceTab() {
         })}
       </div>
 
-      {/* Out-of-Sequence Violations Table */}
+      {/* Out-of-Sequence Violations & Interactive Resolver */}
       <div className="rounded-xl border border-app-border bg-app-surface overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-app-border bg-app-surface-alt flex items-center justify-between">
+        <div className="px-4 py-2.5 border-b border-app-border bg-app-surface-alt flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-500" />
+            <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
             <span>
               {isAr
                 ? `تعارضات التسلسل المنطقي (OOS — ${report.oosItems.length})`
-                : `Out-of-Sequence (OOS) Violations (${report.oosItems.length})`}
+                : `Out-of-Sequence (OOS) Resolver (${report.oosItems.length})`}
             </span>
           </h3>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-text-muted hidden sm:inline">
+                {isAr ? 'خيار FS الافتراضي:' : 'Default FS Fix:'}
+              </span>
+              <SegmentedTabs
+                value={fsStrategy}
+                onChange={(next) => {
+                  setFsStrategy(next);
+                  setChosenOptionIds({});
+                }}
+                size="sm"
+                ariaLabel={isAr ? 'استراتيجية حل علاقات FS' : 'Default FS fix strategy'}
+                items={[
+                  {
+                    id: 'ss_actual_lag',
+                    label: isAr ? 'SS + الفارق الفعلي' : 'SS + Actual Lag',
+                    testId: 'oos-strategy-actual',
+                  },
+                  {
+                    id: 'ss_zero_lag',
+                    label: isAr ? 'SS (0ي)' : 'SS (0d)',
+                    testId: 'oos-strategy-zero',
+                  },
+                ]}
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="oos-apply-selected-btn"
+              disabled={resolving || validSelectedDepIds.length === 0}
+              onClick={() => {
+                const sels = plans
+                  .filter((p) => selectedDepIds.has(p.item.dependencyId))
+                  .map((p) => ({
+                    dependencyId: p.item.dependencyId,
+                    option: getChosenOption(p),
+                  }));
+                void handleApplySelections(sels);
+              }}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-40 text-white font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>
+                {isAr
+                  ? `تطبيق المحدد (${validSelectedDepIds.length})`
+                  : `Apply Selected (${validSelectedDepIds.length})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="oos-export-log-btn"
+              disabled={oosResolutionLog.length === 0}
+              onClick={handleExportLog}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {isAr
+                  ? `سجل التغييرات (${oosResolutionLog.length})`
+                  : `Change Log (${oosResolutionLog.length})`}
+              </span>
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse" data-testid="oos-violations-table">
             <thead className="bg-app-surface-alt border-b border-app-border text-text-muted font-semibold">
               <tr>
-                <th className="py-2 px-3 text-start">{isAr ? 'السابق' : 'Predecessor'}</th>
-                <th className="py-2 px-3 text-start">{isAr ? 'اللاحق' : 'Successor'}</th>
-                <th className="py-2 px-2 text-center">{isAr ? 'النوع' : 'Type'}</th>
-                <th className="py-2 px-3 text-start">{isAr ? 'سبب التعارض' : 'Reason'}</th>
-                <th className="py-2 px-2 text-center">{isAr ? 'التداخل' : 'Overlap'}</th>
+                <th className="py-2 px-2.5 text-center w-9">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    disabled={plans.length === 0}
+                    onChange={handleToggleSelectAll}
+                    aria-label={isAr ? 'تحديد الكل' : 'Select all'}
+                    data-testid="oos-select-all"
+                    className="h-3.5 w-3.5 accent-blue-600 cursor-pointer"
+                  />
+                </th>
+                <th className="py-2 px-2.5 text-start">{isAr ? 'السابق' : 'Predecessor'}</th>
+                <th className="py-2 px-2.5 text-start">{isAr ? 'اللاحق' : 'Successor'}</th>
+                <th className="py-2 px-2 text-center">{isAr ? 'الحالي' : 'Link'}</th>
+                <th className="py-2 px-2.5 text-start min-w-[230px]">
+                  {isAr ? 'الحل المقترح (Lag ≥ 0)' : 'Recommended Fix (Lag ≥ 0)'}
+                </th>
                 <th className="py-2 px-2 text-center">{isAr ? 'الخطورة' : 'Severity'}</th>
-                <th className="py-2 px-2 text-center">{isAr ? 'إجراءات' : 'Actions'}</th>
+                <th className="py-2 px-2 text-center">{isAr ? 'إجراء' : 'Action'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-app-border">
-              {report.oosItems.length === 0 ? (
+              {plans.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-text-muted">
                     {isAr
@@ -248,80 +422,175 @@ export function OutOfSequenceTab() {
                   </td>
                 </tr>
               ) : (
-                report.oosItems.map((item) => (
-                  <tr key={item.dependencyId} className="hover:bg-app-surface-alt/60">
-                    <td className="py-2 px-3">
-                      <button
-                        type="button"
-                        dir="ltr"
-                        onClick={() => setInspectorActivityId(item.predecessorId)}
-                        title={isAr ? 'فتح تفاصيل النشاط السابق' : 'Open predecessor details'}
-                        className="font-mono font-bold text-brand hover:underline cursor-pointer"
-                      >
-                        {item.predecessorCode}
-                      </button>
-                      <div className="text-[10.5px] text-text-muted truncate max-w-[160px]">
-                        {isAr ? item.predecessorNameAr : item.predecessorName}
-                      </div>
-                    </td>
-                    <td className="py-2 px-3">
-                      <button
-                        type="button"
-                        dir="ltr"
-                        onClick={() => setInspectorActivityId(item.successorId)}
-                        title={isAr ? 'فتح تفاصيل النشاط اللاحق' : 'Open successor details'}
-                        className="font-mono font-bold text-brand hover:underline cursor-pointer"
-                      >
-                        {item.successorCode}
-                      </button>
-                      <div className="text-[10.5px] text-text-muted truncate max-w-[160px]">
-                        {isAr ? item.successorNameAr : item.successorName}
-                      </div>
-                    </td>
-                    <td dir="ltr" className="py-2 px-2 text-center font-mono font-semibold">
-                      {item.type}{item.lagDays !== 0 ? (item.lagDays > 0 ? `+${item.lagDays}` : item.lagDays) : ''}
-                    </td>
-                    <td className="py-2 px-3 text-[11px] text-critical">
-                      {isAr ? item.violationReasonAr : item.violationReasonEn}
-                    </td>
-                    <td dir="ltr" className="py-2 px-2 text-center font-mono tabular-nums">
-                      {item.overlapDays}d
-                    </td>
-                    <td className="py-2 px-2 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          item.severity === 'high'
-                            ? 'bg-red-500/15 text-red-700 dark:text-red-400'
-                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                        }`}
-                      >
-                        {item.severity}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2 text-center">
-                      <div className="inline-flex items-center gap-1">
+                plans.map((plan) => {
+                  const item = plan.item;
+                  const chosen = getChosenOption(plan);
+                  const checked = selectedDepIds.has(item.dependencyId);
+                  const hasDisabledReverse = plan.options.some(
+                    (o) => o.kind === 'reverse_link' && o.disabled,
+                  );
+
+                  return (
+                    <tr
+                      key={item.dependencyId}
+                      data-testid={`oos-row-${item.predecessorCode}-${item.successorCode}`}
+                      className={`hover:bg-app-surface-alt/60 ${checked ? 'bg-brand-soft/25' : ''}`}
+                    >
+                      <td className="py-2 px-2.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleRow(item.dependencyId)}
+                          aria-label={`${item.predecessorCode} -> ${item.successorCode}`}
+                          className="h-3.5 w-3.5 accent-blue-600 cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-2 px-2.5">
                         <button
                           type="button"
+                          dir="ltr"
+                          onClick={() => setInspectorActivityId(item.predecessorId)}
+                          title={isAr ? 'فتح تفاصيل النشاط السابق' : 'Open predecessor details'}
+                          className="font-mono font-bold text-brand hover:underline cursor-pointer"
+                        >
+                          {item.predecessorCode}
+                        </button>
+                        <div className="text-[10.5px] text-text-muted truncate max-w-[140px]">
+                          {isAr ? item.predecessorNameAr : item.predecessorName}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2.5">
+                        <button
+                          type="button"
+                          dir="ltr"
                           onClick={() => setInspectorActivityId(item.successorId)}
-                          className="inline-flex items-center gap-1 h-6 px-2 rounded border border-app-border bg-app-surface-alt hover:border-brand text-[10.5px] cursor-pointer"
+                          title={isAr ? 'فتح تفاصيل النشاط اللاحق' : 'Open successor details'}
+                          className="font-mono font-bold text-brand hover:underline cursor-pointer"
                         >
-                          <Edit3 className="h-3 w-3" />
-                          <span>{isAr ? 'تعديل' : 'Edit'}</span>
+                          {item.successorCode}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedActivityId(item.successorId);
-                            setActiveView('schedule');
-                          }}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded border border-app-border bg-app-surface-alt hover:border-brand cursor-pointer"
+                        <div className="text-[10.5px] text-text-muted truncate max-w-[140px]">
+                          {isAr ? item.successorNameAr : item.successorName}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <div dir="ltr" className="font-mono font-semibold text-critical">
+                          {item.type}
+                          {item.lagDays !== 0
+                            ? item.lagDays > 0
+                              ? `+${item.lagDays}d`
+                              : `${item.lagDays}d`
+                            : '+0d'}
+                        </div>
+                        <div dir="ltr" className="text-[10px] font-mono text-text-muted">
+                          {item.overlapDays}d
+                        </div>
+                      </td>
+                      <td className="py-2 px-2.5 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            data-testid={`oos-fix-select-${item.predecessorCode}-${item.successorCode}`}
+                            value={chosen.id}
+                            onChange={(e) =>
+                              setChosenOptionIds((prev) => ({
+                                ...prev,
+                                [item.dependencyId]: e.target.value,
+                              }))
+                            }
+                            className="h-7 max-w-[230px] px-2 rounded border border-app-border-strong bg-app-surface-alt text-[11px] font-medium text-text-primary"
+                          >
+                            {plan.options.map((opt) => (
+                              <option key={opt.id} value={opt.id} disabled={opt.disabled}>
+                                {isAr ? opt.labelAr : opt.labelEn}
+                                {opt.recommended ? (isAr ? ' ★' : ' ★') : ''}
+                                {opt.disabled
+                                  ? ` (${isAr ? opt.disabledReasonAr : opt.disabledReasonEn})`
+                                  : ''}
+                              </option>
+                            ))}
+                          </select>
+
+                          {chosen.createsOpenEnd && (
+                            <span
+                              title={
+                                isAr
+                                  ? 'حذف هذه العلاقة يُنشئ نهاية مفتوحة (DCMA #1)'
+                                  : 'Removing this link creates a DCMA #1 Open End'
+                              }
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap"
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              {isAr ? 'نهاية مفتوحة' : 'Open End'}
+                            </span>
+                          )}
+
+                          {hasDisabledReverse && (
+                            <span
+                              title={
+                                isAr
+                                  ? 'تم تعطيل عكس الاتجاه لتجنب حلقة دائرية أو تكرار'
+                                  : 'Reverse disabled to prevent cycle or duplicate link'
+                              }
+                              className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-app-surface-alt border border-app-border text-text-muted text-[9.5px] font-semibold whitespace-nowrap"
+                            >
+                              {isAr ? 'العكس محظور' : 'Cycle Guard'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-text-muted leading-snug max-w-[360px]">
+                          {isAr ? chosen.reasonAr : chosen.reasonEn}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            item.severity === 'high'
+                              ? 'bg-red-500/15 text-red-700 dark:text-red-400'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                          }`}
                         >
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {item.severity}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-testid={`oos-apply-row-${item.predecessorCode}-${item.successorCode}`}
+                            disabled={resolving || chosen.disabled}
+                            onClick={() =>
+                              void handleApplySelections([
+                                { dependencyId: item.dependencyId, option: chosen },
+                              ])
+                            }
+                            className="h-6 px-2 rounded bg-brand hover:bg-brand-hover disabled:opacity-40 text-white text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            {isAr ? 'تطبيق' : 'Apply'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInspectorActivityId(item.successorId)}
+                            title={isAr ? 'تعديل يدوي' : 'Inspect successor'}
+                            className="h-6 w-6 inline-flex items-center justify-center rounded border border-app-border bg-app-surface-alt hover:border-brand cursor-pointer"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedActivityId(item.successorId);
+                              setActiveView('schedule');
+                            }}
+                            title={isAr ? 'عرض في جانت' : 'Show on Gantt'}
+                            className="h-6 w-6 inline-flex items-center justify-center rounded border border-app-border bg-app-surface-alt hover:border-brand cursor-pointer"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
