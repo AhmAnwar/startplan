@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { SegmentedTabs } from '@/components/common/SegmentedTabs';
+import { SearchableActivityPicker } from '@/components/common/SearchableActivityPicker';
 import { RelationshipColumnsPopover } from './RelationshipColumnsPopover';
 import {
   RELATIONSHIP_COLUMN_MAP,
@@ -202,7 +203,8 @@ export function TaskInspectorModal() {
   const predecessors = dependencies.filter((d) => d.successorId === activity.id);
   const successors = dependencies.filter((d) => d.predecessorId === activity.id);
   const actMap = new Map(activities.map((a) => [a.id, a]));
-  const availablePreds = activities.filter((a) => a.id !== activity.id);
+  const excludedPredIds = new Set([activity.id, ...predecessors.map((d) => d.predecessorId)]);
+  const excludedSuccIds = new Set([activity.id, ...successors.map((d) => d.successorId)]);
   const totalStepWeight = computeStepsTotalWeight(stepsForActivity);
   const computedStepPct = computePhysicalPercentFromSteps(stepsForActivity);
 
@@ -752,25 +754,19 @@ export function TaskInspectorModal() {
                 {renderRelTable('pred', predecessors)}
 
                 <form onSubmit={handleAddPredecessor} className="flex flex-wrap gap-2 items-center">
-                  <select
-                    required
-                    data-testid="add-pred-select"
+                  <SearchableActivityPicker
+                    testId="add-pred-select"
+                    activities={activities}
+                    wbsNodes={wbsNodes}
                     value={newPredId}
-                    onChange={(e) => {
-                      setNewPredId(e.target.value);
+                    excludeIds={excludedPredIds}
+                    placeholder={isAr ? 'اختر نشاطًا سابقًا...' : 'Select predecessor...'}
+                    onChange={(id) => {
+                      setNewPredId(id);
                       setCycleError(null);
                     }}
-                    className="flex-1 min-w-[180px] h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
-                  >
-                    <option value="">
-                      {isAr ? 'اختر نشاطًا سابقًا...' : 'Select predecessor...'}
-                    </option>
-                    {availablePreds.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.activityCode} — {isAr ? a.nameAr : a.name}
-                      </option>
-                    ))}
-                  </select>
+                    className="flex-1 min-w-[200px]"
+                  />
                   <select
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as DependencyType)}
@@ -825,25 +821,19 @@ export function TaskInspectorModal() {
                 {renderRelTable('succ', successors)}
 
                 <form onSubmit={handleAddSuccessor} className="flex flex-wrap gap-2 items-center">
-                  <select
-                    required
-                    data-testid="add-succ-select"
+                  <SearchableActivityPicker
+                    testId="add-succ-select"
+                    activities={activities}
+                    wbsNodes={wbsNodes}
                     value={newSuccId}
-                    onChange={(e) => {
-                      setNewSuccId(e.target.value);
+                    excludeIds={excludedSuccIds}
+                    placeholder={isAr ? 'اختر نشاطًا لاحقًا...' : 'Select successor...'}
+                    onChange={(id) => {
+                      setNewSuccId(id);
                       setSuccCycleError(null);
                     }}
-                    className="flex-1 min-w-[180px] h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
-                  >
-                    <option value="">
-                      {isAr ? 'اختر نشاطًا لاحقًا...' : 'Select successor...'}
-                    </option>
-                    {availablePreds.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.activityCode} — {isAr ? a.nameAr : a.name}
-                      </option>
-                    ))}
-                  </select>
+                    className="flex-1 min-w-[200px]"
+                  />
                   <select
                     value={newSuccType}
                     onChange={(e) => setNewSuccType(e.target.value as DependencyType)}

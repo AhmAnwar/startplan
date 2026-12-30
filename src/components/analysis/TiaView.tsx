@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { SearchableActivityPicker } from '@/components/common/SearchableActivityPicker';
 import { exportTiaExcel, exportTiaPdf } from '@/engine/exporters/tiaExporter';
 import { runTimeImpactAnalysis } from '@/engine/tia';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -36,6 +37,7 @@ export function TiaView() {
   const {
     project,
     activities,
+    wbsNodes,
     calendars,
     delayEvents,
     getProjectBundle,
@@ -253,24 +255,28 @@ export function TiaView() {
               <input type="number" min={0} value={durationDays} onChange={(e) => setDurationDays(Number(e.target.value))} className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono" />
             </label>
           </div>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'نشاط سابق (اختياري)' : 'Predecessor Activity'}</span>
-            <select value={predId} onChange={(e) => setPredId(e.target.value)} className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt">
-              <option value="">{isAr ? 'بدون' : 'None'}</option>
-              {activities.map((a) => (
-                <option key={a.id} value={a.id}>{a.activityCode} — {isAr ? a.nameAr : a.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'نشاط لاحق متأثر' : 'Successor Activity'}</span>
-            <select value={succId} onChange={(e) => setSuccId(e.target.value)} className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt">
-              <option value="">{isAr ? 'بدون' : 'None'}</option>
-              {activities.map((a) => (
-                <option key={a.id} value={a.id}>{a.activityCode} — {isAr ? a.nameAr : a.name}</option>
-              ))}
-            </select>
-          </label>
+          <div className="space-y-1">
+            <span className="font-semibold text-text-secondary block">{isAr ? 'نشاط سابق (اختياري)' : 'Predecessor Activity'}</span>
+            <SearchableActivityPicker
+              activities={activities}
+              wbsNodes={wbsNodes}
+              value={predId}
+              placeholder={isAr ? 'بدون' : 'None'}
+              onChange={setPredId}
+              className="w-full"
+            />
+          </div>
+          <div className="space-y-1">
+            <span className="font-semibold text-text-secondary block">{isAr ? 'نشاط لاحق متأثر' : 'Successor Activity'}</span>
+            <SearchableActivityPicker
+              activities={activities}
+              wbsNodes={wbsNodes}
+              value={succId}
+              placeholder={isAr ? 'بدون' : 'None'}
+              onChange={setSuccId}
+              className="w-full"
+            />
+          </div>
           <label className="space-y-1">
             <span className="font-semibold text-text-secondary">{isAr ? 'نوع العلاقة' : 'Link Type'}</span>
             <select value={linkType} onChange={(e) => setLinkType(e.target.value as DependencyType)} className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono">

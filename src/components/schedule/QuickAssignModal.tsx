@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { GitFork, Link2, Tags, Users, X } from 'lucide-react';
+import { SearchableActivityPicker } from '@/components/common/SearchableActivityPicker';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -15,6 +16,7 @@ export function QuickAssignModal() {
   } = useUIStore();
   const {
     activities,
+    wbsNodes,
     resources,
     activityCodeTypes,
     activityCodeValues,
@@ -203,25 +205,27 @@ export function QuickAssignModal() {
 
           {(quickAssignMode === 'predecessors' || quickAssignMode === 'successors') && (
             <>
-              <label className="block space-y-1">
+              <div className="block space-y-1">
                 <span className="font-semibold text-text-secondary">
                   {quickAssignMode === 'predecessors'
                     ? isAr ? 'النشاط السابق' : 'Predecessor Activity'
                     : isAr ? 'النشاط اللاحق' : 'Successor Activity'}
                 </span>
-                <select
-                  data-testid="qa-link-activity-select"
+                <SearchableActivityPicker
+                  testId="qa-link-activity-select"
+                  activities={activities}
+                  wbsNodes={wbsNodes}
                   value={effectiveLinkedId}
-                  onChange={(e) => setLinkedActivityId(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-md border border-app-border-strong bg-app-surface-alt"
-                >
-                  {linkCandidates.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.activityCode} — {isAr ? a.nameAr : a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  excludeIds={selectedActivityIds}
+                  placeholder={
+                    quickAssignMode === 'predecessors'
+                      ? isAr ? 'اختر نشاطًا سابقًا...' : 'Select predecessor...'
+                      : isAr ? 'اختر نشاطًا لاحقًا...' : 'Select successor...'
+                  }
+                  onChange={setLinkedActivityId}
+                  className="w-full"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="font-semibold text-text-secondary">{isAr ? 'نوع العلاقة' : 'Link Type'}</span>
