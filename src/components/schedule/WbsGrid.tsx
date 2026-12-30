@@ -41,6 +41,7 @@ import {
   formatGroupCell,
   formatWbsCell,
   getColumnDef,
+  getColumnMaxWidth,
   getVisibleColumns,
   resolveColumnAlign,
   resolveColumnHeaderLabel,
@@ -365,10 +366,13 @@ export function WbsGrid({
 
   const totalWidth = useMemo(
     () =>
-      visibleCols.reduce((sum, c) => sum + c.width, 0) +
+      visibleCols.reduce((sum, c) => {
+        const def = getColumnDef(c.id, activityCodeTypes);
+        return sum + (def ? resolveColumnWidth(c, def) : c.width);
+      }, 0) +
       ACTIONS_COL_WIDTH +
       (showLineNumbers ? LINE_NUM_COL_WIDTH : 0),
-    [visibleCols, showLineNumbers],
+    [visibleCols, showLineNumbers, activityCodeTypes],
   );
 
   const selectedIdsInDisplayOrder = useMemo(() => {
@@ -525,6 +529,25 @@ export function WbsGrid({
     }
   };
 
+  const autoFitColumn = (colId: WbsColumnId) => {
+    const def = getColumnDef(colId, activityCodeTypes);
+    if (!def) return;
+    const maxW = getColumnMaxWidth(colId);
+    const headerLen = (isAr ? def.labelAr : def.labelEn).length;
+    let bestPx = Math.max(def.defaultWidth, headerLen * 6.5 + 24);
+    for (const row of rows) {
+      if (row.kind === 'activity') {
+        const cellText = formatActivityCell(colId, row.activity, schedule?.ok ? schedule.activities[row.activity.id] : undefined, fmtCtx).text;
+        const extraPx = colId === 'name' ? 8 + row.depth * 14 + 54 : 24;
+        bestPx = Math.max(bestPx, cellText.length * 6.8 + extraPx);
+      } else if (row.kind === 'wbs' && colId === 'name') {
+        const wbsText = isAr ? row.wbs.nameAr : row.wbs.name;
+        bestPx = Math.max(bestPx, wbsText.length * 7.2 + 8 + row.depth * 14 + 44);
+      }
+    }
+    resizeColumn(colId, Math.max(def.minWidth, Math.min(maxW, Math.round(bestPx))));
+  };
+
   const startResizeColumn = (e: React.PointerEvent, colId: WbsColumnId, initialWidth: number) => {
     e.preventDefault();
     e.stopPropagation();
@@ -604,9 +627,14 @@ export function WbsGrid({
                 )}`}
               >
                 <span className="line-clamp-2 leading-tight whitespace-normal break-words">{headerLabel}</span>
-                {/* Resize Handle */}
+                {/* Resize Handle (drag to resize, double-click to auto-fit) */}
                 <div
                   onPointerDown={(e) => startResizeColumn(e, col.id, colW)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    autoFitColumn(col.id);
+                  }}
+                  title={isAr ? 'اسحب لتغيير العرض أو انقر مرتين للاحتواء التلقائي' : 'Drag to resize · Double-click to auto-fit'}
                   className="absolute top-0 bottom-0 end-0 w-1.5 cursor-col-resize hover:bg-brand/60 transition-colors"
                 />
               </div>

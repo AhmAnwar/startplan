@@ -65,6 +65,15 @@ describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts — v4.1)',
     expect(clampColumnOverride({ widthPx: 5 })?.widthPx).toBe(40); // clamped min
     expect(clampColumnOverride({ customTitle: '   ' })).toBeUndefined();
 
+    // v4.3.1: Per-column max width caps (900px for Activity Name, 600px for Lists, 420px default)
+    expect(clampColumnOverride({ widthPx: 750 }, 'name')?.widthPx).toBe(750);
+    expect(clampColumnOverride({ widthPx: 1500 }, 'name')?.widthPx).toBe(900);
+    expect(clampColumnOverride({ widthPx: 550 }, 'predecessors')?.widthPx).toBe(550);
+    expect(clampColumnOverride({ widthPx: 900 }, 'predecessors')?.widthPx).toBe(600);
+    expect(clampColumnOverride({ widthPx: 900 }, 'duration')?.widthPx).toBe(420);
+    expect(clampColumnOverride({ widthPx: -50 }, 'name')?.widthPx).toBe(40);
+    expect(clampColumnOverride({ widthPx: Number.NaN }, 'name')).toBeUndefined();
+
     // v4.1.1: Default labels MUST be full unambiguous Primavera P6 names (no short codes)
     const fullNameChecks: Array<[string, string]> = [
       ['duration', 'Original Duration'],

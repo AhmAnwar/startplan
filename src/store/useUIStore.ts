@@ -16,6 +16,7 @@ import { APP_SETTING_KEYS, loadUIPreferences, setSetting } from '@/db/repository
 import {
   WBS_COLUMN_MAP,
   buildColumnConfigFromPreset,
+  getColumnMaxWidth,
   getDefaultColumnConfig,
   normalizeColumnConfig,
   type WbsColumnId,
@@ -843,9 +844,20 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   resizeColumn: (colId, width) => {
     const def = WBS_COLUMN_MAP[colId];
-    const minW = def?.minWidth ?? 64;
-    const clamped = Math.max(minW, Math.min(520, Math.round(width)));
-    const next = get().columnConfig.map((c) => (c.id === colId ? { ...c, width: clamped } : c));
+    const minW = def?.minWidth ?? 40;
+    const maxW = getColumnMaxWidth(colId);
+    const clamped = Math.max(minW, Math.min(maxW, Math.round(width)));
+    const next = get().columnConfig.map((c) =>
+      c.id === colId
+        ? {
+            ...c,
+            width: clamped,
+            ...(c.override?.widthPx !== undefined
+              ? { override: { ...c.override, widthPx: clamped } }
+              : {}),
+          }
+        : c,
+    );
     persistColumns(next);
     set({ columnConfig: next });
   },

@@ -23,6 +23,7 @@ import {
   buildColumnConfigFromPreset,
   clampColumnOverride,
   getColumnDef,
+  getColumnMaxWidth,
   getDefaultColumnConfig,
   resolveColumnAlign,
   resolveColumnHeaderLabel,
@@ -250,7 +251,7 @@ export function ColumnChooserModal() {
       widthPx: Number.isFinite(parsedW) ? parsedW : undefined,
       align: editAlign,
     };
-    const cleaned = clampColumnOverride(rawOverride);
+    const cleaned = clampColumnOverride(rawOverride, editingColId);
     const nextWidth = cleaned?.widthPx ?? def.defaultWidth;
     setDraft((prev) =>
       prev.map((c) =>
@@ -569,11 +570,15 @@ export function ColumnChooserModal() {
                     />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10px] text-text-muted">{isAr ? 'العرض (px)' : 'Width (px)'}</span>
+                    <span className="text-[10px] text-text-muted">
+                      {isAr
+                        ? `العرض (px، حتى ${getColumnMaxWidth(editingColId)})`
+                        : `Width (px, max ${getColumnMaxWidth(editingColId)})`}
+                    </span>
                     <input
                       type="number"
                       min={40}
-                      max={420}
+                      max={getColumnMaxWidth(editingColId)}
                       value={editWidth}
                       onChange={(e) => setEditWidth(e.target.value)}
                       className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-xs"

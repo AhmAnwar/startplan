@@ -441,15 +441,32 @@ export const WBS_COLUMN_PRESETS: readonly WbsColumnPreset[] = [
   },
 ] as const;
 
-export function clampColumnOverride(override?: ColumnOverride): ColumnOverride | undefined {
+export function getColumnMaxWidth(colId?: WbsColumnId | string): number {
+  if (colId === 'name') return 900;
+  if (
+    colId === 'predecessors' ||
+    colId === 'successors' ||
+    colId === 'resourcesList' ||
+    colId === 'wbsName'
+  ) {
+    return 600;
+  }
+  return 420;
+}
+
+export function clampColumnOverride(
+  override?: ColumnOverride,
+  colId?: WbsColumnId | string,
+): ColumnOverride | undefined {
   if (!override) return undefined;
+  const maxW = getColumnMaxWidth(colId);
   const out: ColumnOverride = {};
   if (typeof override.customTitle === 'string') {
     const trimmed = override.customTitle.trim();
     if (trimmed) out.customTitle = trimmed.slice(0, 80);
   }
   if (typeof override.widthPx === 'number' && Number.isFinite(override.widthPx)) {
-    out.widthPx = Math.max(40, Math.min(420, Math.round(override.widthPx)));
+    out.widthPx = Math.max(40, Math.min(maxW, Math.round(override.widthPx)));
   }
   if (override.align === 'left' || override.align === 'center' || override.align === 'right') {
     out.align = override.align;
@@ -468,9 +485,10 @@ export function resolveColumnHeaderLabel(
 }
 
 export function resolveColumnWidth(col: WbsColumnState, def: WbsColumnDef): number {
+  const maxW = getColumnMaxWidth(def.id);
   const raw = col.override?.widthPx ?? col.width ?? def.defaultWidth;
   if (!Number.isFinite(raw)) return def.defaultWidth;
-  return Math.max(40, Math.min(420, Math.round(raw)));
+  return Math.max(40, Math.min(maxW, Math.round(raw)));
 }
 
 export function resolveColumnAlign(
@@ -567,12 +585,13 @@ export function normalizeColumnConfig(
     if (!def || seen.has(id)) continue;
     seen.add(id);
 
+    const maxW = getColumnMaxWidth(id);
     const rawWidth = Number(obj['width']);
     const width = Number.isFinite(rawWidth)
-      ? Math.max(40, Math.min(420, Math.round(rawWidth)))
+      ? Math.max(40, Math.min(maxW, Math.round(rawWidth)))
       : def.defaultWidth;
     const visible = def.locked ? true : Boolean(obj['visible']);
-    const override = clampColumnOverride(obj['override'] as ColumnOverride | undefined);
+    const override = clampColumnOverride(obj['override'] as ColumnOverride | undefined, id);
     out.push({ id, visible, width, ...(override ? { override } : {}) });
   }
 
