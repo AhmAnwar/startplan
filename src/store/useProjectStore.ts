@@ -533,25 +533,81 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
 
     const normalizedPatch: Partial<Activity> = { ...patch };
+    if (normalizedPatch.durationDays !== undefined) {
+      const n = Number(normalizedPatch.durationDays);
+      if (Number.isFinite(n)) {
+        normalizedPatch.durationDays = Math.max(0, Math.round(n));
+      } else {
+        delete normalizedPatch.durationDays;
+      }
+    }
+    if (normalizedPatch.remainingDurationDays !== undefined) {
+      const n = Number(normalizedPatch.remainingDurationDays);
+      if (Number.isFinite(n)) {
+        normalizedPatch.remainingDurationDays = Math.max(0, Math.round(n));
+      } else {
+        delete normalizedPatch.remainingDurationDays;
+      }
+    }
     if (normalizedPatch.nodeType === 'milestone') {
       normalizedPatch.durationDays = 0;
-    } else if (normalizedPatch.durationDays !== undefined) {
-      normalizedPatch.durationDays = Math.max(0, Math.round(normalizedPatch.durationDays));
+      normalizedPatch.remainingDurationDays = 0;
     }
     if (normalizedPatch.physicalPercentComplete !== undefined) {
-      normalizedPatch.physicalPercentComplete = Math.max(
-        0,
-        Math.min(100, Math.round(normalizedPatch.physicalPercentComplete)),
-      );
+      const n = Number(normalizedPatch.physicalPercentComplete);
+      if (Number.isFinite(n)) {
+        normalizedPatch.physicalPercentComplete = Math.max(0, Math.min(100, Math.round(n)));
+      } else {
+        delete normalizedPatch.physicalPercentComplete;
+      }
     }
     if (normalizedPatch.durationPercentComplete !== undefined) {
-      normalizedPatch.durationPercentComplete = Math.max(
-        0,
-        Math.min(100, Math.round(normalizedPatch.durationPercentComplete)),
-      );
+      const n = Number(normalizedPatch.durationPercentComplete);
+      if (Number.isFinite(n)) {
+        normalizedPatch.durationPercentComplete = Math.max(0, Math.min(100, Math.round(n)));
+      } else {
+        delete normalizedPatch.durationPercentComplete;
+      }
     }
 
     const updated: Activity = { ...existing, ...normalizedPatch };
+
+    // Keep remainingDurationDays in sync when durationDays or durationPercentComplete
+    // changes without an explicit remainingDurationDays override (critical for .xer imports
+    // where remainingDurationDays is always populated!).
+    if (!('remainingDurationDays' in normalizedPatch)) {
+      const isCompleted = Boolean(updated.actualFinish);
+      const isInProgress = Boolean(updated.actualStart) && !isCompleted;
+      const nextDur = updated.nodeType === 'milestone' ? 0 : updated.durationDays;
+      if (isCompleted || updated.nodeType === 'milestone' || nextDur === 0) {
+        if (existing.remainingDurationDays !== undefined || updated.nodeType === 'milestone') {
+          updated.remainingDurationDays = 0;
+        }
+      } else if (!isInProgress) {
+        if (normalizedPatch.durationDays !== undefined) {
+          updated.remainingDurationDays = nextDur;
+        }
+      } else if (normalizedPatch.durationPercentComplete !== undefined) {
+        updated.remainingDurationDays = Math.max(
+          0,
+          Math.round(nextDur * (1 - updated.durationPercentComplete / 100)),
+        );
+      } else if (
+        normalizedPatch.durationDays !== undefined &&
+        existing.remainingDurationDays !== undefined
+      ) {
+        const delta = nextDur - existing.durationDays;
+        updated.remainingDurationDays = Math.max(0, existing.remainingDurationDays + delta);
+        updated.durationPercentComplete =
+          nextDur > 0
+            ? Math.max(
+                0,
+                Math.min(100, Math.round((1 - updated.remainingDurationDays / nextDur) * 100)),
+              )
+            : 0;
+      }
+    }
+
     const nextActivities = state.activities.map((a) => (a.id === activityId ? updated : a));
     const nextState = { ...state, activities: nextActivities };
     set({
@@ -830,7 +886,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       predecessorId,
       successorId,
       type,
-      lagDays: Math.round(lagDays),
+      lagDays: Number.isFinite(Number(lagDays)) ? Math.round(Number(lagDays)) : 0,
     };
     const nextDeps = [...state.dependencies, newDep];
     const nextState = { ...state, dependencies: nextDeps };
@@ -848,10 +904,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (!existing) return;
     const prevBundle = state.getProjectBundle();
     if (prevBundle) useHistoryStore.getState().pushSnapshot(prevBundle);
+    const nextLag =
+      patch.lagDays !== undefined
+        ? Number.isFinite(Number(patch.lagDays))
+          ? Math.round(Number(patch.lagDays))
+          : existing.lagDays
+        : existing.lagDays;
     const updated: Dependency = {
       ...existing,
       ...patch,
-      lagDays: patch.lagDays !== undefined ? Math.round(patch.lagDays) : existing.lagDays,
+      lagDays: nextLag,
     };
     const nextDeps = state.dependencies.map((d) => (d.id === depId ? updated : d));
     set({

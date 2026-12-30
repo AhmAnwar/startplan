@@ -153,6 +153,11 @@ export function validateNewDependency(
   return detectCycle(activities, [...existingDependencies, candidate]);
 }
 
+function toIntLag(val: unknown): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
 function resolveLagCalendar(
   mode: LagCalendarMode,
   predCal: CalendarEngine,
@@ -348,7 +353,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
         const uES = esMap.get(u.id)!;
         const uEF = efMap.get(u.id)!;
-        const lag = Math.round(edge.lagDays);
+        const lag = toIntLag(edge.lagDays);
 
         let requiredES = es;
         switch (edge.type) {
@@ -463,7 +468,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
       const vLS = lsMap.get(v.id)!;
       const vLF = lfMap.get(v.id)!;
-      const lag = Math.round(edge.lagDays);
+      const lag = toIntLag(edge.lagDays);
 
       let maxLF = lf;
       switch (edge.type) {
@@ -551,7 +556,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         const lagCal = resolveLagCalendar(project.lagCalendarMode, uCal, vCal, projectCal);
         const vES = esMap.get(v.id)!;
         const vEF = efMap.get(v.id)!;
-        const lag = Math.round(edge.lagDays);
+        const lag = toIntLag(edge.lagDays);
 
         let slack: number;
         switch (edge.type) {
@@ -667,9 +672,9 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       const pES = esMap.get(pred.id)!;
       const pEF = efMap.get(pred.id)!;
       if (d.type === 'SS') {
-        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pES, Math.round(d.lagDays))));
+        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pES, toIntLag(d.lagDays))));
       } else if (d.type === 'FS') {
-        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pEF, Math.round(d.lagDays))));
+        startAnchors.push(uCal.snapForward(lagCal.addWorkingDays(pEF, toIntLag(d.lagDays))));
       }
     }
     if (startAnchors.length > 0) {
@@ -686,9 +691,9 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       const sES = esMap.get(succ.id)!;
       const sEF = efMap.get(succ.id)!;
       if (d.type === 'FF') {
-        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sEF, -Math.round(d.lagDays))));
+        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sEF, -toIntLag(d.lagDays))));
       } else if (d.type === 'FS') {
-        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sES, -Math.round(d.lagDays))));
+        finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(sES, -toIntLag(d.lagDays))));
       }
     }
     for (const d of loePreds) {
@@ -697,7 +702,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       const pCal = getActCal(pred);
       const lagCal = resolveLagCalendar(project.lagCalendarMode, pCal, uCal, projectCal);
       const pEF = efMap.get(pred.id)!;
-      finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(pEF, Math.round(d.lagDays))));
+      finishAnchors.push(uCal.snapBoundary(lagCal.addWorkingDays(pEF, toIntLag(d.lagDays))));
     }
     if (finishAnchors.length > 0) {
       loeEF = Math.max(...finishAnchors);

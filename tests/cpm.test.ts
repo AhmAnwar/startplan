@@ -627,3 +627,138 @@ describe('CPM Engine — P6 Reschedule (F9) Data Date, Remaining Duration & Comp
     expect(rNs.status).toBe('not_started');
   });
 });
+
+describe('CPM Regression Tests — Duration & Lag Cascading (v3.2.2)', () => {
+  const ROOT_WBS: WBSNode[] = [
+    { id: 'wbs-1', projectId: 'p1', parentId: null, code: '1', name: 'Root', nameAr: 'جذر', sortOrder: 1, isCollapsed: false },
+  ];
+
+  const runChain = (
+    acts: Activity[],
+    deps: Dependency[],
+    extraProj: Partial<Project> = {},
+    mode?: Project['scheduleLogicMode'],
+  ) => {
+    const res = computeSchedule({
+      project: { ...BASE_PROJECT, ...extraProj },
+      calendars: [MENA_CAL],
+      wbsNodes: ROOT_WBS,
+      activities: acts,
+      dependencies: deps,
+      resources: [],
+      assignments: [],
+      exchangeRates: USD_RATE,
+      mode,
+    });
+    if (!res.ok) throw new Error(res.error.message);
+    return res;
+  };
+
+  it('cascades A.durationDays increase down FS chain A -> B -> C and updates WBS rollup', () => {
+    const base = runChain(
+      [act('a', 5, { sortOrder: 1 }), act('b', 4, { sortOrder: 2 }), act('c', 3, { sortOrder: 3 })],
+      [dep('d1', 'a', 'b', 'FS', 0), dep('d2', 'b', 'c', 'FS', 0)],
+    );
+    // A: Sun Jan 4..Thu Jan 8 (5d), B: Sun Jan 11..Wed Jan 14 (4d), C: Thu Jan 15..Mon Jan 19 (3d)
+    expect(base.activities['a']?.earlyFinish).toBe('2026-01-08');
+    expect(base.activities['b']?.earlyStart).toBe('2026-01-11');
+    expect(base.activities['c']?.earlyFinish).toBe('2026-01-19');
+    expect(base.wbsRollups['wbs-1']?.durationDays).toBe(12);
+
+    // Increase A from 5d to 8d (+3 working days)
+    const after = runChain(
+      [act('a', 8, { sortOrder: 1 }), act('b', 4, { sortOrder: 2 }), act('c', 3, { sortOrder: 3 })],
+      [dep('d1', 'a', 'b', 'FS', 0), dep('d2', 'b', 'c', 'FS', 0)],
+    );
+    expect(after.activities['a']?.earlyFinish).toBe('2026-01-13'); // Tue
+    expect(after.activities['b']?.earlyStart).toBe('2026-01-14'); // Wed
+    expect(after.activities['b']?.earlyFinish).toBe('2026-01-19'); // Mon (skips Fri-Sat)
+    expect(after.activities['c']?.earlyStart).toBe('2026-01-20'); // Tue
+    expect(after.activities['c']?.earlyFinish).toBe('2026-01-22'); // Thu
+    expect(after.projectDurationDays).toBe(15);
+    expect(after.wbsRollups['wbs-1']?.durationDays).toBe(15);
+    expect(after.wbsRollups['wbs-1']?.earlyFinish).toBe('2026-01-22');
+  });
+
+  it('shifts FS chain A ->(lag) B -> C accurately for lag 0, +3, +5, and -2', () => {
+    const acts = [
+      act('a', 5, { sortOrder: 1 }),
+      act('b', 4, { sortOrder: 2 }),
+      act('c', 2, { sortOrder: 3 }),
+    ];
+
+    const l0 = runChain(acts, [dep('d1', 'a', 'b', 'FS', 0), dep('d2', 'b', 'c', 'FS', 0)]);
+    const l3 = runChain(acts, [dep('d1', 'a', 'b', 'FS', 3), dep('d2', 'b', 'c', 'FS', 0)]);
+    const l5 = runChain(acts, [dep('d1', 'a', 'b', 'FS', 5), dep('d2', 'b', 'c', 'FS', 0)]);
+    const lm2 = runChain(acts, [dep('d1', 'a', 'b', 'FS', -2), dep('d2', 'b', 'c', 'FS', 0)]);
+
+    // Lag 0: B starts Sun Jan 11, C finishes Wed Jan 18
+    expect(l0.activities['b']?.earlyStart).toBe('2026-01-11');
+    // Lag +3: B starts Wed Jan 14 (3 work days gap: Sun, Mon, Tue)
+    expect(l3.activities['b']?.earlyStart).toBe('2026-01-14');
+    expect(l3.projectDurationDays).toBe(l0.projectDurationDays + 3);
+    // Lag +5: B starts Sun Jan 18 (+2 more working days after lag +3)
+    expect(l5.activities['b']?.earlyStart).toBe('2026-01-18');
+    expect(l5.projectDurationDays).toBe(l0.projectDurationDays + 5);
+    // Lead -2: B starts Wed Jan 7 (2 working days earlier than Sun Jan 11)
+    expect(lm2.activities['b']?.earlyStart).toBe('2026-01-07');
+    expect(lm2.projectDurationDays).toBe(l0.projectDurationDays - 2);
+  });
+
+  it('shifts SS, FF, and SF links accurately with positive and negative lagDays', () => {
+    // SS: A (5d), B (4d)
+    const ss0 = runPair(5, 4, 'SS', 0);
+    const ss3 = runPair(5, 4, 'SS', 3);
+    const ssm2 = runPair(8, 4, 'SS', -2); // pinned at project start floor if earlier than start
+    expect(ss0.activities['b']?.earlyStart).toBe('2026-01-04');
+    expect(ss3.activities['b']?.earlyStart).toBe('2026-01-07'); // Wed (+3 working days)
+    expect(ssm2.activities['b']?.earlyStart).toBe('2026-01-04');
+
+    // SS with negative lag when A starts after floor via predecessor P (5d)
+    const baseActs = [act('p', 5, { sortOrder: 1 }), act('a', 5, { sortOrder: 2 }), act('b', 3, { sortOrder: 3 })];
+    const ssLead = runChain(baseActs, [dep('d0', 'p', 'a', 'FS', 0), dep('d1', 'a', 'b', 'SS', -2)]);
+    expect(ssLead.activities['a']?.earlyStart).toBe('2026-01-11'); // Sun
+    expect(ssLead.activities['b']?.earlyStart).toBe('2026-01-07'); // Wed (-2 work days)
+
+    // FF: A (5d: Jan 4..8), B (3d)
+    const ff0 = runPair(5, 3, 'FF', 0);
+    const ff3 = runPair(5, 3, 'FF', 3);
+    const ffm2 = runPair(5, 3, 'FF', -2);
+    expect(ff0.activities['b']?.earlyFinish).toBe('2026-01-08');
+    expect(ff3.activities['b']?.earlyFinish).toBe('2026-01-13'); // +3 work days (Sun, Mon, Tue)
+    expect(ffm2.activities['b']?.earlyFinish).toBe('2026-01-06'); // -2 work days (Tue)
+
+    // SF: A (5d: starts Sun Jan 4), B (3d)
+    const sf6 = runPair(5, 3, 'SF', 6);
+    const sf8 = runPair(5, 3, 'SF', 8);
+    expect(sf6.activities['b']?.earlyFinish).toBe('2026-01-11'); // 6th work day from Jan 4
+    expect(sf8.activities['b']?.earlyFinish).toBe('2026-01-13'); // +2 work days
+  });
+
+  it('cascades in-progress predecessor remainingDurationDays changes under both retained_logic and progress_override', () => {
+    const makeActs = (remA: number): Activity[] => [
+      act('a', 10, {
+        sortOrder: 1,
+        actualStart: '2026-01-04',
+        remainingDurationDays: remA,
+        durationPercentComplete: Math.round((1 - remA / 10) * 100),
+        physicalPercentComplete: Math.round((1 - remA / 10) * 100),
+      }),
+      act('b', 4, { sortOrder: 2 }), // not_started successor
+    ];
+    const deps = [dep('d1', 'a', 'b', 'FS', 0)];
+    const ddProj = { dataDate: '2026-01-06' }; // Tue; remFloor = Wed Jan 7
+
+    for (const mode of ['retained_logic', 'progress_override'] as const) {
+      const r4 = runChain(makeActs(4), deps, ddProj, mode);
+      const r7 = runChain(makeActs(7), deps, ddProj, mode);
+      // remA=4 from Wed Jan 7 -> Wed(7), Thu(8), Sun(11), Mon(12) => B starts Tue Jan 13
+      expect(r4.activities['a']?.earlyFinish).toBe('2026-01-12');
+      expect(r4.activities['b']?.earlyStart).toBe('2026-01-13');
+      // remA=7 (+3 working days) -> A finishes Sun Jan 18 (Wait: +3 after Mon 12: Tue 13, Wed 14, Thu 15!)
+      expect(r7.activities['a']?.earlyFinish).toBe('2026-01-15');
+      expect(r7.activities['b']?.earlyStart).toBe('2026-01-18');
+      expect(r7.projectDurationDays - r4.projectDurationDays).toBe(3);
+    }
+  });
+});

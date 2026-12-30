@@ -339,6 +339,7 @@ export function WbsGrid({
     field: 'name' | 'duration' | 'percent' | 'priority';
   } | null>(null);
   const [draftValue, setDraftValue] = useState('');
+  const committingEditRef = useRef(false);
 
   const visibleCols = useMemo(
     () => getVisibleColumns(columnConfig, activityCodeTypes),
@@ -444,40 +445,49 @@ export function WbsGrid({
   };
 
   const commitEdit = async (row: ScheduleRow) => {
-    if (!editingCell) return;
+    if (!editingCell || committingEditRef.current) return;
+    committingEditRef.current = true;
     const { field } = editingCell;
     const raw = draftValue.trim();
     setEditingCell(null);
 
-    if (row.kind === 'wbs' && field === 'name' && raw) {
-      await updateWbsNode(row.id, isAr ? { nameAr: raw } : { name: raw });
-      return;
-    }
+    try {
+      if (row.kind === 'wbs' && field === 'name' && raw) {
+        await updateWbsNode(row.id, isAr ? { nameAr: raw } : { name: raw });
+        return;
+      }
 
-    if (row.kind === 'activity') {
-      if (field === 'name' && raw) {
-        await updateActivity(row.id, isAr ? { nameAr: raw } : { name: raw });
-      } else if (field === 'duration') {
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed) && parsed >= 0) {
-          await updateActivity(row.id, {
-            durationDays: Math.round(parsed),
-            nodeType: Math.round(parsed) === 0 ? 'milestone' : 'task',
-          });
-        }
-      } else if (field === 'percent') {
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed)) {
-          await updateActivity(row.id, {
-            physicalPercentComplete: Math.max(0, Math.min(100, Math.round(parsed))),
-          });
-        }
-      } else if (field === 'priority') {
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed)) {
-          await updateActivity(row.id, { priority: Math.round(parsed) });
+      if (row.kind === 'activity') {
+        if (field === 'name' && raw) {
+          await updateActivity(row.id, isAr ? { nameAr: raw } : { name: raw });
+        } else if (field === 'duration') {
+          if (raw === '') return;
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            const dur = Math.round(parsed);
+            await updateActivity(row.id, {
+              durationDays: dur,
+              nodeType: dur === 0 ? 'milestone' : 'task',
+            });
+          }
+        } else if (field === 'percent') {
+          if (raw === '') return;
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) {
+            await updateActivity(row.id, {
+              physicalPercentComplete: Math.max(0, Math.min(100, Math.round(parsed))),
+            });
+          }
+        } else if (field === 'priority') {
+          if (raw === '') return;
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) {
+            await updateActivity(row.id, { priority: Math.round(parsed) });
+          }
         }
       }
+    } finally {
+      committingEditRef.current = false;
     }
   };
 

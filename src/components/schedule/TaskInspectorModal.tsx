@@ -38,6 +38,82 @@ import { getDictionary } from '@/i18n';
 import type { ConstraintType, DependencyType, NodeType, ResourceCurveId } from '@/types/domain';
 import type { ActivityStep } from '@/types/steps';
 
+function DraftNumberInput({
+  value,
+  onCommit,
+  min,
+  max,
+  disabled,
+  title,
+  testId,
+  className,
+}: {
+  value: number;
+  onCommit: (next: number) => void | Promise<void>;
+  min?: number;
+  max?: number;
+  disabled?: boolean;
+  title?: string;
+  testId?: string;
+  className: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (trimmed === '' || trimmed === '-') {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    let next = Math.round(parsed);
+    if (min !== undefined) next = Math.max(min, next);
+    if (max !== undefined) next = Math.min(max, next);
+    setDraft(String(next));
+    if (next !== value) void onCommit(next);
+  };
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      disabled={disabled}
+      title={title}
+      data-testid={testId}
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setDraft(String(value));
+          e.currentTarget.blur();
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
 export function TaskInspectorModal() {
   const {
     locale,
@@ -79,10 +155,10 @@ export function TaskInspectorModal() {
 
   const [newPredId, setNewPredId] = useState('');
   const [newType, setNewType] = useState<DependencyType>('FS');
-  const [newLag, setNewLag] = useState(0);
+  const [newLagDraft, setNewLagDraft] = useState('0');
   const [newSuccId, setNewSuccId] = useState('');
   const [newSuccType, setNewSuccType] = useState<DependencyType>('FS');
-  const [newSuccLag, setNewSuccLag] = useState(0);
+  const [newSuccLagDraft, setNewSuccLagDraft] = useState('0');
   const [cycleError, setCycleError] = useState<string | null>(null);
   const [succCycleError, setSuccCycleError] = useState<string | null>(null);
   const [actualDateError, setActualDateError] = useState<string | null>(null);
@@ -94,8 +170,8 @@ export function TaskInspectorModal() {
     setActualDateError(null);
     setNewPredId('');
     setNewSuccId('');
-    setNewLag(0);
-    setNewSuccLag(0);
+    setNewLagDraft('0');
+    setNewSuccLagDraft('0');
   }, [inspectorActivityId]);
 
   const stepsForActivity = useMemo(
@@ -272,13 +348,14 @@ export function TaskInspectorModal() {
     e.preventDefault();
     if (!newPredId) return;
     setCycleError(null);
-    const res = await addDependency(newPredId, activity.id, newType, newLag);
+    const parsedLag = Number.isFinite(Number(newLagDraft)) ? Math.round(Number(newLagDraft)) : 0;
+    const res = await addDependency(newPredId, activity.id, newType, parsedLag);
     if (!res.ok) {
       setCycleError(res.error.message);
       return;
     }
     setNewPredId('');
-    setNewLag(0);
+    setNewLagDraft('0');
     showToast(isAr ? 'تمت إضافة العلاقة وإعادة حساب CPM' : 'Relationship added & CPM recalculated', 'success');
   };
 
@@ -286,13 +363,16 @@ export function TaskInspectorModal() {
     e.preventDefault();
     if (!newSuccId) return;
     setSuccCycleError(null);
-    const res = await addDependency(activity.id, newSuccId, newSuccType, newSuccLag);
+    const parsedLag = Number.isFinite(Number(newSuccLagDraft))
+      ? Math.round(Number(newSuccLagDraft))
+      : 0;
+    const res = await addDependency(activity.id, newSuccId, newSuccType, parsedLag);
     if (!res.ok) {
       setSuccCycleError(res.error.message);
       return;
     }
     setNewSuccId('');
-    setNewSuccLag(0);
+    setNewSuccLagDraft('0');
     showToast(isAr ? 'تمت إضافة العلاقة وإعادة حساب CPM' : 'Relationship added & CPM recalculated', 'success');
   };
 
@@ -521,13 +601,10 @@ export function TaskInspectorModal() {
                       </select>
                     </td>
                     <td className="px-1.5 py-1.5 text-center whitespace-nowrap">
-                      <input
-                        type="number"
-                        data-testid={`${kind}-lag-${codeText}`}
+                      <DraftNumberInput
+                        testId={`${kind}-lag-${codeText}`}
                         value={d.lagDays}
-                        onChange={(e) =>
-                          void updateDependency(d.id, { lagDays: Number(e.target.value) || 0 })
-                        }
+                        onCommit={(lagDays) => updateDependency(d.id, { lagDays })}
                         title={isAr ? 'تأخير (+) / تقديم (-)' : 'Lag (+) / Lead (-)'}
                         className="w-12 h-7 px-1 text-center rounded border border-app-border bg-app-surface-alt font-mono text-[11px]"
                       />
@@ -696,8 +773,8 @@ export function TaskInspectorModal() {
                   </select>
                   <input
                     type="number"
-                    value={newLag}
-                    onChange={(e) => setNewLag(Number(e.target.value) || 0)}
+                    value={newLagDraft}
+                    onChange={(e) => setNewLagDraft(e.target.value)}
                     placeholder="Lag"
                     title={isAr ? 'أيام عمل (موجب تأخير / سالب تقديم)' : 'Working days (+ lag / - lead)'}
                     className="w-16 h-8 px-2 text-center rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs"
@@ -769,8 +846,8 @@ export function TaskInspectorModal() {
                   </select>
                   <input
                     type="number"
-                    value={newSuccLag}
-                    onChange={(e) => setNewSuccLag(Number(e.target.value) || 0)}
+                    value={newSuccLagDraft}
+                    onChange={(e) => setNewSuccLagDraft(e.target.value)}
                     placeholder="Lag"
                     title={isAr ? 'أيام عمل (موجب تأخير / سالب تقديم)' : 'Working days (+ lag / - lead)'}
                     className="w-16 h-8 px-2 text-center rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs"
@@ -1025,8 +1102,8 @@ export function TaskInspectorModal() {
               <span className="font-semibold text-text-secondary">
                 {isAr ? 'المدة (أيام عمل)' : 'Duration (working days)'}
               </span>
-              <input
-                type="number"
+              <DraftNumberInput
+                testId="inspector-duration-input"
                 min={0}
                 disabled={activity.nodeType === 'loe'}
                 title={activity.nodeType === 'loe' ? t.steps.loeDerivedDurHint : undefined}
@@ -1035,13 +1112,12 @@ export function TaskInspectorModal() {
                     ? (scheduled?.derivedDurationDays ?? activity.durationDays)
                     : activity.durationDays
                 }
-                onChange={(e) => {
-                  const dur = Math.max(0, Math.round(Number(e.target.value) || 0));
-                  void updateActivity(activity.id, {
+                onCommit={(dur) =>
+                  updateActivity(activity.id, {
                     durationDays: dur,
                     nodeType: dur === 0 ? 'milestone' : 'task',
-                  });
-                }}
+                  })
+                }
                 className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-60"
               />
             </label>
@@ -1092,14 +1168,13 @@ export function TaskInspectorModal() {
               <span className="font-semibold text-text-secondary">
                 {isAr ? 'إنجاز المدة (Duration %)' : 'Duration % Complete'}
               </span>
-              <input
-                type="number"
+              <DraftNumberInput
                 min={0}
                 max={100}
                 value={activity.durationPercentComplete}
-                onChange={(e) =>
-                  void updateActivity(activity.id, {
-                    durationPercentComplete: Number(e.target.value) || 0,
+                onCommit={(pct) =>
+                  updateActivity(activity.id, {
+                    durationPercentComplete: pct,
                   })
                 }
                 className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono"
@@ -1232,13 +1307,12 @@ export function TaskInspectorModal() {
 
               <label className="space-y-1">
                 <span className="font-semibold text-text-secondary">{t.actuals.remainingDuration}</span>
-                <input
-                  type="number"
+                <DraftNumberInput
                   min={0}
-                  data-testid="remaining-duration-input"
+                  testId="remaining-duration-input"
                   disabled={currentStatus === 'completed' || isMilestone || activity.nodeType === 'loe'}
                   value={computedRemDur}
-                  onChange={(e) => void handleRemainingDurationChange(Number(e.target.value))}
+                  onCommit={(rem) => handleRemainingDurationChange(rem)}
                   className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface font-mono text-xs disabled:opacity-50"
                 />
               </label>
