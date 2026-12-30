@@ -123,11 +123,22 @@ export function detectOutOfSequence(
       } else if (pred.actualFinish && succ.actualStart) {
         const pFin = parseISODate(pred.actualFinish);
         const sStart = parseISODate(succ.actualStart);
-        if (sStart <= pFin) {
+        // Zero-duration milestones occupy no working day (CPM pins EF = snapForward(AF)),
+        // so an FS successor starting on the same date as a milestone AF is NOT out-of-sequence.
+        const isMilestonePred = pred.nodeType === 'milestone' || pred.durationDays === 0;
+        const isFsOverlap = isMilestonePred ? sStart < pFin : sStart <= pFin;
+        if (isFsOverlap) {
           violated = true;
-          overlapDays = Math.max(1, calendarEngine.workingDaysDelta(sStart, pFin + 1));
-          reasonEn = `FS overlap: Successor started ${succ.actualStart} on/before Predecessor finish ${pred.actualFinish}`;
-          reasonAr = `تداخل FS: بدأ اللاحق ${succ.actualStart} قبل/مع نهاية السابق ${pred.actualFinish}`;
+          overlapDays = Math.max(
+            1,
+            calendarEngine.workingDaysDelta(sStart, isMilestonePred ? pFin : pFin + 1),
+          );
+          reasonEn = isMilestonePred
+            ? `FS overlap: Successor started ${succ.actualStart} before Milestone ${pred.actualFinish}`
+            : `FS overlap: Successor started ${succ.actualStart} on/before Predecessor finish ${pred.actualFinish}`;
+          reasonAr = isMilestonePred
+            ? `تداخل FS: بدأ اللاحق ${succ.actualStart} قبل تاريخ المعلم ${pred.actualFinish}`
+            : `تداخل FS: بدأ اللاحق ${succ.actualStart} قبل/مع نهاية السابق ${pred.actualFinish}`;
         }
       }
     } else if (dep.type === 'SS') {

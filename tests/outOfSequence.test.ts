@@ -186,4 +186,19 @@ describe('Out-of-Sequence Detection & 3-Mode P6 Scheduling Engine (outOfSequence
     expect(actMode.activities['a']!.lateFinish).toBe('2026-01-05');
     expect(actMode.activities['a']!.totalFloat).toBe(0);
   });
+
+  it('does NOT falsely flag an FS successor starting on the same date as a completed 0-day Milestone', () => {
+    const calEng = new CalendarEngine(CAL);
+    const acts: Activity[] = [
+      { id: 'm0', projectId: 'p', wbsId: 'w', activityCode: 'M-START', name: 'NTP', nameAr: 'بداية', nodeType: 'milestone', milestoneType: 'start', durationDays: 0, calendarId: null, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-04', actualFinish: '2026-01-04', fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 1 },
+      { id: 't1', projectId: 'p', wbsId: 'w', activityCode: 'T1', name: 'Task 1', nameAr: 'مهمة', nodeType: 'task', durationDays: 5, calendarId: null, durationPercentComplete: 20, physicalPercentComplete: 20, actualStart: '2026-01-04', fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 2 },
+      { id: 't2', projectId: 'p', wbsId: 'w', activityCode: 'T2', name: 'Early Task', nameAr: 'مهمة مبكرة', nodeType: 'task', durationDays: 5, calendarId: null, durationPercentComplete: 20, physicalPercentComplete: 20, actualStart: '2026-01-03', fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 3 },
+    ];
+    const deps: Dependency[] = [
+      { id: 'd1', projectId: 'p', predecessorId: 'm0', successorId: 't1', type: 'FS', lagDays: 0 },
+      { id: 'd2', projectId: 'p', predecessorId: 'm0', successorId: 't2', type: 'FS', lagDays: 0 },
+    ];
+    const oos = detectOutOfSequence(acts, deps, calEng, '2026-01-08', new Set());
+    expect(oos.map((x) => x.successorCode)).toEqual(['T2']);
+  });
 });

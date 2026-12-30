@@ -291,8 +291,24 @@ export function levelResources(
 
   const MAX_SEARCH_DAYS = 500;
 
-  // Iterate tasks in deterministic priority order, recomputing current feasible ES from network
-  for (const origTask of sortedTasks) {
+  // Pre-reserve immutable active (in_progress) tasks on their exact scheduled [esEpoch, efEpoch)
+  // window so shiftable tasks NEVER stack onto active remaining work!
+  for (const act of bundle.activities) {
+    if (act.nodeType !== 'task' || act.durationDays <= 0 || act.actualFinish) continue;
+    if (!act.actualStart) continue;
+    const s = beforeSchedule.activities[act.id];
+    if (!s) continue;
+    const demands = getTaskDailyDemands(act);
+    if (demands.length > 0) {
+      reserveTask(act, s.esEpoch, s.efEpoch, demands);
+    }
+  }
+
+  // Only unstarted tasks may be shifted by CS_MSOA start constraints in P6 leveling
+  const shiftableTasks = sortedTasks.filter((a) => !a.actualStart);
+
+  // Iterate unstarted tasks in deterministic priority order, recomputing current feasible ES from network
+  for (const origTask of shiftableTasks) {
     const currentSched = computeSchedule({
       ...bundle,
       activities: workingActivities,
@@ -314,7 +330,7 @@ export function levelResources(
     const maxShift = options.mode === 'within_float' ? floatDays : MAX_SEARCH_DAYS;
 
     // Detect if task itself exceeds capacity alone (unresolvable peak guard)
-    const baseEnd = cal.addWorkingDays(baseStart, workAct.durationDays);
+    const baseEnd = Math.max(cal.addWorkingDays(baseStart, workAct.durationDays), s.efEpoch);
     const singleTaskExceeds = demands.some((d) =>
       expandDemand(workAct, baseStart, baseEnd, d).some((it) => it.qty > d.capacity + 1e-6),
     );
@@ -351,7 +367,7 @@ export function levelResources(
     const chosenEnd = cal.addWorkingDays(chosenStart, workAct.durationDays);
 
     if (chosenStart > baseStart) {
-      workAct.constraintType = 'SNET';
+      workAct.constraintType = 'CS_MSOA';
       workAct.constraintDate = formatISODate(chosenStart);
       bottlenecksByAct.set(workAct.id, hitBottlenecks);
     }
