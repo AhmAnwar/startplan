@@ -603,7 +603,7 @@ export function WbsGrid({
                   colAlign,
                 )}`}
               >
-                <span className="truncate">{headerLabel}</span>
+                <span className="line-clamp-2 leading-tight whitespace-normal break-words">{headerLabel}</span>
                 {/* Resize Handle */}
                 <div
                   onPointerDown={(e) => startResizeColumn(e, col.id, colW)}

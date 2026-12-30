@@ -244,13 +244,13 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'priority', group: 'identity', labelEn: 'Priority', labelAr: 'الأولوية', shortLabelEn: 'Pri', shortLabelAr: 'أولوية', defaultWidth: 52, minWidth: 42, align: 'center', mono: true, editable: 'priority' },
 
   // 2. Durations (7)
-  { id: 'duration', group: 'durations', labelEn: 'Original Duration', labelAr: 'المدة الأصلية', shortLabelEn: 'OD', shortLabelAr: 'الأصلية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true, editable: 'duration' },
-  { id: 'actualDuration', group: 'durations', labelEn: 'Actual Duration', labelAr: 'المدة الفعلية', shortLabelEn: 'AD', shortLabelAr: 'الفعلية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
-  { id: 'remainingDuration', group: 'durations', labelEn: 'Remaining Duration', labelAr: 'المدة المتبقية', shortLabelEn: 'RD', shortLabelAr: 'المتبقية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
-  { id: 'atCompleteDuration', group: 'durations', labelEn: 'At Complete Duration', labelAr: 'المدة عند الإكمال', shortLabelEn: 'At Comp Dur', shortLabelAr: 'عند الإكمال', defaultWidth: 74, minWidth: 54, align: 'center', mono: true },
-  { id: 'totalFloat', group: 'durations', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
-  { id: 'freeFloat', group: 'durations', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
-  { id: 'durationVariance', group: 'durations', labelEn: 'Duration Variance', labelAr: 'انحراف المدة', shortLabelEn: 'Dur Var', shortLabelAr: 'ف.مدة', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  { id: 'duration', group: 'durations', labelEn: 'Original Duration', labelAr: 'المدة الأصلية', shortLabelEn: 'OD', shortLabelAr: 'الأصلية', defaultWidth: 76, minWidth: 46, align: 'center', mono: true, editable: 'duration' },
+  { id: 'actualDuration', group: 'durations', labelEn: 'Actual Duration', labelAr: 'المدة الفعلية', shortLabelEn: 'AD', shortLabelAr: 'الفعلية', defaultWidth: 74, minWidth: 46, align: 'center', mono: true },
+  { id: 'remainingDuration', group: 'durations', labelEn: 'Remaining Duration', labelAr: 'المدة المتبقية', shortLabelEn: 'RD', shortLabelAr: 'المتبقية', defaultWidth: 78, minWidth: 46, align: 'center', mono: true },
+  { id: 'atCompleteDuration', group: 'durations', labelEn: 'At Complete Duration', labelAr: 'المدة عند الإكمال', shortLabelEn: 'At Comp Dur', shortLabelAr: 'عند الإكمال', defaultWidth: 86, minWidth: 54, align: 'center', mono: true },
+  { id: 'totalFloat', group: 'durations', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 68, minWidth: 42, align: 'center', mono: true },
+  { id: 'freeFloat', group: 'durations', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 66, minWidth: 42, align: 'center', mono: true },
+  { id: 'durationVariance', group: 'durations', labelEn: 'Duration Variance', labelAr: 'انحراف المدة', shortLabelEn: 'Dur Var', shortLabelAr: 'ف.مدة', defaultWidth: 78, minWidth: 52, align: 'center', mono: true, isVariance: true },
 
   // 3. Dates (17)
   { id: 'start', group: 'dates', labelEn: 'Start (ES/AS)', labelAr: 'البداية', shortLabelEn: 'Start', shortLabelAr: 'البداية', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
@@ -261,10 +261,10 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'earlyFinish', group: 'dates', labelEn: 'Early Finish', labelAr: 'النهاية المبكرة', shortLabelEn: 'EF', shortLabelAr: 'ن.مبكرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
   { id: 'lateStart', group: 'dates', labelEn: 'Late Start', labelAr: 'البداية المتأخرة', shortLabelEn: 'LS', shortLabelAr: 'ب.متأخرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
   { id: 'lateFinish', group: 'dates', labelEn: 'Late Finish', labelAr: 'النهاية المتأخرة', shortLabelEn: 'LF', shortLabelAr: 'ن.متأخرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
-  { id: 'baselineStart', group: 'dates', labelEn: 'BL Start', labelAr: 'بداية الأساس', shortLabelEn: 'BL Start', shortLabelAr: 'ب.أساس', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
-  { id: 'baselineFinish', group: 'dates', labelEn: 'BL Finish', labelAr: 'نهاية الأساس', shortLabelEn: 'BL Fin', shortLabelAr: 'ن.أساس', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
-  { id: 'startVariance', group: 'dates', labelEn: 'Variance - BL Start', labelAr: 'انحراف البداية', shortLabelEn: 'Var S', shortLabelAr: 'ف.بداية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
-  { id: 'finishVariance', group: 'dates', labelEn: 'Variance - BL Finish', labelAr: 'انحراف النهاية', shortLabelEn: 'Var F', shortLabelAr: 'ف.نهاية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  { id: 'baselineStart', group: 'dates', labelEn: 'Baseline Start', labelAr: 'بداية خط الأساس', shortLabelEn: 'BL Start', shortLabelAr: 'ب.أساس', defaultWidth: 92, minWidth: 74, align: 'center', mono: true },
+  { id: 'baselineFinish', group: 'dates', labelEn: 'Baseline Finish', labelAr: 'نهاية خط الأساس', shortLabelEn: 'BL Fin', shortLabelAr: 'ن.أساس', defaultWidth: 94, minWidth: 74, align: 'center', mono: true },
+  { id: 'startVariance', group: 'dates', labelEn: 'Start Variance', labelAr: 'انحراف البداية', shortLabelEn: 'Var S', shortLabelAr: 'ف.بداية', defaultWidth: 82, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  { id: 'finishVariance', group: 'dates', labelEn: 'Finish Variance', labelAr: 'انحراف النهاية', shortLabelEn: 'Var F', shortLabelAr: 'ف.نهاية', defaultWidth: 82, minWidth: 52, align: 'center', mono: true, isVariance: true },
   { id: 'expectedFinish', group: 'dates', labelEn: 'Expected Finish', labelAr: 'النهاية المتوقعة', shortLabelEn: 'Exp Fin', shortLabelAr: 'ن.متوقعة', defaultWidth: 88, minWidth: 74, align: 'center', mono: true },
   { id: 'suspendDate', group: 'dates', labelEn: 'Suspend Date', labelAr: 'تاريخ التعليق', shortLabelEn: 'Suspend', shortLabelAr: 'تعليق', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
   { id: 'resumeDate', group: 'dates', labelEn: 'Resume Date', labelAr: 'تاريخ الاستئناف', shortLabelEn: 'Resume', shortLabelAr: 'استئناف', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
@@ -272,10 +272,10 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'secondaryConstraintDate', group: 'dates', labelEn: 'Constraint 2 Date', labelAr: 'تاريخ القيد الثانوي', shortLabelEn: 'Cstr2 Date', shortLabelAr: 'ت.قيد 2', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
 
   // 4. Percent Completes (4)
-  { id: 'physicalPercent', group: 'percentCompletes', labelEn: 'Physical % Complete', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 64, minWidth: 46, align: 'center', mono: true, editable: 'percent' },
-  { id: 'durationPercent', group: 'percentCompletes', labelEn: 'Duration % Complete', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
-  { id: 'performancePercent', group: 'percentCompletes', labelEn: 'Performance % Complete', labelAr: 'نسبة الأداء %', shortLabelEn: 'Perf %', shortLabelAr: '% أداء', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
-  { id: 'unitsPercent', group: 'percentCompletes', labelEn: 'Units % Complete', labelAr: 'نسبة الوحدات %', shortLabelEn: 'Units %', shortLabelAr: '% وحدات', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
+  { id: 'physicalPercent', group: 'percentCompletes', labelEn: 'Physical % Complete', labelAr: 'نسبة الإنجاز الفعلي', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 80, minWidth: 46, align: 'center', mono: true, editable: 'percent' },
+  { id: 'durationPercent', group: 'percentCompletes', labelEn: 'Duration % Complete', labelAr: 'نسبة المدة المنجزة', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 80, minWidth: 46, align: 'center', mono: true },
+  { id: 'performancePercent', group: 'percentCompletes', labelEn: 'Performance % Complete', labelAr: 'نسبة الأداء', shortLabelEn: 'Perf %', shortLabelAr: '% أداء', defaultWidth: 86, minWidth: 46, align: 'center', mono: true },
+  { id: 'unitsPercent', group: 'percentCompletes', labelEn: 'Units % Complete', labelAr: 'نسبة الوحدات المنجزة', shortLabelEn: 'Units %', shortLabelAr: '% وحدات', defaultWidth: 78, minWidth: 46, align: 'center', mono: true },
 
   // 5. Costs (9)
   { id: 'budgetedLaborCost', group: 'costs', labelEn: 'Budgeted Labor Cost', labelAr: 'تكلفة العمالة المخططة', shortLabelEn: 'B.Lab $', shortLabelAr: 'ت.عمالة', defaultWidth: 96, minWidth: 72, align: 'right', mono: true },
@@ -464,7 +464,7 @@ export function resolveColumnHeaderLabel(
 ): string {
   const custom = col.override?.customTitle?.trim();
   if (custom) return custom;
-  return locale === 'ar' ? def.shortLabelAr : def.shortLabelEn;
+  return locale === 'ar' ? def.labelAr : def.labelEn;
 }
 
 export function resolveColumnWidth(col: WbsColumnState, def: WbsColumnDef): number {

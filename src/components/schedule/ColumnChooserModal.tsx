@@ -440,9 +440,6 @@ export function ColumnChooserModal() {
                                 }`}
                               >
                                 <span className="truncate">{isAr ? def.labelAr : def.labelEn}</span>
-                                <span className={`text-[10px] font-mono shrink-0 ms-1 ${isSel ? 'text-white/80' : 'text-text-muted'}`}>
-                                  {isAr ? def.shortLabelAr : def.shortLabelEn}
-                                </span>
                               </button>
                             );
                           })}

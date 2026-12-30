@@ -656,11 +656,13 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
           doc.setLineWidth(0.18);
           doc.line(colX, bodyY, colX, bodyY + hdrH);
           drawTextInBox(doc, col.label, colX, bodyY, col.widthMm, hdrH, {
-            fontSizePt: 6.4,
+            fontSizePt: 6.0,
             bold: true,
             align: 'center',
             color: [30, 41, 59],
             isRtl: isAr,
+            multiline: true,
+            verticalCenter: true,
           });
           cx = isAr ? cx - col.widthMm : cx + col.widthMm;
         }

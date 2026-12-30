@@ -64,6 +64,27 @@ describe('WBS Column Registry & Pure Value Formatters (columnDefs.ts — v4.1)',
     expect(resolveColumnAlign(actCodeState, actCodeDef)).toBe('center');
     expect(clampColumnOverride({ widthPx: 5 })?.widthPx).toBe(40); // clamped min
     expect(clampColumnOverride({ customTitle: '   ' })).toBeUndefined();
+
+    // v4.1.1: Default labels MUST be full unambiguous Primavera P6 names (no short codes)
+    const fullNameChecks: Array<[string, string]> = [
+      ['duration', 'Original Duration'],
+      ['totalFloat', 'Total Float'],
+      ['baselineFinish', 'Baseline Finish'],
+      ['startVariance', 'Start Variance'],
+      ['finishVariance', 'Finish Variance'],
+      ['durationVariance', 'Duration Variance'],
+      ['calendar', 'Calendar'],
+      ['constraintDate', 'Constraint Date'],
+      ['physicalPercent', 'Physical % Complete'],
+    ];
+    for (const [id, expected] of fullNameChecks) {
+      const def = getColumnDef(id as 'duration', codeTypes)!;
+      expect(resolveColumnHeaderLabel({ id: def.id, visible: true, width: def.defaultWidth }, def, 'en')).toBe(expected);
+    }
+    // Every static column must have a non-empty full Arabic label
+    for (const def of WBS_COLUMN_DEFS) {
+      expect(def.labelAr.trim().length).toBeGreaterThan(0);
+    }
   });
 
   it('formats Number of Activities, Costs, Units, EVM, Expected/Suspend/Resume, and Lists without NaN', () => {
