@@ -26,7 +26,22 @@ export type ResourceCurveId =
 
 export type RateUnit = 'hour' | 'day' | 'unit' | 'lump_sum';
 
-export type ConstraintType = 'ASAP' | 'SNET' | 'FNLT' | 'MSO' | 'MFO';
+export type P6ConstraintType =
+  | 'NONE'
+  | 'CS_ALAP'
+  | 'CS_MSO'
+  | 'CS_MSOA'
+  | 'CS_MSOB'
+  | 'CS_MS'
+  | 'CS_MEO'
+  | 'CS_MEOA'
+  | 'CS_MEOB'
+  | 'CS_MF';
+
+/** Legacy StartPlan / MSP constraint codes retained for backward-compatible reads & tests. */
+export type LegacyConstraintType = 'ASAP' | 'SNET' | 'FNLT' | 'MSO' | 'MFO';
+
+export type ConstraintType = P6ConstraintType | LegacyConstraintType;
 
 export type EACFormula = 'cpi' | 'atypical' | 'combined';
 
@@ -144,6 +159,9 @@ export interface Activity {
   actualFixedCost: number;
   constraintType: ConstraintType;
   constraintDate?: ISODateString;
+  /** Optional Primavera P6 Secondary Constraint (`cstr_type2` / `cstr_date2`) */
+  secondaryConstraintType?: P6ConstraintType;
+  secondaryConstraintDate?: ISODateString;
   /** Manual leveling priority (higher = scheduled earlier when Total Float ties) */
   priority?: number;
   /** P6 Activity Code assignments mapping codeTypeId -> valueId */

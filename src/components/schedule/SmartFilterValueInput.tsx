@@ -151,11 +151,16 @@ export function getEnumOptionsForField(
       return buildIndentedWbsOptions(ctx.wbsNodes, isAr);
     case 'constraintType':
       return [
-        { value: 'ASAP', label: 'ASAP' },
-        { value: 'SNET', label: 'SNET' },
-        { value: 'FNLT', label: 'FNLT' },
-        { value: 'MSO', label: 'MSO' },
-        { value: 'MFO', label: 'MFO' },
+        { value: 'NONE', label: '< None > (ASAP)' },
+        { value: 'CS_ALAP', label: 'As Late As Possible' },
+        { value: 'CS_MSO', label: 'Start On (MSO)' },
+        { value: 'CS_MSOA', label: 'Start On or After (SNET)' },
+        { value: 'CS_MSOB', label: 'Start On or Before (SNLT)' },
+        { value: 'CS_MS', label: 'Mandatory Start' },
+        { value: 'CS_MEO', label: 'Finish On (MFO)' },
+        { value: 'CS_MEOA', label: 'Finish On or After (FNET)' },
+        { value: 'CS_MEOB', label: 'Finish On or Before (FNLT)' },
+        { value: 'CS_MF', label: 'Mandatory Finish' },
       ];
     case 'curveId':
       return RESOURCE_CURVES.map((c) => ({

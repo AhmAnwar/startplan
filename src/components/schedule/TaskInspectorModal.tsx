@@ -36,6 +36,16 @@ import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { getDictionary } from '@/i18n';
 import type { ConstraintType, DependencyType, NodeType, ResourceCurveId } from '@/types/domain';
+import {
+  P6_CONSTRAINT_OPTIONS,
+  constraintRequiresDate,
+  getActivityConstraintPair,
+  getConstraintShortLabel,
+  isHardConstraint,
+  isMandatoryConstraint,
+  normalizeConstraintType,
+  validateConstraintPair,
+} from '@/utils/constraints';
 import type { ActivityStep } from '@/types/steps';
 
 function DraftNumberInput({
@@ -1181,77 +1191,203 @@ export function TaskInspectorModal() {
               />
             </label>
 
-            <label className="space-y-1">
-              <span className="font-semibold text-text-secondary flex items-center gap-1.5">
-                <span>{isAr ? 'نوع القيد الزمني' : 'Constraint Type'}</span>
-                {activity.constraintType !== 'ASAP' && activity.constraintDate && (
-                  <span
-                    data-testid="inspector-constraint-badge"
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
-                      scheduled && scheduled.totalFloat < 0
-                        ? 'bg-critical/15 text-critical'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
-                    {activity.constraintType} · {activity.constraintDate}
-                  </span>
-                )}
-              </span>
-              <select
-                data-testid="inspector-constraint-type"
-                value={activity.constraintType}
-                onChange={(e) => {
-                  const nextType = e.target.value as ConstraintType;
-                  void updateActivity(activity.id, {
-                    constraintType: nextType,
-                    ...(nextType === 'ASAP' ? { constraintDate: undefined } : {}),
-                  });
-                }}
-                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono"
-              >
-                <option value="ASAP">ASAP</option>
-                <option value="SNET">SNET (Start No Earlier Than)</option>
-                <option value="FNLT">FNLT (Finish No Later Than)</option>
-                <option value="MSO">MSO (Must Start On)</option>
-                <option value="MFO">MFO (Must Finish On)</option>
-              </select>
-            </label>
+          {/* Primavera P6 Primary & Secondary Constraints Panel */}
+          {(() => {
+            const pair = getActivityConstraintPair(activity);
+            const pairValidation = validateConstraintPair(pair.primaryType, pair.secondaryType);
+            const hasMandatory =
+              isMandatoryConstraint(pair.primaryType) || isMandatoryConstraint(pair.secondaryType);
+            const primaryRequiresDate = constraintRequiresDate(pair.primaryType);
+            const secondaryRequiresDate = constraintRequiresDate(pair.secondaryType);
+            const hideAlapOnSecondary = primaryRequiresDate;
 
-            <label className="space-y-1">
-              <span className="font-semibold text-text-secondary">
-                {isAr ? 'تاريخ القيد' : 'Constraint Date'}
-              </span>
-              <div className="flex gap-1">
-                <input
-                  type="date"
-                  data-testid="inspector-constraint-date"
-                  disabled={activity.constraintType === 'ASAP'}
-                  value={activity.constraintDate ?? ''}
-                  onChange={(e) =>
-                    void updateActivity(activity.id, {
-                      constraintDate: e.target.value || undefined,
-                    })
-                  }
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-40"
-                />
-                {(activity.constraintType !== 'ASAP' || activity.constraintDate) && (
-                  <button
-                    type="button"
-                    data-testid="clear-constraint-btn"
-                    onClick={() =>
-                      void updateActivity(activity.id, {
-                        constraintType: 'ASAP',
-                        constraintDate: undefined,
-                      })
-                    }
-                    title={isAr ? 'إزالة القيد (إعادة إلى ASAP)' : 'Clear constraint (reset to ASAP)'}
-                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border border-app-border-strong bg-app-surface-alt text-text-muted hover:text-critical hover:border-critical cursor-pointer"
+            return (
+              <div
+                data-testid="inspector-constraints-panel"
+                className="rounded-lg border border-app-border bg-app-surface-alt/50 p-3 space-y-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                    {isAr ? 'القيود الزمنية (Primavera P6 Constraints)' : 'Constraints (Primavera P6)'}
+                  </h3>
+                  {(pair.primaryType !== 'NONE' || pair.secondaryType !== 'NONE') && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {pair.primaryType !== 'NONE' && (
+                        <span
+                          data-testid="inspector-constraint-badge"
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            isMandatoryConstraint(pair.primaryType)
+                              ? 'bg-critical/15 text-critical'
+                              : isHardConstraint(pair.primaryType) || (scheduled && scheduled.totalFloat < 0)
+                                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : 'bg-brand-soft text-brand'
+                          }`}
+                        >
+                          {getConstraintShortLabel(pair.primaryType, locale)}
+                          {pair.primaryDate ? ` · ${pair.primaryDate}` : ''}
+                        </span>
+                      )}
+                      {pair.secondaryType !== 'NONE' && (
+                        <span
+                          data-testid="inspector-secondary-constraint-badge"
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            isMandatoryConstraint(pair.secondaryType)
+                              ? 'bg-critical/15 text-critical'
+                              : isHardConstraint(pair.secondaryType)
+                                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : 'bg-brand-soft text-brand'
+                          }`}
+                        >
+                          {getConstraintShortLabel(pair.secondaryType, locale)}
+                          {pair.secondaryDate ? ` · ${pair.secondaryDate}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Primary Constraint */}
+                  <div className="space-y-1.5 rounded-md border border-app-border/70 bg-app-surface p-2.5">
+                    <div className="text-[10.5px] font-bold text-text-secondary">
+                      {isAr ? 'القيد الأساسي (Primary)' : 'Primary'}
+                    </div>
+                    <select
+                      data-testid="inspector-constraint-type"
+                      value={pair.primaryType}
+                      onChange={(e) => {
+                        const nextType = normalizeConstraintType(e.target.value) as ConstraintType;
+                        void updateActivity(activity.id, {
+                          constraintType: nextType,
+                          ...(!constraintRequiresDate(nextType) ? { constraintDate: undefined } : {}),
+                        });
+                      }}
+                      className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
+                    >
+                      {P6_CONSTRAINT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {isAr ? opt.labelAr : opt.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-1 items-center">
+                      <input
+                        type="date"
+                        data-testid="inspector-constraint-date"
+                        disabled={!primaryRequiresDate}
+                        value={pair.primaryDate ?? ''}
+                        onChange={(e) =>
+                          void updateActivity(activity.id, {
+                            constraintDate: e.target.value || undefined,
+                          })
+                        }
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs disabled:opacity-40"
+                      />
+                      {(pair.primaryType !== 'NONE' || activity.constraintDate) && (
+                        <button
+                          type="button"
+                          data-testid="clear-constraint-btn"
+                          onClick={() =>
+                            void updateActivity(activity.id, {
+                              constraintType: 'NONE',
+                              constraintDate: undefined,
+                            })
+                          }
+                          title={isAr ? 'مسح القيد الأساسي' : 'Clear Primary constraint'}
+                          className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border border-app-border-strong bg-app-surface-alt text-text-muted hover:text-critical hover:border-critical cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Secondary Constraint */}
+                  <div className="space-y-1.5 rounded-md border border-app-border/70 bg-app-surface p-2.5">
+                    <div className="text-[10.5px] font-bold text-text-secondary">
+                      {isAr ? 'القيد الثانوي (Secondary)' : 'Secondary'}
+                    </div>
+                    <select
+                      data-testid="inspector-secondary-constraint-type"
+                      value={pair.secondaryType}
+                      onChange={(e) => {
+                        const nextType = normalizeConstraintType(e.target.value);
+                        void updateActivity(activity.id, {
+                          secondaryConstraintType: nextType === 'NONE' ? undefined : nextType,
+                          ...(!constraintRequiresDate(nextType)
+                            ? { secondaryConstraintDate: undefined }
+                            : {}),
+                        });
+                      }}
+                      className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt text-xs"
+                    >
+                      {P6_CONSTRAINT_OPTIONS.filter(
+                        (opt) => !(hideAlapOnSecondary && opt.id === 'CS_ALAP' && pair.secondaryType !== 'CS_ALAP'),
+                      ).map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {isAr ? opt.labelAr : opt.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-1 items-center">
+                      <input
+                        type="date"
+                        data-testid="inspector-secondary-constraint-date"
+                        disabled={!secondaryRequiresDate}
+                        value={pair.secondaryDate ?? ''}
+                        onChange={(e) =>
+                          void updateActivity(activity.id, {
+                            secondaryConstraintDate: e.target.value || undefined,
+                          })
+                        }
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono text-xs disabled:opacity-40"
+                      />
+                      {(pair.secondaryType !== 'NONE' || activity.secondaryConstraintDate) && (
+                        <button
+                          type="button"
+                          data-testid="clear-secondary-constraint-btn"
+                          onClick={() =>
+                            void updateActivity(activity.id, {
+                              secondaryConstraintType: undefined,
+                              secondaryConstraintDate: undefined,
+                            })
+                          }
+                          title={isAr ? 'مسح القيد الثانوي' : 'Clear Secondary constraint'}
+                          className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border border-app-border-strong bg-app-surface-alt text-text-muted hover:text-critical hover:border-critical cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {hasMandatory && (
+                  <div
+                    data-testid="mandatory-constraint-warning"
+                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300 font-medium"
                   >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {isAr
+                        ? 'تنبيه: القيد الإلزامي (Mandatory Start / Finish) يتجاوز منطق العلاقات السابقة واللاحقة وقد يسبب سماحاً سالباً.'
+                        : 'Mandatory Start / Finish overrides predecessor & successor network logic and may create negative float.'}
+                    </span>
+                  </div>
+                )}
+
+                {!pairValidation.ok && (
+                  <div
+                    data-testid="constraint-pair-warning"
+                    className="flex items-start gap-2 rounded-md border border-critical/35 bg-critical-soft px-2.5 py-1.5 text-[11px] text-critical font-medium"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>{isAr ? pairValidation.warningAr : pairValidation.warningEn}</span>
+                  </div>
                 )}
               </div>
-            </label>
+            );
+          })()}
           </div>
 
           {/* Status & Actuals Card */}

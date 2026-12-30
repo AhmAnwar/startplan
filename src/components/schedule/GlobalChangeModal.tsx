@@ -115,8 +115,8 @@ export function GlobalChangeModal() {
       setConditions([{ id: 'c1', field: 'code:ct-disc', operator: 'eq', value: 'MEP' }]);
       setThenActions([{ id: 't1', kind: 'math', targetField: 'priority', mathOp: 'add', value: '5' }]);
     } else {
-      setConditions([{ id: 'c1', field: 'constraintType', operator: 'neq', value: 'ASAP' }]);
-      setThenActions([{ id: 't1', kind: 'set_value', targetField: 'constraintType', value: 'ASAP' }]);
+      setConditions([{ id: 'c1', field: 'constraintType', operator: 'neq', value: 'NONE' }]);
+      setThenActions([{ id: 't1', kind: 'set_value', targetField: 'constraintType', value: 'NONE' }]);
     }
   };
 
@@ -205,7 +205,7 @@ export function GlobalChangeModal() {
                 onClick={() => applyPreset('reset_constraints')}
                 className="h-7 px-2 rounded border border-app-border bg-app-surface-alt hover:border-brand text-[11px] cursor-pointer"
               >
-                {isAr ? 'إعادة القيود إلى ASAP' : 'Reset Constraints → ASAP'}
+                {isAr ? 'إعادة القيود إلى بدون' : 'Reset Constraints → None'}
               </button>
             </div>
           </div>

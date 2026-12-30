@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDownToLine, X } from 'lucide-react';
 import { fillDownField, type FillDownFieldKey } from '@/engine/p6ContextOps';
+import { getActivityConstraintPair, getConstraintShortLabel } from '@/utils/constraints';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 
@@ -69,7 +70,13 @@ export function FillDownModal() {
     if (fieldKey === 'durationDays') return `${sourceAct.durationDays}d`;
     if (fieldKey === 'remainingDurationDays') return `${sourceAct.remainingDurationDays ?? sourceAct.durationDays}d`;
     if (fieldKey === 'priority') return String(sourceAct.priority ?? 0);
-    if (fieldKey === 'constraintType') return `${sourceAct.constraintType}${sourceAct.constraintDate ? ` (${sourceAct.constraintDate})` : ''}`;
+    if (fieldKey === 'constraintType') {
+      const pair = getActivityConstraintPair(sourceAct);
+      const pText = `${getConstraintShortLabel(pair.primaryType, locale)}${pair.primaryDate ? ` (${pair.primaryDate})` : ''}`;
+      if (pair.secondaryType === 'NONE') return pText;
+      const sText = `${getConstraintShortLabel(pair.secondaryType, locale)}${pair.secondaryDate ? ` (${pair.secondaryDate})` : ''}`;
+      return `${pText} + ${sText}`;
+    }
     if (fieldKey === 'physicalPercentComplete') return `${sourceAct.physicalPercentComplete}%`;
     if (fieldKey === 'status') {
       if (sourceAct.actualFinish || sourceAct.physicalPercentComplete >= 100) return isAr ? 'مكتمل' : 'Completed';

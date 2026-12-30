@@ -6,6 +6,7 @@
  */
 
 import * as XLSX from 'xlsx';
+import { parseConstraintTypeStrict } from '@/utils/constraints';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type {
   Activity,
@@ -485,13 +486,7 @@ function parseNodeType(raw: string, durationDays: number): NodeType {
 }
 
 function parseConstraintType(raw: string): ConstraintType | null {
-  const n = raw.trim().toUpperCase();
-  if (!n || n === 'NONE' || n === 'ASAP') return 'ASAP';
-  if (n === 'SNET' || n === 'CS_MSOA' || n === 'STARTONORAFTER') return 'SNET';
-  if (n === 'FNLT' || n === 'CS_MEOB' || n === 'FINISHONORBEFORE') return 'FNLT';
-  if (n === 'MSO' || n === 'CS_MSO' || n === 'MUSTSTARTON') return 'MSO';
-  if (n === 'MFO' || n === 'CS_MFO' || n === 'MUSTFINISHON') return 'MFO';
-  return null;
+  return parseConstraintTypeStrict(raw);
 }
 
 function parseStatusToken(raw: string): 'not_started' | 'in_progress' | 'completed' | null {

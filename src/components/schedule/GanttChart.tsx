@@ -183,13 +183,13 @@ export function GanttChart({
         const rawNewStart = current.initialEsEpoch + current.deltaDays;
         const snappedStart = defaultCalendar.snapForward(rawNewStart);
         void updateActivity(current.activityId, {
-          constraintType: 'SNET',
+          constraintType: 'CS_MSOA',
           constraintDate: formatISODate(snappedStart),
         }).then(() => {
           showToast(
             isAr
-              ? `تم تحريك النشاط إلى ${formatISODate(snappedStart)} (قيد SNET)`
-              : `Moved start constraint (SNET) to ${formatISODate(snappedStart)}`,
+              ? `تم تحريك النشاط إلى ${formatISODate(snappedStart)} (البدء في أو بعد)`
+              : `Moved start constraint (Start On or After) to ${formatISODate(snappedStart)}`,
             'success',
           );
         });

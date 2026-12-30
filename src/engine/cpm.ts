@@ -35,6 +35,10 @@ import type {
 import { CalendarEngine, buildCalendarMap } from './calendar';
 import { computeActivityCostSummary, createRateMap } from './currency';
 import { formatISODate, parseISODate } from './dateUtils';
+import {
+  getActivityConstraintPair,
+  isMandatoryConstraint,
+} from '@/utils/constraints';
 
 export interface ComputeScheduleInput {
   project: Project;
@@ -334,11 +338,15 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     const floorStart = Math.max(vCal.snapForward(projStartRaw), ddStart);
     let es = floorStart;
 
-    // Apply start constraints
-    if ((v.constraintType === 'SNET' || v.constraintType === 'MSO') && v.constraintDate) {
-      const cEpoch = vCal.snapForward(parseISODate(v.constraintDate));
-      es = v.constraintType === 'MSO' ? cEpoch : Math.max(es, cEpoch);
-    }
+    const { primaryType, primaryDate, secondaryType, secondaryDate } = getActivityConstraintPair(v);
+    // Apply Secondary first, then Primary so Primary wins if both specify a hard/mandatory conflict.
+    const orderedDatedConstraints = [
+      { type: secondaryType, date: secondaryDate },
+      { type: primaryType, date: primaryDate },
+    ].filter((c): c is { type: typeof primaryType; date: string } => Boolean(c.date));
+
+    const toStartEpoch = (iso: string) => vCal.snapForward(parseISODate(iso));
+    const toFinishEpoch = (iso: string) => vCal.snapForward(parseISODate(iso) + 1);
 
     let maxPredReq = -Infinity;
     let hasUnsatisfiedPred = false;
@@ -398,35 +406,55 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       // (consistent with evm.ts treating Data Date as end-of-day cutoff).
       const remFloor = vCal.snapForward(ddEpoch + 1);
 
+      let ef: number;
       if (logicMode === 'progress_override') {
-        // Proceed continuously from Data Date ignoring unfinished predecessors
-        const ef = vCal.addWorkingDays(remFloor, remDur);
-        esMap.set(id, actualStartEpoch);
-        efMap.set(id, Math.max(actualStartEpoch, ef));
-        continue;
-      }
-
-      if (logicMode === 'actual_dates') {
-        // Hard-pin ES to recorded actualStart; remaining work starts at max(remFloor, predecessor logic)
+        ef = vCal.addWorkingDays(remFloor, remDur);
+      } else {
         const remStart = hasUnsatisfiedPred && maxPredReq > remFloor ? maxPredReq : remFloor;
-        const ef = vCal.addWorkingDays(remStart, remDur);
-        esMap.set(id, actualStartEpoch);
-        efMap.set(id, Math.max(actualStartEpoch, ef));
+        ef = vCal.addWorkingDays(remStart, remDur);
         if (hasUnsatisfiedPred && maxPredReq > remFloor) waitingOnPredMap.set(id, true);
-        continue;
       }
 
-      // retained_logic: ALWAYS keep recorded Actual Start, schedule Remaining Duration
-      // from max(remFloor, unsatisfied predecessor logic) — never fall through to original duration!
-      const remStart = hasUnsatisfiedPred && maxPredReq > remFloor ? maxPredReq : remFloor;
-      const ef = vCal.addWorkingDays(remStart, remDur);
+      // Apply finish-floor / mandatory-finish constraints to remaining work on in-progress tasks
+      for (const c of orderedDatedConstraints) {
+        if (c.type === 'CS_MEOA' || c.type === 'CS_MEO') {
+          const cEnd = toFinishEpoch(c.date);
+          if (cEnd > ef) ef = cEnd;
+        } else if (c.type === 'CS_MF') {
+          ef = toFinishEpoch(c.date);
+        }
+      }
+
       esMap.set(id, actualStartEpoch);
       efMap.set(id, Math.max(actualStartEpoch, ef));
-      if (hasUnsatisfiedPred && maxPredReq > remFloor) waitingOnPredMap.set(id, true);
       continue;
     }
 
-    const ef = vCal.addWorkingDays(es, dur);
+    // Apply non-mandatory forward constraints (Primary + Secondary) for not-started tasks
+    for (const c of orderedDatedConstraints) {
+      if (c.type === 'CS_MSOA' || c.type === 'CS_MSO') {
+        const cStart = toStartEpoch(c.date);
+        if (cStart > es) es = cStart;
+      } else if (c.type === 'CS_MEOA' || c.type === 'CS_MEO') {
+        const cEnd = toFinishEpoch(c.date);
+        const reqES = vCal.addWorkingDays(cEnd, -dur);
+        if (reqES > es) es = reqES;
+      }
+    }
+
+    let ef = vCal.addWorkingDays(es, dur);
+
+    // Apply Mandatory constraints (CS_MS / CS_MF): hard-set ES/EF even if earlier than predecessors!
+    for (const c of orderedDatedConstraints) {
+      if (c.type === 'CS_MS') {
+        es = toStartEpoch(c.date);
+        ef = vCal.addWorkingDays(es, dur);
+      } else if (c.type === 'CS_MF') {
+        ef = toFinishEpoch(c.date);
+        es = vCal.addWorkingDays(ef, -dur);
+      }
+    }
+
     esMap.set(id, es);
     efMap.set(id, ef);
   }
@@ -455,12 +483,14 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
 
     let lf = uCal.snapBoundary(projectFinishEpoch);
 
-    // Apply finish constraints
-    if ((u.constraintType === 'FNLT' || u.constraintType === 'MFO') && u.constraintDate) {
-      const cDisplayEpoch = parseISODate(u.constraintDate);
-      const cEndEpoch = uCal.snapForward(cDisplayEpoch + 1);
-      lf = u.constraintType === 'MFO' ? cEndEpoch : Math.min(lf, cEndEpoch);
-    }
+    const { primaryType, primaryDate, secondaryType, secondaryDate } = getActivityConstraintPair(u);
+    const orderedDatedConstraints = [
+      { type: secondaryType, date: secondaryDate },
+      { type: primaryType, date: primaryDate },
+    ].filter((c): c is { type: typeof primaryType; date: string } => Boolean(c.date));
+
+    const toStartEpoch = (iso: string) => uCal.snapForward(parseISODate(iso));
+    const toFinishEpoch = (iso: string) => uCal.snapForward(parseISODate(iso) + 1);
 
     for (const edge of outgoing.get(id) ?? []) {
       const v = actMap.get(edge.successorId)!;
@@ -499,19 +529,54 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       if (maxLF < lf) lf = maxLF;
     }
 
-    const ls = uCal.addWorkingDays(lf, -dur);
-    // Tighter start constraint override on backward pass for MSO
-    if (u.constraintType === 'MSO' && u.constraintDate) {
-      const cEpoch = uCal.snapForward(parseISODate(u.constraintDate));
-      if (cEpoch < ls) {
-        lsMap.set(id, cEpoch);
-        lfMap.set(id, uCal.addWorkingDays(cEpoch, dur));
-        continue;
+    // Apply non-mandatory backward constraints (Primary + Secondary)
+    for (const c of orderedDatedConstraints) {
+      if (c.type === 'CS_MEOB' || c.type === 'CS_MEO') {
+        const cEnd = toFinishEpoch(c.date);
+        if (cEnd < lf) lf = cEnd;
+      } else if (c.type === 'CS_MSOB' || c.type === 'CS_MSO') {
+        const cStart = toStartEpoch(c.date);
+        const maxLF = uCal.addWorkingDays(cStart, dur);
+        if (maxLF < lf) lf = maxLF;
+      }
+    }
+
+    let ls = uCal.addWorkingDays(lf, -dur);
+
+    // Apply Mandatory constraints (CS_MS / CS_MF): hard-set LS/LF (propagating negative float upstream!)
+    if (!u.actualFinish) {
+      for (const c of orderedDatedConstraints) {
+        if (c.type === 'CS_MS') {
+          ls = toStartEpoch(c.date);
+          lf = uCal.addWorkingDays(ls, dur);
+        } else if (c.type === 'CS_MF') {
+          lf = toFinishEpoch(c.date);
+          ls = uCal.addWorkingDays(lf, -dur);
+        }
       }
     }
 
     lsMap.set(id, ls);
     lfMap.set(id, lf);
+  }
+
+  // 3b. Primavera P6 CS_ALAP (As Late As Possible) post-pass:
+  // Push incomplete non-mandatory ALAP tasks to their late window (ES = LS, EF = LF)
+  // without delaying successors or project finish.
+  for (let i = topoOrder.length - 1; i >= 0; i--) {
+    const id = topoOrder[i]!;
+    const act = actMap.get(id)!;
+    if (act.actualStart || act.actualFinish) continue;
+    const { primaryType, secondaryType } = getActivityConstraintPair(act);
+    const hasAlap = primaryType === 'CS_ALAP' || secondaryType === 'CS_ALAP';
+    if (!hasAlap) continue;
+    if (isMandatoryConstraint(primaryType) || isMandatoryConstraint(secondaryType)) continue;
+    const ls = lsMap.get(id)!;
+    const lf = lfMap.get(id)!;
+    if (ls > esMap.get(id)!) {
+      esMap.set(id, ls);
+      efMap.set(id, lf);
+    }
   }
 
   // 4. Cost normalization setup

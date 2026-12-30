@@ -27,6 +27,7 @@ import type {
   WorkCalendar,
 } from '@/types/domain';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
+import { constraintRequiresDate, mspXmlConstraintToP6 } from '@/utils/constraints';
 import type { ScheduleResult } from '@/types/schedule';
 import { extractISODate, formatISODate, parseISODate } from './dateUtils';
 
@@ -283,6 +284,12 @@ export function parseMspXml(xml: string): ImportResult {
       const calUid = getTagText(tb, 'CalendarUID');
       const actStartRaw = getTagText(tb, 'ActualStart');
       const actFinishRaw = getTagText(tb, 'ActualFinish');
+      const mspCstrCode = Number(getTagText(tb, 'ConstraintType') ?? 0);
+      const rawCstrDate = getTagText(tb, 'ConstraintDate');
+      const mappedCstrType = Number.isFinite(mspCstrCode) ? mspXmlConstraintToP6(mspCstrCode) : 'NONE';
+      const mappedCstrDate = rawCstrDate ? extractISODate(rawCstrDate) : undefined;
+      const finalCstrType =
+        !constraintRequiresDate(mappedCstrType) || mappedCstrDate ? mappedCstrType : 'NONE';
 
       activities.push({
         id: actId,
@@ -304,7 +311,8 @@ export function parseMspXml(xml: string): ImportResult {
         fixedCost,
         fixedCostCurrency: baseCurrency,
         actualFixedCost: 0,
-        constraintType: 'ASAP',
+        constraintType: finalCstrType,
+        constraintDate: constraintRequiresDate(finalCstrType) ? mappedCstrDate : undefined,
         sortOrder: (idx + 1) * 10,
       });
 

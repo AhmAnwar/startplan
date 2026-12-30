@@ -5,6 +5,7 @@
  */
 
 import { validateNewDependency } from '@/engine/cpm';
+import { constraintRequiresDate } from '@/utils/constraints';
 import type { Activity, Dependency } from '@/types/domain';
 
 export interface DissolveResult {
@@ -376,7 +377,9 @@ export function fillDownField(
     if (fieldKey === 'constraintType') {
       if (
         target.constraintType === source.constraintType &&
-        target.constraintDate === source.constraintDate
+        target.constraintDate === source.constraintDate &&
+        target.secondaryConstraintType === source.secondaryConstraintType &&
+        target.secondaryConstraintDate === source.secondaryConstraintDate
       ) {
         previews.push({ activityId: id, activityCode: target.activityCode, willChange: false });
         continue;
@@ -384,7 +387,15 @@ export function fillDownField(
       patchMap.set(id, {
         ...target,
         constraintType: source.constraintType,
-        constraintDate: source.constraintType === 'ASAP' ? undefined : source.constraintDate,
+        constraintDate: constraintRequiresDate(source.constraintType)
+          ? source.constraintDate
+          : undefined,
+        secondaryConstraintType: source.secondaryConstraintType,
+        secondaryConstraintDate:
+          source.secondaryConstraintType &&
+          constraintRequiresDate(source.secondaryConstraintType)
+            ? source.secondaryConstraintDate
+            : undefined,
       });
       previews.push({ activityId: id, activityCode: target.activityCode, willChange: true });
       continue;

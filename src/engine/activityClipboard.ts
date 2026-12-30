@@ -175,6 +175,8 @@ export function planCloneActivities(input: {
       codeValues: options.copyCodes && orig.codeValues ? { ...orig.codeValues } : undefined,
       constraintType: options.copyConstraints ? orig.constraintType : 'ASAP',
       constraintDate: options.copyConstraints ? orig.constraintDate : undefined,
+      secondaryConstraintType: options.copyConstraints ? orig.secondaryConstraintType : undefined,
+      secondaryConstraintDate: options.copyConstraints ? orig.secondaryConstraintDate : undefined,
       drivePhysicalFromSteps: options.copySteps ? orig.drivePhysicalFromSteps : false,
       sortOrder: nextSort++,
     };

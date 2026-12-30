@@ -14,7 +14,6 @@
 import type {
   Activity,
   Baseline,
-  ConstraintType,
   Dependency,
   DependencyType,
   ExchangeRate,
@@ -26,6 +25,11 @@ import type {
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
+import {
+  constraintRequiresDate,
+  normalizeConstraintType,
+  toXerConstraintCode,
+} from '@/utils/constraints';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ActivityStep } from '@/types/steps';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
@@ -237,34 +241,8 @@ function toP6RsrcType(type: ResourceType): string {
   }
 }
 
-function mapP6Constraint(cstrType: string | undefined): ConstraintType {
-  switch (cstrType) {
-    case 'CS_MSO':
-      return 'MSO';
-    case 'CS_MFO':
-      return 'MFO';
-    case 'CS_MSOA':
-      return 'SNET';
-    case 'CS_MEOB':
-      return 'FNLT';
-    default:
-      return 'ASAP';
-  }
-}
-
-function toP6Constraint(cstrType: ConstraintType): string {
-  switch (cstrType) {
-    case 'MSO':
-      return 'CS_MSO';
-    case 'MFO':
-      return 'CS_MFO';
-    case 'SNET':
-      return 'CS_MSOA';
-    case 'FNLT':
-      return 'CS_MEOB';
-    default:
-      return '';
-  }
+function toP6Constraint(cstrType: string | undefined): string {
+  return toXerConstraintCode(cstrType);
 }
 
 /**
@@ -450,8 +428,17 @@ export function parseXer(content: string): ImportResult {
             ? durationPct
             : 0;
 
-    const cstrType = mapP6Constraint(tr['cstr_type']);
+    const rawPrimary = normalizeConstraintType(tr['cstr_type']);
     const cstrDate = parseXerDate(tr['cstr_date']);
+    const primaryType =
+      !constraintRequiresDate(rawPrimary) || cstrDate ? rawPrimary : 'NONE';
+
+    const rawSecondary = normalizeConstraintType(tr['cstr_type2']);
+    const cstrDate2 = parseXerDate(tr['cstr_date2']);
+    const secondaryType =
+      rawSecondary !== 'NONE' && (!constraintRequiresDate(rawSecondary) || cstrDate2)
+        ? rawSecondary
+        : undefined;
 
     return {
       id,
@@ -472,8 +459,11 @@ export function parseXer(content: string): ImportResult {
       fixedCost: 0,
       fixedCostCurrency: baseCurrency,
       actualFixedCost: 0,
-      constraintType: cstrDate ? cstrType : 'ASAP',
-      constraintDate: cstrType !== 'ASAP' ? cstrDate : undefined,
+      constraintType: primaryType,
+      constraintDate: constraintRequiresDate(primaryType) ? cstrDate : undefined,
+      secondaryConstraintType: secondaryType,
+      secondaryConstraintDate:
+        secondaryType && constraintRequiresDate(secondaryType) ? cstrDate2 : undefined,
       sortOrder: (idx + 1) * 10,
     };
   });
@@ -865,7 +855,13 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       a.actualStart ? `${a.actualStart} 08:00` : '',
       a.actualFinish ? `${a.actualFinish} 16:00` : '',
       toP6Constraint(a.constraintType),
-      a.constraintDate ? `${a.constraintDate} 08:00` : '',
+      constraintRequiresDate(a.constraintType) && a.constraintDate ? `${a.constraintDate} 08:00` : '',
+      toP6Constraint(a.secondaryConstraintType),
+      a.secondaryConstraintType &&
+      constraintRequiresDate(a.secondaryConstraintType) &&
+      a.secondaryConstraintDate
+        ? `${a.secondaryConstraintDate} 08:00`
+        : '',
     ];
   });
   pushTable(
@@ -888,6 +884,8 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       'act_end_date',
       'cstr_type',
       'cstr_date',
+      'cstr_type2',
+      'cstr_date2',
     ],
     taskRows,
   );

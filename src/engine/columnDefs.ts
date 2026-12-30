@@ -17,6 +17,11 @@ import type { ScheduledActivity, WBSRollup } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
 import { formatDateWithTime, type TimeDisplayMode } from './dateFormat';
 import { parseISODate } from './dateUtils';
+import {
+  getConstraintShortLabel,
+  isHardConstraint,
+  normalizeConstraintType,
+} from '@/utils/constraints';
 
 export type WbsColumnId =
   // Identity & WBS
@@ -52,6 +57,8 @@ export type WbsColumnId =
   | 'physicalPercent'
   | 'durationPercent'
   | 'priority'
+  | 'constraint'
+  | 'secondaryConstraint'
   // Logic
   | 'predecessors'
   | 'successors'
@@ -160,6 +167,8 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'physicalPercent', group: 'status', labelEn: 'Physical %', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 58, minWidth: 44, align: 'center', mono: true, editable: 'percent' },
   { id: 'durationPercent', group: 'status', labelEn: 'Duration %', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 58, minWidth: 44, align: 'center', mono: true },
   { id: 'priority', group: 'status', labelEn: 'Priority', labelAr: 'الأولوية', shortLabelEn: 'Pri', shortLabelAr: 'أولوية', defaultWidth: 52, minWidth: 42, align: 'center', mono: true, editable: 'priority' },
+  { id: 'constraint', group: 'status', labelEn: 'Primary Constraint', labelAr: 'القيد الأساسي', shortLabelEn: 'Constraint', shortLabelAr: 'القيد', defaultWidth: 120, minWidth: 82, align: 'center' },
+  { id: 'secondaryConstraint', group: 'status', labelEn: 'Secondary Constraint', labelAr: 'القيد الثانوي', shortLabelEn: 'Constraint 2', shortLabelAr: 'قيد ثانوي', defaultWidth: 120, minWidth: 82, align: 'center' },
 
   // Logic (2)
   { id: 'predecessors', group: 'logic', labelEn: 'Predecessors', labelAr: 'السابقون', shortLabelEn: 'Preds', shortLabelAr: 'السابق', defaultWidth: 96, minWidth: 68, align: 'left', mono: true },
@@ -699,6 +708,20 @@ export function formatActivityCell(
         tone: (act.priority ?? 0) > 0 ? 'positive' : 'muted',
         numericValue: act.priority ?? 0,
       };
+    case 'constraint': {
+      const norm = normalizeConstraintType(act.constraintType);
+      if (norm === 'NONE') return { text: '—', tone: 'muted' };
+      const lbl = getConstraintShortLabel(norm, ctx.locale);
+      const text = act.constraintDate ? `${lbl} ${act.constraintDate}` : lbl;
+      return { text, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
+    }
+    case 'secondaryConstraint': {
+      const norm = normalizeConstraintType(act.secondaryConstraintType);
+      if (norm === 'NONE') return { text: '—', tone: 'muted' };
+      const lbl = getConstraintShortLabel(norm, ctx.locale);
+      const text = act.secondaryConstraintDate ? `${lbl} ${act.secondaryConstraintDate}` : lbl;
+      return { text, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
+    }
     case 'predecessors': {
       const preds = ctx.predsBySucc.get(act.id)?.join(', ') ?? '';
       return { text: preds || '—', tone: 'muted' };

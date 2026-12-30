@@ -351,8 +351,15 @@ export function previewGlobalChange(
           act.calendarId = action.kind === 'clear' || !newRaw ? null : String(newRaw);
           appliedVal = act.calendarId ?? '';
         } else if (action.targetField === 'constraintType') {
-          act.constraintType = (action.kind === 'clear' ? 'ASAP' : String(newRaw || 'ASAP')) as ConstraintType;
-          if (act.constraintType === 'ASAP') act.constraintDate = undefined;
+          const val = action.kind === 'clear' ? 'NONE' : String(newRaw || 'NONE');
+          act.constraintType = val as ConstraintType;
+          if (val === 'NONE' || val === 'ASAP' || val === 'CS_ALAP') {
+            act.constraintDate = undefined;
+          }
+          if (action.kind === 'clear') {
+            act.secondaryConstraintType = undefined;
+            act.secondaryConstraintDate = undefined;
+          }
           appliedVal = act.constraintType;
         } else if (action.targetField === 'constraintDate') {
           act.constraintDate = action.kind === 'clear' || !newRaw ? undefined : String(newRaw);

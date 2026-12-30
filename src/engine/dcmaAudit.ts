@@ -19,6 +19,11 @@ import type { ScheduleResult } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
 import { computeSchedule } from './cpm';
 import { parseISODate } from './dateUtils';
+import {
+  getActivityConstraintPair,
+  getConstraintShortLabel,
+  isHardConstraint,
+} from '@/utils/constraints';
 
 export const DEFAULT_DCMA_THRESHOLDS: DcmaThresholds = {
   logicMaxPct: 5,
@@ -336,20 +341,39 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
     });
   }
 
-  // 5. Hard Constraints (MSO, MFO)
+  // 5. Hard Constraints (DCMA #6: Primary & Secondary CS_MSO, CS_MEO, CS_MS, CS_MF)
   {
     const off: DcmaOffendingItem[] = [];
     for (const a of incomplete) {
-      if (a.constraintType === 'MSO' || a.constraintType === 'MFO') {
+      const pair = getActivityConstraintPair(a);
+      const hardHits: string[] = [];
+      const hardHitsAr: string[] = [];
+      if (isHardConstraint(pair.primaryType)) {
+        hardHits.push(
+          `${getConstraintShortLabel(pair.primaryType, 'en')}${pair.primaryDate ? ` (${pair.primaryDate})` : ''}`,
+        );
+        hardHitsAr.push(
+          `${getConstraintShortLabel(pair.primaryType, 'ar')}${pair.primaryDate ? ` (${pair.primaryDate})` : ''}`,
+        );
+      }
+      if (isHardConstraint(pair.secondaryType)) {
+        hardHits.push(
+          `${getConstraintShortLabel(pair.secondaryType, 'en')}${pair.secondaryDate ? ` (${pair.secondaryDate})` : ''}`,
+        );
+        hardHitsAr.push(
+          `${getConstraintShortLabel(pair.secondaryType, 'ar')}${pair.secondaryDate ? ` (${pair.secondaryDate})` : ''}`,
+        );
+      }
+      if (hardHits.length > 0) {
         off.push({
           kind: 'activity',
           activityId: a.id,
           code: a.activityCode,
           name: a.name,
           nameAr: a.nameAr,
-          reasonEn: `Hard constraint: ${a.constraintType}${a.constraintDate ? ` (${a.constraintDate})` : ''}`,
-          reasonAr: `قيد صارم: ${a.constraintType}${a.constraintDate ? ` (${a.constraintDate})` : ''}`,
-          metricValue: a.constraintType,
+          reasonEn: `Hard constraint: ${hardHits.join(' + ')}`,
+          reasonAr: `قيد صارم: ${hardHitsAr.join(' + ')}`,
+          metricValue: isHardConstraint(pair.primaryType) ? pair.primaryType : pair.secondaryType,
         });
       }
     }
@@ -359,10 +383,10 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       id: 'hard_constraints',
       index: 5,
       titleEn: 'Hard Constraints',
-      titleAr: 'القيود الزمنية الصارمة (MSO / MFO)',
-      descriptionEn: 'Incomplete activities locked by mandatory start/finish constraints.',
-      descriptionAr: 'الأنشطة المقيدة بتواريخ بدء أو انتهاء إجبارية تمنع الحساب الحر.',
-      formulaNote: 'Incomplete tasks with MSO/MFO / Incomplete tasks',
+      titleAr: 'القيود الزمنية الصارمة (MSO / MFO / Mandatory)',
+      descriptionEn: 'Incomplete activities locked by Primary or Secondary hard/mandatory constraints.',
+      descriptionAr: 'الأنشطة المقيدة بقيود صارمة أو إلزامية (أساسية أو ثانوية) تمنع الحساب الحر.',
+      formulaNote: 'Incomplete tasks with CS_MSO/CS_MEO/CS_MS/CS_MF / Incomplete tasks',
       numerator: off.length,
       denominator: incomplete.length,
       value: val,
