@@ -37,6 +37,7 @@ import {
   normalizeActivityType,
   normalizeDurationType,
 } from '@/utils/activityTypes';
+import { normalizePercentCompleteType } from '@/utils/activityDetails';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ActivityStep } from '@/types/steps';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
@@ -474,6 +475,10 @@ export function parseXer(content: string): ImportResult {
       secondaryConstraintType: secondaryType,
       secondaryConstraintDate:
         secondaryType && constraintRequiresDate(secondaryType) ? cstrDate2 : undefined,
+      percentCompleteType: normalizePercentCompleteType(tr['complete_pct_type']),
+      expectedFinish: parseXerDate(tr['expect_end_date']),
+      suspendDate: parseXerDate(tr['suspend_date']),
+      resumeDate: parseXerDate(tr['resume_date']),
       sortOrder: (idx + 1) * 10,
     };
   });
@@ -868,6 +873,10 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       a.secondaryConstraintDate
         ? `${a.secondaryConstraintDate} 08:00`
         : '',
+      a.percentCompleteType ?? 'CP_Phys',
+      a.expectedFinish ? `${a.expectedFinish} 16:00` : '',
+      a.suspendDate ? `${a.suspendDate} 08:00` : '',
+      a.resumeDate ? `${a.resumeDate} 08:00` : '',
     ];
   });
   pushTable(
@@ -893,6 +902,10 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       'cstr_date',
       'cstr_type2',
       'cstr_date2',
+      'complete_pct_type',
+      'expect_end_date',
+      'suspend_date',
+      'resume_date',
     ],
     taskRows,
   );

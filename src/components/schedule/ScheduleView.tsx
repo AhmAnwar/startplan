@@ -5,6 +5,7 @@ import { computeMultipleFloatPaths } from '@/engine/multipleFloatPaths';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { ActivityCodesModal } from './ActivityCodesModal';
+import { ActivityDetailsDock } from './ActivityDetailsDock';
 import { ColumnChooserModal } from './ColumnChooserModal';
 import { GanttChart } from './GanttChart';
 import { GanttPrintModal } from './GanttPrintModal';
@@ -97,6 +98,14 @@ export function ScheduleView() {
     collapsedGroupIds,
     hideEmptyWbsWhenFiltered,
   ]);
+
+  const orderedActivityIds = useMemo(
+    () =>
+      rows
+        .filter((r): r is Extract<typeof r, { kind: 'activity' }> => r.kind === 'activity')
+        .map((r) => r.activity.id),
+    [rows],
+  );
 
   // Synchronized vertical scroll between WBS Grid and Gantt SVG
   const handleGridScroll = () => {
@@ -252,6 +261,9 @@ export function ScheduleView() {
           </div>
         )}
       </div>
+
+      {/* Collapsible, Resizable P6-Style Bottom Activity Details Panel */}
+      <ActivityDetailsDock orderedActivityIds={orderedActivityIds} />
 
       <ColumnChooserModal />
       <GanttPrintModal rows={rows} />

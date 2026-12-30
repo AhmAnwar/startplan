@@ -17,6 +17,8 @@ import {
   GitCommitHorizontal,
   GitFork,
   Layers,
+  PanelBottomClose,
+  PanelBottomOpen,
   PanelLeft,
   Plus,
   Printer,
@@ -98,6 +100,8 @@ export function GanttToolbar({
     setFloatPathBasis,
     scheduleViewMode,
     setScheduleViewMode,
+    detailsDockOpen,
+    toggleDetailsDock,
     timeDisplayMode,
     setTimeDisplayMode,
     setGlobalChangeOpen,
@@ -313,6 +317,25 @@ export function GanttToolbar({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          data-testid="toggle-details-dock-btn"
+          onClick={toggleDetailsDock}
+          title={isAr ? 'إظهار/إخفاء لوحة تفاصيل النشاط السفلية' : 'Toggle Activity Details bottom panel'}
+          className={`h-7 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
+            detailsDockOpen
+              ? 'bg-brand text-white border-brand'
+              : 'border-app-border-strong bg-app-surface-alt text-text-secondary hover:bg-app-border/50'
+          }`}
+        >
+          {detailsDockOpen ? (
+            <PanelBottomClose className="h-3.5 w-3.5" />
+          ) : (
+            <PanelBottomOpen className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden sm:inline">{isAr ? 'التفاصيل' : 'Details'}</span>
+        </button>
 
         {selectedActivityIds.length > 1 && (
           <span

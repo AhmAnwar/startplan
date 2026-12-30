@@ -49,6 +49,44 @@ const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 const LINE_NUMBERS_STORAGE_KEY = 'startplan.showLineNumbers.v1';
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'startplan.sidebarCollapsed.v1';
 const UNITS_OF_MEASURE_STORAGE_KEY = 'startplan.unitsOfMeasure.v1';
+const DETAILS_DOCK_STORAGE_KEY = 'startplan.detailsDock.v1';
+
+interface PersistedDetailsDock {
+  open: boolean;
+  height: number;
+}
+
+function clampDockHeight(h: number): number {
+  if (!Number.isFinite(h)) return 290;
+  return Math.max(200, Math.min(460, Math.round(h)));
+}
+
+function loadPersistedDetailsDock(): PersistedDetailsDock {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(DETAILS_DOCK_STORAGE_KEY)
+        : null;
+    if (!raw) return { open: false, height: 290 };
+    const parsed = JSON.parse(raw) as Partial<PersistedDetailsDock>;
+    return {
+      open: Boolean(parsed.open),
+      height: clampDockHeight(Number(parsed.height ?? 290)),
+    };
+  } catch {
+    return { open: false, height: 290 };
+  }
+}
+
+function persistDetailsDock(state: PersistedDetailsDock): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(DETAILS_DOCK_STORAGE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadPersistedUnitsOfMeasure(): UnitOfMeasure[] {
   try {
@@ -94,7 +132,22 @@ function persistSidebarCollapsed(value: boolean): void {
 }
 
 export type ScheduleViewMode = 'split' | 'table_only' | 'gantt_only';
-export type InspectorTab = 'details' | 'relationships' | 'steps';
+export type P6DetailsTab =
+  | 'general'
+  | 'status'
+  | 'relationships'
+  | 'resources'
+  | 'expenses'
+  | 'codes'
+  | 'steps'
+  | 'notebook'
+  | 'summary';
+export type InspectorTab = P6DetailsTab | 'details';
+
+export function normalizeDetailsTab(tab: InspectorTab | undefined): P6DetailsTab {
+  if (!tab || tab === 'details') return 'general';
+  return tab;
+}
 export type QuickAssignMode = 'resources' | 'predecessors' | 'successors' | 'codes';
 
 function loadPersistedLineNumbers(): boolean {
@@ -271,7 +324,9 @@ interface UIState {
   showLineNumbers: boolean;
   sidebarCollapsed: boolean;
   inspectorActivityId: string | null;
-  inspectorTab: InspectorTab;
+  inspectorTab: P6DetailsTab;
+  detailsDockOpen: boolean;
+  detailsDockHeight: number;
   columnChooserOpen: boolean;
   printModalOpen: boolean;
   activityCodesModalOpen: boolean;
@@ -340,6 +395,9 @@ interface UIState {
   toggleSidebarCollapsed: () => void;
   setInspectorActivityId: (id: string | null, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
+  setDetailsDockOpen: (open: boolean) => void;
+  toggleDetailsDock: () => void;
+  setDetailsDockHeight: (height: number) => void;
   setColumnChooserOpen: (open: boolean) => void;
   setPrintModalOpen: (open: boolean) => void;
   setActivityCodesModalOpen: (open: boolean) => void;
@@ -403,7 +461,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   showLineNumbers: loadPersistedLineNumbers(),
   sidebarCollapsed: loadPersistedSidebarCollapsed(),
   inspectorActivityId: null,
-  inspectorTab: 'details',
+  inspectorTab: 'general',
+  detailsDockOpen: loadPersistedDetailsDock().open,
+  detailsDockHeight: loadPersistedDetailsDock().height,
   columnChooserOpen: false,
   printModalOpen: false,
   activityCodesModalOpen: false,
@@ -626,9 +686,30 @@ export const useUIStore = create<UIState>((set, get) => ({
   setInspectorActivityId: (inspectorActivityId, tab) =>
     set((s) => ({
       inspectorActivityId,
-      inspectorTab: inspectorActivityId ? (tab ?? s.inspectorTab) : 'details',
+      inspectorTab: inspectorActivityId
+        ? tab
+          ? normalizeDetailsTab(tab)
+          : s.inspectorTab
+        : 'general',
     })),
-  setInspectorTab: (inspectorTab) => set({ inspectorTab }),
+  setInspectorTab: (inspectorTab) => set({ inspectorTab: normalizeDetailsTab(inspectorTab) }),
+  setDetailsDockOpen: (detailsDockOpen) => {
+    const height = get().detailsDockHeight;
+    persistDetailsDock({ open: detailsDockOpen, height });
+    set({ detailsDockOpen });
+  },
+  toggleDetailsDock: () => {
+    const next = !get().detailsDockOpen;
+    const height = get().detailsDockHeight;
+    persistDetailsDock({ open: next, height });
+    set({ detailsDockOpen: next });
+  },
+  setDetailsDockHeight: (height) => {
+    const clamped = clampDockHeight(height);
+    const open = get().detailsDockOpen;
+    persistDetailsDock({ open, height: clamped });
+    set({ detailsDockHeight: clamped });
+  },
   setColumnChooserOpen: (columnChooserOpen) => set({ columnChooserOpen }),
   setPrintModalOpen: (printModalOpen) => set({ printModalOpen }),
   setActivityCodesModalOpen: (activityCodesModalOpen) => set({ activityCodesModalOpen }),

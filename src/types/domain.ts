@@ -136,6 +136,38 @@ export interface WBSNode {
   isCollapsed: boolean;
 }
 
+export type PercentCompleteType = 'CP_Drtn' | 'CP_Phys' | 'CP_Units';
+
+export type ActivityExpenseCategory =
+  | 'subcontract'
+  | 'permits'
+  | 'testing'
+  | 'transport'
+  | 'other';
+
+export interface ActivityExpense {
+  id: string;
+  name: string;
+  category: ActivityExpenseCategory;
+  budgetedCost: number;
+  actualCost: number;
+  remainingCost: number;
+}
+
+export type NotebookTopic =
+  | 'general'
+  | 'delay_claim'
+  | 'progress'
+  | 'procurement'
+  | 'risk';
+
+export interface ActivityNotebookEntry {
+  id: string;
+  topic: NotebookTopic;
+  content: string;
+  updatedAt: string;
+}
+
 export interface Activity {
   id: string;
   projectId: string;
@@ -172,6 +204,20 @@ export interface Activity {
   codeValues?: Record<string, string>;
   /** When true, physicalPercentComplete is auto-driven by weighted Activity Steps */
   drivePhysicalFromSteps?: boolean;
+  /** Primavera P6 % Complete Type (`CP_Drtn` | `CP_Phys` | `CP_Units`) */
+  percentCompleteType?: PercentCompleteType;
+  /** Optional Expected Finish date (`expect_end_date`) */
+  expectedFinish?: ISODateString;
+  /** Optional Suspend date (`suspend_date`) */
+  suspendDate?: ISODateString;
+  /** Optional Resume date (`resume_date`) */
+  resumeDate?: ISODateString;
+  /** Primary assigned resource ID (used for TT_Rsrc calendar driving & reporting) */
+  primaryResourceId?: string;
+  /** Non-labor activity expenses (subcontract, permits, testing, transport, other) */
+  expenses?: ActivityExpense[];
+  /** Timestamped notebook entries organized by topic */
+  notebookEntries?: ActivityNotebookEntry[];
   notes?: string;
   sortOrder: number;
 }
