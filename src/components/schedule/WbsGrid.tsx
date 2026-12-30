@@ -42,6 +42,9 @@ import {
   formatWbsCell,
   getColumnDef,
   getVisibleColumns,
+  resolveColumnAlign,
+  resolveColumnHeaderLabel,
+  resolveColumnWidth,
   type CellTone,
   type WbsColumnId,
 } from '@/engine/columnDefs';
@@ -121,6 +124,9 @@ export function WbsGrid({
     activityCodeTypes,
     activityCodeValues,
     activitySteps,
+    resources,
+    assignments,
+    exchangeRates,
     schedule,
     toggleWbsCollapse,
     setAllWbsCollapsed,
@@ -407,6 +413,7 @@ export function WbsGrid({
         locale,
         baseCurrency: project?.baseCurrency ?? 'USD',
         defaultCalendarId: project?.defaultCalendarId ?? calendars[0]?.id ?? '',
+        dataDate: project?.dataDate,
         calendars,
         wbsNodes,
         activities,
@@ -414,6 +421,10 @@ export function WbsGrid({
         baselineActivities,
         activeBaselineId: project?.activeBaselineId ?? null,
         scheduledActivities: schedule?.ok ? schedule.activities : {},
+        resources,
+        assignments,
+        activitySteps,
+        exchangeRates,
         codeValues: activityCodeValues,
         activityFloatPaths,
         timeDisplayMode,
@@ -422,12 +433,17 @@ export function WbsGrid({
       locale,
       project?.baseCurrency,
       project?.defaultCalendarId,
+      project?.dataDate,
       project?.activeBaselineId,
       calendars,
       wbsNodes,
       activities,
       dependencies,
       baselineActivities,
+      resources,
+      assignments,
+      activitySteps,
+      exchangeRates,
       activityCodeValues,
       schedule,
       activityFloatPaths,
@@ -573,21 +589,24 @@ export function WbsGrid({
           {visibleCols.map((col) => {
             const def = getColumnDef(col.id, activityCodeTypes);
             if (!def) return null;
+            const colW = resolveColumnWidth(col, def);
+            const colAlign = resolveColumnAlign(col, def);
+            const headerLabel = resolveColumnHeaderLabel(col, def, locale);
             const colPad = col.id === 'activityCode' ? 'ps-2.5 pe-2' : 'px-1.5';
             return (
               <div
                 key={col.id}
                 data-testid={`col-header-${col.id}`}
-                style={{ width: col.width }}
-                title={isAr ? def.labelAr : def.labelEn}
+                style={{ width: colW }}
+                title={col.override?.customTitle || (isAr ? def.labelAr : def.labelEn)}
                 className={`relative shrink-0 ${colPad} border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
-                  def.align,
+                  colAlign,
                 )}`}
               >
-                <span className="truncate">{isAr ? def.shortLabelAr : def.shortLabelEn}</span>
+                <span className="truncate">{headerLabel}</span>
                 {/* Resize Handle */}
                 <div
-                  onPointerDown={(e) => startResizeColumn(e, col.id, col.width)}
+                  onPointerDown={(e) => startResizeColumn(e, col.id, colW)}
                   className="absolute top-0 bottom-0 end-0 w-1.5 cursor-col-resize hover:bg-brand/60 transition-colors"
                 />
               </div>
@@ -638,7 +657,7 @@ export function WbsGrid({
                       return (
                         <div
                           key={col.id}
-                          style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                          style={{ width: resolveColumnWidth(col, def), paddingInlineStart: `${8 + indentPx}px` }}
                           className="shrink-0 px-2 border-e border-app-border/60 h-full flex items-center gap-1.5 overflow-hidden"
                         >
                           <button
@@ -676,10 +695,10 @@ export function WbsGrid({
                     return (
                       <div
                         key={col.id}
-                        style={{ width: col.width }}
+                        style={{ width: resolveColumnWidth(col, def) }}
                         title={cell.text || undefined}
                         className={`shrink-0 px-1.5 border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
-                          def.align,
+                          resolveColumnAlign(col, def),
                         )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${toneClass(
                           cell.tone,
                           def.isVariance,
@@ -729,7 +748,7 @@ export function WbsGrid({
                       return (
                         <div
                           key={col.id}
-                          style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                          style={{ width: resolveColumnWidth(col, def), paddingInlineStart: `${8 + indentPx}px` }}
                           className="shrink-0 px-2 border-e border-app-border/60 h-full flex items-center gap-1 overflow-hidden"
                         >
                           <button
@@ -773,12 +792,12 @@ export function WbsGrid({
                     return (
                       <div
                         key={col.id}
-                        style={{ width: col.width }}
+                        style={{ width: resolveColumnWidth(col, def) }}
                         title={cell.text}
                         className={`shrink-0 ${
                           col.id === 'activityCode' ? 'ps-2.5 pe-2' : 'px-1.5'
                         } border-e border-app-border/60 h-full flex items-center overflow-hidden ${alignClass(
-                          def.align,
+                          resolveColumnAlign(col, def),
                         )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${toneClass(
                           cell.tone,
                           def.isVariance,
@@ -889,7 +908,7 @@ export function WbsGrid({
                     return (
                       <div
                         key={col.id}
-                        style={{ width: col.width, paddingInlineStart: `${8 + indentPx}px` }}
+                        style={{ width: resolveColumnWidth(col, def), paddingInlineStart: `${8 + indentPx}px` }}
                         className="shrink-0 px-2 border-e border-app-border h-full flex items-center justify-between gap-1.5 min-w-0 overflow-hidden"
                       >
                         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
@@ -1024,7 +1043,7 @@ export function WbsGrid({
                     return (
                       <div
                         key={col.id}
-                        style={{ width: col.width }}
+                        style={{ width: resolveColumnWidth(col, def) }}
                         title={cell.text}
                         data-testid={
                           editableField === 'duration' ? `dur-${act.activityCode}` : undefined
@@ -1034,7 +1053,7 @@ export function WbsGrid({
                           startEdit(act.id, editableField, initialVal);
                         }}
                         className={`shrink-0 px-1 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
-                          def.align,
+                          resolveColumnAlign(col, def),
                         )} font-mono text-[11px] tabular-nums`}
                       >
                         {isEditing ? (
@@ -1071,10 +1090,10 @@ export function WbsGrid({
                     return (
                       <div
                         key={col.id}
-                        style={{ width: col.width }}
+                        style={{ width: resolveColumnWidth(col, def) }}
                         title={isAr ? `فتح تفاصيل ${cell.text}` : `Open details for ${cell.text}`}
                         className={`shrink-0 ps-2.5 pe-2 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
-                          def.align,
+                          resolveColumnAlign(col, def),
                         )} font-mono text-[10.5px] tabular-nums font-semibold`}
                       >
                         <button
@@ -1111,7 +1130,7 @@ export function WbsGrid({
                   return (
                     <div
                       key={col.id}
-                      style={{ width: col.width }}
+                      style={{ width: resolveColumnWidth(col, def) }}
                       data-testid={testId}
                       title={cell.text}
                       onDoubleClick={
@@ -1123,7 +1142,7 @@ export function WbsGrid({
                           : undefined
                       }
                       className={`shrink-0 px-1.5 border-e border-app-border h-full flex items-center overflow-hidden ${alignClass(
-                        def.align,
+                        resolveColumnAlign(col, def),
                       )} ${def.mono ? 'font-mono text-[10.5px] tabular-nums' : 'text-[11px]'} ${
                         col.id === 'totalFloat' && isCrit
                           ? 'text-critical bg-critical-soft/60 font-semibold'

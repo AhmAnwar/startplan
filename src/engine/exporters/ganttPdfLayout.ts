@@ -16,7 +16,13 @@ import type {
   PrintPreset,
   PrintZoneConfig,
 } from '@/types/print';
-import { getColumnDef, type WbsColumnState } from '@/engine/columnDefs';
+import {
+  getColumnDef,
+  resolveColumnAlign,
+  resolveColumnHeaderLabel,
+  resolveColumnWidth,
+  type WbsColumnState,
+} from '@/engine/columnDefs';
 
 /** Standard portrait dimensions in millimeters */
 export const PAPER_DIMENSIONS_MM: Record<PaperSize, { width: number; height: number }> = {
@@ -299,15 +305,13 @@ export function computeGanttPdfLayout(params: ComputeLayoutParams): GanttPdfLayo
   const rawColumns: PdfColumnSlice[] = visibleColumns.map((col) => {
     const def = getColumnDef(col.id, params.codeTypes ?? []);
     const label = def
-      ? locale === 'ar'
-        ? def.shortLabelAr
-        : def.shortLabelEn
-      : col.id.replace(/^code:/, '');
+      ? resolveColumnHeaderLabel(col, def, locale)
+      : col.override?.customTitle?.trim() || col.id.replace(/^(ac:|code:)/, '');
     return {
       id: col.id,
       label,
-      widthMm: Math.max(9, col.width * pxToMm),
-      align: def?.align ?? 'left',
+      widthMm: Math.max(9, (def ? resolveColumnWidth(col, def) : col.width) * pxToMm),
+      align: def ? resolveColumnAlign(col, def) : (col.override?.align ?? 'left'),
     };
   });
 

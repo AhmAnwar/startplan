@@ -1,22 +1,31 @@
 /**
- * Primavera P6-style Customizable WBS Column Registry & Pure Value Formatters.
- * Zero React/Dexie/DOM imports — shared identically by WbsGrid, ColumnChooserModal,
- * and ganttPdfExporter so screen and PDF stay 100% synchronized.
+ * Primavera P6-style Full Columns Catalog (StartPlan v4.1):
+ * - 79 static columns organized across 10 collapsible P6 categories
+ * - Dynamic Activity Codes columns (`ac:<typeId>`, plus backward-compatible `code:<typeId>`)
+ * - Backward-compatible ColumnOverride support (`customTitle`, `widthPx`, `align`)
+ * - Shared identically by WbsGrid, ColumnChooserModal, ganttPdfLayout, and ganttPdfExporter
+ *
+ * Zero React / Dexie / DOM imports.
  */
 
 import type {
   Activity,
   BaselineActivitySnapshot,
   Dependency,
+  ExchangeRate,
   Locale,
+  Resource,
+  ResourceAssignment,
   WBSNode,
   WorkCalendar,
 } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
+import type { ActivityStep } from '@/types/steps';
 import type { ScheduledActivity, WBSRollup } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
 import { formatDateWithTime, type TimeDisplayMode } from './dateFormat';
 import { parseISODate } from './dateUtils';
+import { computePhysicalPercentFromSteps } from './steps';
 import {
   getConstraintShortLabel,
   isHardConstraint,
@@ -29,73 +38,134 @@ import {
   getDurationTypeShortLabel,
   isSummaryOrEffortActivity,
 } from '@/utils/activityTypes';
+import {
+  computeActivityCostBreakdown,
+  computeActivityDurationSummary,
+  normalizePercentCompleteType,
+} from '@/utils/activityDetails';
 
 export type WbsColumnId =
-  // Identity & WBS
+  // General (15)
   | 'activityCode'
   | 'name'
   | 'wbsCode'
+  | 'wbsName'
   | 'activityType'
   | 'durationType'
+  | 'percentCompleteType'
   | 'calendar'
-  // Durations
+  | 'primaryResource'
+  | 'status'
+  | 'constraint'
+  | 'secondaryConstraint'
+  | 'critical'
+  | 'activityCount'
+  | 'priority'
+  // Durations (7)
   | 'duration'
   | 'actualDuration'
   | 'remainingDuration'
+  | 'atCompleteDuration'
+  | 'totalFloat'
+  | 'freeFloat'
   | 'durationVariance'
-  // Dates (Current)
+  // Dates (17)
   | 'start'
   | 'finish'
+  | 'actualStart'
+  | 'actualFinish'
   | 'earlyStart'
   | 'earlyFinish'
   | 'lateStart'
   | 'lateFinish'
-  | 'actualStart'
-  | 'actualFinish'
-  // Baseline & Variance
   | 'baselineStart'
   | 'baselineFinish'
   | 'startVariance'
   | 'finishVariance'
-  // Float & Status
-  | 'totalFloat'
-  | 'freeFloat'
-  | 'floatPath'
-  | 'status'
-  | 'critical'
+  | 'expectedFinish'
+  | 'suspendDate'
+  | 'resumeDate'
+  | 'constraintDate'
+  | 'secondaryConstraintDate'
+  // Percent Completes (4)
   | 'physicalPercent'
   | 'durationPercent'
-  | 'priority'
-  | 'constraint'
-  | 'secondaryConstraint'
-  // Logic
-  | 'predecessors'
-  | 'successors'
-  // Costs (Base Currency)
+  | 'performancePercent'
+  | 'unitsPercent'
+  // Costs (9)
+  | 'budgetedLaborCost'
+  | 'budgetedEquipmentCost'
+  | 'budgetedMaterialCost'
+  | 'budgetedExpenseCost'
   | 'budgetedCost'
   | 'actualCost'
   | 'remainingCost'
+  | 'atCompleteCost'
   | 'costVariance'
-  // Dynamic P6 Activity Code columns
+  // Units (8)
+  | 'budgetedLaborUnits'
+  | 'actualLaborUnits'
+  | 'remainingLaborUnits'
+  | 'atCompleteLaborUnits'
+  | 'budgetedNonlaborUnits'
+  | 'actualNonlaborUnits'
+  | 'remainingNonlaborUnits'
+  | 'atCompleteNonlaborUnits'
+  // Earned Value (12)
+  | 'evmPv'
+  | 'evmEv'
+  | 'evmAc'
+  | 'evmSv'
+  | 'evmCv'
+  | 'evmSpi'
+  | 'evmCpi'
+  | 'evmBac'
+  | 'evmEac'
+  | 'evmEtc'
+  | 'evmVac'
+  | 'evmTcpi'
+  // Lists (4)
+  | 'predecessors'
+  | 'successors'
+  | 'resourcesList'
+  | 'expensesCount'
+  // Activity Steps (2)
+  | 'stepsPercent'
+  | 'stepsCount'
+  // Multiple Float Paths (1)
+  | 'floatPath'
+  // Dynamic P6 Activity Code columns (ac:<typeId> and legacy code:<typeId>)
+  | `ac:${string}`
   | `code:${string}`;
 
 export type WbsColumnGroup =
   | 'identity'
   | 'durations'
   | 'dates'
-  | 'baseline'
-  | 'status'
-  | 'logic'
+  | 'percentCompletes'
   | 'costs'
+  | 'units'
+  | 'earnedValue'
+  | 'lists'
+  | 'steps'
+  | 'floatPaths'
   | 'codes';
 
 export type WbsColumnPresetId =
   | 'default'
   | 'baseline_variance'
   | 'cost_progress'
-  | 'logic_audit';
+  | 'logic_audit'
+  | 'evm_costs'
+  | 'progress_dates';
 
 export type CellTone = 'neutral' | 'positive' | 'negative' | 'critical' | 'muted';
+
+export interface ColumnOverride {
+  customTitle?: string;
+  widthPx?: number;
+  align?: 'left' | 'center' | 'right';
+}
 
 export interface WbsColumnDef {
   id: WbsColumnId;
@@ -110,7 +180,6 @@ export interface WbsColumnDef {
   locked?: boolean;
   mono?: boolean;
   editable?: 'name' | 'duration' | 'percent' | 'priority';
-  /** Variance columns: red when positive slip (or negative cost), green when ahead */
   isVariance?: boolean;
 }
 
@@ -118,6 +187,7 @@ export interface WbsColumnState {
   id: WbsColumnId;
   visible: boolean;
   width: number;
+  override?: ColumnOverride;
 }
 
 export interface WbsColumnPreset {
@@ -127,77 +197,141 @@ export interface WbsColumnPreset {
   columns: WbsColumnId[];
 }
 
+export const WBS_COLUMN_GROUP_ORDER: readonly WbsColumnGroup[] = [
+  'identity',
+  'durations',
+  'dates',
+  'percentCompletes',
+  'costs',
+  'units',
+  'earnedValue',
+  'lists',
+  'steps',
+  'floatPaths',
+  'codes',
+] as const;
+
 export const WBS_COLUMN_GROUP_LABELS: Record<WbsColumnGroup, { en: string; ar: string }> = {
-  identity: { en: 'Identity & WBS', ar: 'الهوية و هيكل العمل' },
+  identity: { en: 'General', ar: 'عام' },
   durations: { en: 'Durations', ar: 'المدد الزمنية' },
-  dates: { en: 'Dates (Current)', ar: 'التواريخ الحالية' },
-  baseline: { en: 'Baseline & Variance', ar: 'خط الأساس والانحرافات' },
-  status: { en: 'Float & Status', ar: 'السماح والحالة' },
-  logic: { en: 'Logic Links', ar: 'العلاقات المنطقية' },
-  costs: { en: 'Costs (Base)', ar: 'التكاليف (العملة الأساسية)' },
+  dates: { en: 'Dates', ar: 'التواريخ' },
+  percentCompletes: { en: 'Percent Completes', ar: 'نسب الإنجاز' },
+  costs: { en: 'Costs', ar: 'التكاليف' },
+  units: { en: 'Units', ar: 'الوحدات' },
+  earnedValue: { en: 'Earned Value', ar: 'القيمة المكتسبة (EVM)' },
+  lists: { en: 'Lists', ar: 'القوائم والعلاقات' },
+  steps: { en: 'Activity Steps', ar: 'خطوات النشاط' },
+  floatPaths: { en: 'Multiple Float Paths', ar: 'مسارات السماح المتعددة' },
   codes: { en: 'Activity Codes', ar: 'أكواد الأنشطة' },
 };
 
 export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
-  // Identity & WBS (4)
+  // 1. General (15)
   { id: 'activityCode', group: 'identity', labelEn: 'Activity ID', labelAr: 'رمز النشاط', shortLabelEn: 'ID', shortLabelAr: 'الرمز', defaultWidth: 128, minWidth: 68, align: 'left', mono: true },
-  { id: 'name', group: 'identity', labelEn: 'WBS / Activity Name', labelAr: 'هيكل تجزئة العمل / النشاط', shortLabelEn: 'WBS / Activity Name', shortLabelAr: 'النشاط / المرحلة', defaultWidth: 230, minWidth: 140, align: 'left', locked: true, editable: 'name' },
+  { id: 'name', group: 'identity', labelEn: 'Activity Name', labelAr: 'اسم النشاط / المرحلة', shortLabelEn: 'WBS / Activity Name', shortLabelAr: 'النشاط / المرحلة', defaultWidth: 230, minWidth: 140, align: 'left', locked: true, editable: 'name' },
   { id: 'wbsCode', group: 'identity', labelEn: 'WBS Code', labelAr: 'رمز WBS', shortLabelEn: 'WBS', shortLabelAr: 'WBS', defaultWidth: 72, minWidth: 52, align: 'center', mono: true },
+  { id: 'wbsName', group: 'identity', labelEn: 'WBS Name', labelAr: 'اسم WBS', shortLabelEn: 'WBS Name', shortLabelAr: 'اسم WBS', defaultWidth: 140, minWidth: 80, align: 'left' },
   { id: 'activityType', group: 'identity', labelEn: 'Activity Type', labelAr: 'نوع النشاط', shortLabelEn: 'Type', shortLabelAr: 'النوع', defaultWidth: 94, minWidth: 64, align: 'center' },
   { id: 'durationType', group: 'identity', labelEn: 'Duration Type', labelAr: 'نوع المدة', shortLabelEn: 'Dur Type', shortLabelAr: 'نوع المدة', defaultWidth: 112, minWidth: 72, align: 'center' },
+  { id: 'percentCompleteType', group: 'identity', labelEn: '% Complete Type', labelAr: 'نوع نسبة الإنجاز', shortLabelEn: '% Type', shortLabelAr: 'نوع %', defaultWidth: 90, minWidth: 64, align: 'center' },
   { id: 'calendar', group: 'identity', labelEn: 'Calendar', labelAr: 'التقويم', shortLabelEn: 'Cal', shortLabelAr: 'التقويم', defaultWidth: 112, minWidth: 72, align: 'left' },
+  { id: 'primaryResource', group: 'identity', labelEn: 'Primary Resource', labelAr: 'المورد الأساسي', shortLabelEn: 'Primary Res', shortLabelAr: 'مورد أساسي', defaultWidth: 120, minWidth: 72, align: 'left' },
+  { id: 'status', group: 'identity', labelEn: 'Activity Status', labelAr: 'حالة النشاط', shortLabelEn: 'Status', shortLabelAr: 'الحالة', defaultWidth: 88, minWidth: 68, align: 'center' },
+  { id: 'constraint', group: 'identity', labelEn: 'Primary Constraint', labelAr: 'القيد الأساسي', shortLabelEn: 'Constraint', shortLabelAr: 'القيد', defaultWidth: 120, minWidth: 82, align: 'center' },
+  { id: 'secondaryConstraint', group: 'identity', labelEn: 'Secondary Constraint', labelAr: 'القيد الثانوي', shortLabelEn: 'Constraint 2', shortLabelAr: 'قيد ثانوي', defaultWidth: 120, minWidth: 82, align: 'center' },
+  { id: 'critical', group: 'identity', labelEn: 'Critical', labelAr: 'حرج', shortLabelEn: 'Crit', shortLabelAr: 'حرج', defaultWidth: 54, minWidth: 44, align: 'center' },
+  { id: 'activityCount', group: 'identity', labelEn: 'Number of Activities', labelAr: 'عدد الأنشطة', shortLabelEn: '# Acts', shortLabelAr: 'العدد', defaultWidth: 64, minWidth: 48, align: 'center', mono: true },
+  { id: 'priority', group: 'identity', labelEn: 'Priority', labelAr: 'الأولوية', shortLabelEn: 'Pri', shortLabelAr: 'أولوية', defaultWidth: 52, minWidth: 42, align: 'center', mono: true, editable: 'priority' },
 
-  // Durations (4)
-  { id: 'duration', group: 'durations', labelEn: 'Original Duration', labelAr: 'المدة الأصلية', shortLabelEn: 'Dur', shortLabelAr: 'المدة', defaultWidth: 62, minWidth: 46, align: 'center', mono: true, editable: 'duration' },
-  { id: 'actualDuration', group: 'durations', labelEn: 'Actual Duration', labelAr: 'المدة الفعلية', shortLabelEn: 'AD', shortLabelAr: 'فعلي', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
-  { id: 'remainingDuration', group: 'durations', labelEn: 'Remaining Duration', labelAr: 'المدة المتبقية', shortLabelEn: 'RD', shortLabelAr: 'متبقي', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
+  // 2. Durations (7)
+  { id: 'duration', group: 'durations', labelEn: 'Original Duration', labelAr: 'المدة الأصلية', shortLabelEn: 'OD', shortLabelAr: 'الأصلية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true, editable: 'duration' },
+  { id: 'actualDuration', group: 'durations', labelEn: 'Actual Duration', labelAr: 'المدة الفعلية', shortLabelEn: 'AD', shortLabelAr: 'الفعلية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
+  { id: 'remainingDuration', group: 'durations', labelEn: 'Remaining Duration', labelAr: 'المدة المتبقية', shortLabelEn: 'RD', shortLabelAr: 'المتبقية', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
+  { id: 'atCompleteDuration', group: 'durations', labelEn: 'At Complete Duration', labelAr: 'المدة عند الإكمال', shortLabelEn: 'At Comp Dur', shortLabelAr: 'عند الإكمال', defaultWidth: 74, minWidth: 54, align: 'center', mono: true },
+  { id: 'totalFloat', group: 'durations', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
+  { id: 'freeFloat', group: 'durations', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
   { id: 'durationVariance', group: 'durations', labelEn: 'Duration Variance', labelAr: 'انحراف المدة', shortLabelEn: 'Dur Var', shortLabelAr: 'ف.مدة', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
 
-  // Dates - Current (6)
-  { id: 'start', group: 'dates', labelEn: 'Start (ES/AS)', labelAr: 'البداية', shortLabelEn: 'Start', shortLabelAr: 'البداية', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'finish', group: 'dates', labelEn: 'Finish (EF/AF)', labelAr: 'النهاية', shortLabelEn: 'Finish', shortLabelAr: 'النهاية', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'earlyStart', group: 'dates', labelEn: 'Early Start', labelAr: 'البداية المبكرة', shortLabelEn: 'ES', shortLabelAr: 'ب.مبكرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'earlyFinish', group: 'dates', labelEn: 'Early Finish', labelAr: 'النهاية المبكرة', shortLabelEn: 'EF', shortLabelAr: 'ن.مبكرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'lateStart', group: 'dates', labelEn: 'Late Start', labelAr: 'البداية المتأخرة', shortLabelEn: 'LS', shortLabelAr: 'ب.متأخرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'lateFinish', group: 'dates', labelEn: 'Late Finish', labelAr: 'النهاية المتأخرة', shortLabelEn: 'LF', shortLabelAr: 'ن.متأخرة', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'actualStart', group: 'dates', labelEn: 'Actual Start', labelAr: 'البداية الفعلية', shortLabelEn: 'AS', shortLabelAr: 'ب.فعلية', defaultWidth: 88, minWidth: 76, align: 'center', mono: true },
-  { id: 'actualFinish', group: 'dates', labelEn: 'Actual Finish', labelAr: 'النهاية الفعلية', shortLabelEn: 'AF', shortLabelAr: 'ن.فعلية', defaultWidth: 88, minWidth: 76, align: 'center', mono: true },
+  // 3. Dates (17)
+  { id: 'start', group: 'dates', labelEn: 'Start (ES/AS)', labelAr: 'البداية', shortLabelEn: 'Start', shortLabelAr: 'البداية', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'finish', group: 'dates', labelEn: 'Finish (EF/AF)', labelAr: 'النهاية', shortLabelEn: 'Finish', shortLabelAr: 'النهاية', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'actualStart', group: 'dates', labelEn: 'Actual Start', labelAr: 'البداية الفعلية', shortLabelEn: 'AS', shortLabelAr: 'ب.فعلية', defaultWidth: 88, minWidth: 74, align: 'center', mono: true },
+  { id: 'actualFinish', group: 'dates', labelEn: 'Actual Finish', labelAr: 'النهاية الفعلية', shortLabelEn: 'AF', shortLabelAr: 'ن.فعلية', defaultWidth: 88, minWidth: 74, align: 'center', mono: true },
+  { id: 'earlyStart', group: 'dates', labelEn: 'Early Start', labelAr: 'البداية المبكرة', shortLabelEn: 'ES', shortLabelAr: 'ب.مبكرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'earlyFinish', group: 'dates', labelEn: 'Early Finish', labelAr: 'النهاية المبكرة', shortLabelEn: 'EF', shortLabelAr: 'ن.مبكرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'lateStart', group: 'dates', labelEn: 'Late Start', labelAr: 'البداية المتأخرة', shortLabelEn: 'LS', shortLabelAr: 'ب.متأخرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'lateFinish', group: 'dates', labelEn: 'Late Finish', labelAr: 'النهاية المتأخرة', shortLabelEn: 'LF', shortLabelAr: 'ن.متأخرة', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'baselineStart', group: 'dates', labelEn: 'BL Start', labelAr: 'بداية الأساس', shortLabelEn: 'BL Start', shortLabelAr: 'ب.أساس', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'baselineFinish', group: 'dates', labelEn: 'BL Finish', labelAr: 'نهاية الأساس', shortLabelEn: 'BL Fin', shortLabelAr: 'ن.أساس', defaultWidth: 86, minWidth: 74, align: 'center', mono: true },
+  { id: 'startVariance', group: 'dates', labelEn: 'Variance - BL Start', labelAr: 'انحراف البداية', shortLabelEn: 'Var S', shortLabelAr: 'ف.بداية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  { id: 'finishVariance', group: 'dates', labelEn: 'Variance - BL Finish', labelAr: 'انحراف النهاية', shortLabelEn: 'Var F', shortLabelAr: 'ف.نهاية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  { id: 'expectedFinish', group: 'dates', labelEn: 'Expected Finish', labelAr: 'النهاية المتوقعة', shortLabelEn: 'Exp Fin', shortLabelAr: 'ن.متوقعة', defaultWidth: 88, minWidth: 74, align: 'center', mono: true },
+  { id: 'suspendDate', group: 'dates', labelEn: 'Suspend Date', labelAr: 'تاريخ التعليق', shortLabelEn: 'Suspend', shortLabelAr: 'تعليق', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
+  { id: 'resumeDate', group: 'dates', labelEn: 'Resume Date', labelAr: 'تاريخ الاستئناف', shortLabelEn: 'Resume', shortLabelAr: 'استئناف', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
+  { id: 'constraintDate', group: 'dates', labelEn: 'Constraint Date', labelAr: 'تاريخ القيد الأساسي', shortLabelEn: 'Cstr Date', shortLabelAr: 'ت.القيد', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
+  { id: 'secondaryConstraintDate', group: 'dates', labelEn: 'Constraint 2 Date', labelAr: 'تاريخ القيد الثانوي', shortLabelEn: 'Cstr2 Date', shortLabelAr: 'ت.قيد 2', defaultWidth: 86, minWidth: 72, align: 'center', mono: true },
 
-  // Baseline & Variance (4)
-  { id: 'baselineStart', group: 'baseline', labelEn: 'Baseline Start', labelAr: 'بداية الأساس', shortLabelEn: 'BL Start', shortLabelAr: 'ب.أساس', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'baselineFinish', group: 'baseline', labelEn: 'Baseline Finish', labelAr: 'نهاية الأساس', shortLabelEn: 'BL Fin', shortLabelAr: 'ن.أساس', defaultWidth: 84, minWidth: 74, align: 'center', mono: true },
-  { id: 'startVariance', group: 'baseline', labelEn: 'Start Variance', labelAr: 'انحراف البداية', shortLabelEn: 'Var S', shortLabelAr: 'ف.بداية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
-  { id: 'finishVariance', group: 'baseline', labelEn: 'Finish Variance', labelAr: 'انحراف النهاية', shortLabelEn: 'Var F', shortLabelAr: 'ف.نهاية', defaultWidth: 68, minWidth: 52, align: 'center', mono: true, isVariance: true },
+  // 4. Percent Completes (4)
+  { id: 'physicalPercent', group: 'percentCompletes', labelEn: 'Physical % Complete', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 64, minWidth: 46, align: 'center', mono: true, editable: 'percent' },
+  { id: 'durationPercent', group: 'percentCompletes', labelEn: 'Duration % Complete', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
+  { id: 'performancePercent', group: 'percentCompletes', labelEn: 'Performance % Complete', labelAr: 'نسبة الأداء %', shortLabelEn: 'Perf %', shortLabelAr: '% أداء', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
+  { id: 'unitsPercent', group: 'percentCompletes', labelEn: 'Units % Complete', labelAr: 'نسبة الوحدات %', shortLabelEn: 'Units %', shortLabelAr: '% وحدات', defaultWidth: 64, minWidth: 46, align: 'center', mono: true },
 
-  // Float & Status (6)
-  { id: 'totalFloat', group: 'status', labelEn: 'Total Float', labelAr: 'السماح الكلي', shortLabelEn: 'TF', shortLabelAr: 'سماح', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
-  { id: 'freeFloat', group: 'status', labelEn: 'Free Float', labelAr: 'السماح الحر', shortLabelEn: 'FF', shortLabelAr: 'س.حر', defaultWidth: 52, minWidth: 42, align: 'center', mono: true },
-  { id: 'floatPath', group: 'status', labelEn: 'Float Path', labelAr: 'مسار السماح', shortLabelEn: 'Path', shortLabelAr: 'المسار', defaultWidth: 56, minWidth: 44, align: 'center', mono: true },
-  { id: 'status', group: 'status', labelEn: 'Activity Status', labelAr: 'حالة النشاط', shortLabelEn: 'Status', shortLabelAr: 'الحالة', defaultWidth: 88, minWidth: 68, align: 'center' },
-  { id: 'critical', group: 'status', labelEn: 'Critical', labelAr: 'حرج', shortLabelEn: 'Crit', shortLabelAr: 'حرج', defaultWidth: 54, minWidth: 44, align: 'center' },
-  { id: 'physicalPercent', group: 'status', labelEn: 'Physical %', labelAr: 'الإنجاز الفعلي %', shortLabelEn: 'Phys %', shortLabelAr: '% فعلي', defaultWidth: 58, minWidth: 44, align: 'center', mono: true, editable: 'percent' },
-  { id: 'durationPercent', group: 'status', labelEn: 'Duration %', labelAr: 'نسبة المدة %', shortLabelEn: 'Dur %', shortLabelAr: '% مدة', defaultWidth: 58, minWidth: 44, align: 'center', mono: true },
-  { id: 'priority', group: 'status', labelEn: 'Priority', labelAr: 'الأولوية', shortLabelEn: 'Pri', shortLabelAr: 'أولوية', defaultWidth: 52, minWidth: 42, align: 'center', mono: true, editable: 'priority' },
-  { id: 'constraint', group: 'status', labelEn: 'Primary Constraint', labelAr: 'القيد الأساسي', shortLabelEn: 'Constraint', shortLabelAr: 'القيد', defaultWidth: 120, minWidth: 82, align: 'center' },
-  { id: 'secondaryConstraint', group: 'status', labelEn: 'Secondary Constraint', labelAr: 'القيد الثانوي', shortLabelEn: 'Constraint 2', shortLabelAr: 'قيد ثانوي', defaultWidth: 120, minWidth: 82, align: 'center' },
+  // 5. Costs (9)
+  { id: 'budgetedLaborCost', group: 'costs', labelEn: 'Budgeted Labor Cost', labelAr: 'تكلفة العمالة المخططة', shortLabelEn: 'B.Lab $', shortLabelAr: 'ت.عمالة', defaultWidth: 96, minWidth: 72, align: 'right', mono: true },
+  { id: 'budgetedEquipmentCost', group: 'costs', labelEn: 'Budgeted Equipment Cost', labelAr: 'تكلفة المعدات المخططة', shortLabelEn: 'B.Equip $', shortLabelAr: 'ت.معدات', defaultWidth: 96, minWidth: 72, align: 'right', mono: true },
+  { id: 'budgetedMaterialCost', group: 'costs', labelEn: 'Budgeted Material Cost', labelAr: 'تكلفة المواد المخططة', shortLabelEn: 'B.Mat $', shortLabelAr: 'ت.مواد', defaultWidth: 96, minWidth: 72, align: 'right', mono: true },
+  { id: 'budgetedExpenseCost', group: 'costs', labelEn: 'Budgeted Expense Cost', labelAr: 'تكلفة المصروفات المخططة', shortLabelEn: 'B.Exp $', shortLabelAr: 'ت.مصروفات', defaultWidth: 96, minWidth: 72, align: 'right', mono: true },
+  { id: 'budgetedCost', group: 'costs', labelEn: 'Budgeted Total Cost', labelAr: 'التكلفة الإجمالية المخططة', shortLabelEn: 'Budget', shortLabelAr: 'المخطط', defaultWidth: 96, minWidth: 74, align: 'right', mono: true },
+  { id: 'actualCost', group: 'costs', labelEn: 'Actual Total Cost', labelAr: 'التكلفة الفعلية الإجمالية', shortLabelEn: 'Actual', shortLabelAr: 'الفعلي', defaultWidth: 92, minWidth: 74, align: 'right', mono: true },
+  { id: 'remainingCost', group: 'costs', labelEn: 'Remaining Total Cost', labelAr: 'التكلفة المتبقية الإجمالية', shortLabelEn: 'Rem Cost', shortLabelAr: 'المتبقي', defaultWidth: 92, minWidth: 74, align: 'right', mono: true },
+  { id: 'atCompleteCost', group: 'costs', labelEn: 'At Complete Total Cost', labelAr: 'التكلفة عند الإكمال', shortLabelEn: 'At Comp $', shortLabelAr: 'ت.الإكمال', defaultWidth: 96, minWidth: 74, align: 'right', mono: true },
+  { id: 'costVariance', group: 'costs', labelEn: 'Cost Variance', labelAr: 'انحراف التكلفة', shortLabelEn: 'Cost Var', shortLabelAr: 'ف.تكلفة', defaultWidth: 96, minWidth: 74, align: 'right', mono: true, isVariance: true },
 
-  // Logic (2)
-  { id: 'predecessors', group: 'logic', labelEn: 'Predecessors', labelAr: 'السابقون', shortLabelEn: 'Preds', shortLabelAr: 'السابق', defaultWidth: 96, minWidth: 68, align: 'left', mono: true },
-  { id: 'successors', group: 'logic', labelEn: 'Successors', labelAr: 'اللاحقون', shortLabelEn: 'Succs', shortLabelAr: 'اللاحق', defaultWidth: 96, minWidth: 68, align: 'left', mono: true },
+  // 6. Units (8)
+  { id: 'budgetedLaborUnits', group: 'units', labelEn: 'Budgeted Labor Units', labelAr: 'وحدات العمالة المخططة', shortLabelEn: 'B.Lab U', shortLabelAr: 'و.عمالة م', defaultWidth: 82, minWidth: 58, align: 'right', mono: true },
+  { id: 'actualLaborUnits', group: 'units', labelEn: 'Actual Labor Units', labelAr: 'وحدات العمالة الفعلية', shortLabelEn: 'A.Lab U', shortLabelAr: 'و.عمالة ف', defaultWidth: 82, minWidth: 58, align: 'right', mono: true },
+  { id: 'remainingLaborUnits', group: 'units', labelEn: 'Remaining Labor Units', labelAr: 'وحدات العمالة المتبقية', shortLabelEn: 'R.Lab U', shortLabelAr: 'و.عمالة ب', defaultWidth: 82, minWidth: 58, align: 'right', mono: true },
+  { id: 'atCompleteLaborUnits', group: 'units', labelEn: 'At Complete Labor Units', labelAr: 'وحدات العمالة عند الإكمال', shortLabelEn: 'AC.Lab U', shortLabelAr: 'و.عمالة ك', defaultWidth: 86, minWidth: 58, align: 'right', mono: true },
+  { id: 'budgetedNonlaborUnits', group: 'units', labelEn: 'Budgeted Nonlabor Units', labelAr: 'وحدات غير العمالة المخططة', shortLabelEn: 'B.NLab U', shortLabelAr: 'و.معدات م', defaultWidth: 86, minWidth: 58, align: 'right', mono: true },
+  { id: 'actualNonlaborUnits', group: 'units', labelEn: 'Actual Nonlabor Units', labelAr: 'وحدات غير العمالة الفعلية', shortLabelEn: 'A.NLab U', shortLabelAr: 'و.معدات ف', defaultWidth: 86, minWidth: 58, align: 'right', mono: true },
+  { id: 'remainingNonlaborUnits', group: 'units', labelEn: 'Remaining Nonlabor Units', labelAr: 'وحدات غير العمالة المتبقية', shortLabelEn: 'R.NLab U', shortLabelAr: 'و.معدات ب', defaultWidth: 86, minWidth: 58, align: 'right', mono: true },
+  { id: 'atCompleteNonlaborUnits', group: 'units', labelEn: 'At Complete Nonlabor Units', labelAr: 'وحدات غير العمالة عند الإكمال', shortLabelEn: 'AC.NLab U', shortLabelAr: 'و.معدات ك', defaultWidth: 90, minWidth: 58, align: 'right', mono: true },
 
-  // Costs - Base Currency (4)
-  { id: 'budgetedCost', group: 'costs', labelEn: 'Budgeted Cost', labelAr: 'التكلفة المخططة', shortLabelEn: 'Budget', shortLabelAr: 'المخطط', defaultWidth: 96, minWidth: 74, align: 'right', mono: true },
-  { id: 'actualCost', group: 'costs', labelEn: 'Actual Cost', labelAr: 'التكلفة الفعلية', shortLabelEn: 'Actual', shortLabelAr: 'الفعلي', defaultWidth: 92, minWidth: 74, align: 'right', mono: true },
-  { id: 'remainingCost', group: 'costs', labelEn: 'Remaining Cost', labelAr: 'التكلفة المتبقية', shortLabelEn: 'Rem Cost', shortLabelAr: 'المتبقي', defaultWidth: 92, minWidth: 74, align: 'right', mono: true },
-  { id: 'costVariance', group: 'costs', labelEn: 'Cost Variance (BL-Cur)', labelAr: 'انحراف التكلفة', shortLabelEn: 'Cost Var', shortLabelAr: 'ف.تكلفة', defaultWidth: 96, minWidth: 74, align: 'right', mono: true, isVariance: true },
+  // 7. Earned Value (12)
+  { id: 'evmPv', group: 'earnedValue', labelEn: 'Planned Value (PV)', labelAr: 'القيمة المخططة (PV)', shortLabelEn: 'PV', shortLabelAr: 'PV', defaultWidth: 88, minWidth: 64, align: 'right', mono: true },
+  { id: 'evmEv', group: 'earnedValue', labelEn: 'Earned Value (EV)', labelAr: 'القيمة المكتسبة (EV)', shortLabelEn: 'EV', shortLabelAr: 'EV', defaultWidth: 88, minWidth: 64, align: 'right', mono: true },
+  { id: 'evmAc', group: 'earnedValue', labelEn: 'Actual Cost (AC)', labelAr: 'التكلفة الفعلية (AC)', shortLabelEn: 'AC', shortLabelAr: 'AC', defaultWidth: 88, minWidth: 64, align: 'right', mono: true },
+  { id: 'evmSv', group: 'earnedValue', labelEn: 'Schedule Variance (SV)', labelAr: 'انحراف الجدول (SV)', shortLabelEn: 'SV', shortLabelAr: 'SV', defaultWidth: 86, minWidth: 64, align: 'right', mono: true, isVariance: true },
+  { id: 'evmCv', group: 'earnedValue', labelEn: 'Cost Variance (CV)', labelAr: 'انحراف التكلفة (CV)', shortLabelEn: 'CV', shortLabelAr: 'CV', defaultWidth: 86, minWidth: 64, align: 'right', mono: true, isVariance: true },
+  { id: 'evmSpi', group: 'earnedValue', labelEn: 'Schedule Perf Index (SPI)', labelAr: 'مؤشر أداء الجدول (SPI)', shortLabelEn: 'SPI', shortLabelAr: 'SPI', defaultWidth: 62, minWidth: 48, align: 'center', mono: true },
+  { id: 'evmCpi', group: 'earnedValue', labelEn: 'Cost Perf Index (CPI)', labelAr: 'مؤشر أداء التكلفة (CPI)', shortLabelEn: 'CPI', shortLabelAr: 'CPI', defaultWidth: 62, minWidth: 48, align: 'center', mono: true },
+  { id: 'evmBac', group: 'earnedValue', labelEn: 'Budget at Completion (BAC)', labelAr: 'الميزانية عند الإكمال (BAC)', shortLabelEn: 'BAC', shortLabelAr: 'BAC', defaultWidth: 92, minWidth: 68, align: 'right', mono: true },
+  { id: 'evmEac', group: 'earnedValue', labelEn: 'Estimate at Completion (EAC)', labelAr: 'التقدير عند الإكمال (EAC)', shortLabelEn: 'EAC', shortLabelAr: 'EAC', defaultWidth: 92, minWidth: 68, align: 'right', mono: true },
+  { id: 'evmEtc', group: 'earnedValue', labelEn: 'Estimate to Complete (ETC)', labelAr: 'التقدير للإكمال (ETC)', shortLabelEn: 'ETC', shortLabelAr: 'ETC', defaultWidth: 90, minWidth: 66, align: 'right', mono: true },
+  { id: 'evmVac', group: 'earnedValue', labelEn: 'Variance at Completion (VAC)', labelAr: 'الانحراف عند الإكمال (VAC)', shortLabelEn: 'VAC', shortLabelAr: 'VAC', defaultWidth: 90, minWidth: 66, align: 'right', mono: true, isVariance: true },
+  { id: 'evmTcpi', group: 'earnedValue', labelEn: 'To-Complete Perf Index (TCPI)', labelAr: 'مؤشر الأداء المطلوب (TCPI)', shortLabelEn: 'TCPI', shortLabelAr: 'TCPI', defaultWidth: 64, minWidth: 50, align: 'center', mono: true },
+
+  // 8. Lists (4)
+  { id: 'predecessors', group: 'lists', labelEn: 'Predecessors', labelAr: 'السابقون', shortLabelEn: 'Preds', shortLabelAr: 'السابق', defaultWidth: 96, minWidth: 68, align: 'left', mono: true },
+  { id: 'successors', group: 'lists', labelEn: 'Successors', labelAr: 'اللاحقون', shortLabelEn: 'Succs', shortLabelAr: 'اللاحق', defaultWidth: 96, minWidth: 68, align: 'left', mono: true },
+  { id: 'resourcesList', group: 'lists', labelEn: 'Resources', labelAr: 'الموارد المعينة', shortLabelEn: 'Resources', shortLabelAr: 'الموارد', defaultWidth: 130, minWidth: 74, align: 'left' },
+  { id: 'expensesCount', group: 'lists', labelEn: 'Expenses Count', labelAr: 'عدد المصروفات', shortLabelEn: 'Exp #', shortLabelAr: 'المصروفات', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
+
+  // 9. Activity Steps (2)
+  { id: 'stepsPercent', group: 'steps', labelEn: 'Steps % Complete', labelAr: 'نسبة إنجاز الخطوات %', shortLabelEn: 'Steps %', shortLabelAr: '% خطوات', defaultWidth: 68, minWidth: 50, align: 'center', mono: true },
+  { id: 'stepsCount', group: 'steps', labelEn: 'Steps Count', labelAr: 'عدد الخطوات', shortLabelEn: 'Steps #', shortLabelAr: 'الخطوات', defaultWidth: 62, minWidth: 46, align: 'center', mono: true },
+
+  // 10. Multiple Float Paths (1)
+  { id: 'floatPath', group: 'floatPaths', labelEn: 'Float Path', labelAr: 'مسار السماح', shortLabelEn: 'Path', shortLabelAr: 'المسار', defaultWidth: 56, minWidth: 44, align: 'center', mono: true },
 ] as const;
 
-export const WBS_COLUMN_MAP: Record<WbsColumnId, WbsColumnDef> = WBS_COLUMN_DEFS.reduce(
+export const WBS_COLUMN_MAP: Record<string, WbsColumnDef> = WBS_COLUMN_DEFS.reduce(
   (acc, def) => {
     acc[def.id] = def;
     return acc;
   },
-  {} as Record<WbsColumnId, WbsColumnDef>,
+  {} as Record<string, WbsColumnDef>,
 );
 
 export const WBS_COLUMN_PRESETS: readonly WbsColumnPreset[] = [
@@ -267,7 +401,84 @@ export const WBS_COLUMN_PRESETS: readonly WbsColumnPreset[] = [
       'critical',
     ],
   },
+  {
+    id: 'evm_costs',
+    labelEn: 'EVM & Costs',
+    labelAr: 'القيمة المكتسبة والتكاليف',
+    columns: [
+      'activityCode',
+      'name',
+      'evmBac',
+      'evmPv',
+      'evmEv',
+      'evmAc',
+      'evmSv',
+      'evmCv',
+      'evmSpi',
+      'evmCpi',
+      'evmEac',
+      'evmVac',
+    ],
+  },
+  {
+    id: 'progress_dates',
+    labelEn: 'Progress & Dates',
+    labelAr: 'التقدم والتواريخ',
+    columns: [
+      'activityCode',
+      'name',
+      'status',
+      'physicalPercent',
+      'performancePercent',
+      'actualStart',
+      'actualFinish',
+      'remainingDuration',
+      'expectedFinish',
+      'suspendDate',
+      'resumeDate',
+      'totalFloat',
+    ],
+  },
 ] as const;
+
+export function clampColumnOverride(override?: ColumnOverride): ColumnOverride | undefined {
+  if (!override) return undefined;
+  const out: ColumnOverride = {};
+  if (typeof override.customTitle === 'string') {
+    const trimmed = override.customTitle.trim();
+    if (trimmed) out.customTitle = trimmed.slice(0, 80);
+  }
+  if (typeof override.widthPx === 'number' && Number.isFinite(override.widthPx)) {
+    out.widthPx = Math.max(40, Math.min(420, Math.round(override.widthPx)));
+  }
+  if (override.align === 'left' || override.align === 'center' || override.align === 'right') {
+    out.align = override.align;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function resolveColumnHeaderLabel(
+  col: WbsColumnState,
+  def: WbsColumnDef,
+  locale: Locale,
+): string {
+  const custom = col.override?.customTitle?.trim();
+  if (custom) return custom;
+  return locale === 'ar' ? def.shortLabelAr : def.shortLabelEn;
+}
+
+export function resolveColumnWidth(col: WbsColumnState, def: WbsColumnDef): number {
+  const raw = col.override?.widthPx ?? col.width ?? def.defaultWidth;
+  if (!Number.isFinite(raw)) return def.defaultWidth;
+  return Math.max(40, Math.min(420, Math.round(raw)));
+}
+
+export function resolveColumnAlign(
+  col: WbsColumnState,
+  def: WbsColumnDef,
+): 'left' | 'center' | 'right' {
+  return col.override?.align ?? def.align;
+}
 
 export function buildColumnConfigFromPreset(presetId: WbsColumnPresetId): WbsColumnState[] {
   const preset = WBS_COLUMN_PRESETS.find((p) => p.id === presetId) ?? WBS_COLUMN_PRESETS[0]!;
@@ -290,22 +501,22 @@ export function getDefaultColumnConfig(): WbsColumnState[] {
   return buildColumnConfigFromPreset('default');
 }
 
-/**
- * Validates and normalizes persisted column config against WBS_COLUMN_DEFS:
- * - Drops unknown column IDs
- * - Deduplicates
- * - Forces locked columns (e.g. `name`) visible
- * - Clamps widths to >= minWidth
- * - Appends any newly introduced columns as hidden
- */
+function isCodeColumnId(id: string): boolean {
+  return id.startsWith('ac:') || id.startsWith('code:');
+}
+
+function extractCodeTypeId(id: string): string {
+  return id.startsWith('ac:') ? id.slice(3) : id.slice(5);
+}
+
 export function getColumnDef(
   id: WbsColumnId,
   codeTypes: ActivityCodeType[] = [],
 ): WbsColumnDef | undefined {
   const staticDef = WBS_COLUMN_MAP[id];
   if (staticDef) return staticDef;
-  if (id.startsWith('code:')) {
-    const typeId = id.slice(5);
+  if (isCodeColumnId(id)) {
+    const typeId = extractCodeTypeId(id);
     const ct = codeTypes.find((t) => t.id === typeId);
     if (!ct) return undefined;
     return {
@@ -337,29 +548,32 @@ export function normalizeColumnConfig(
     const obj = entry as Record<string, unknown>;
     const id = obj['id'] as WbsColumnId;
     if (typeof id !== 'string') continue;
-    // Allow persisted code:* columns even before codeTypes finishes loading from IndexedDB
-    const def = WBS_COLUMN_MAP[id] ?? (id.startsWith('code:')
-      ? getColumnDef(id, codeTypes) ?? {
-          id,
-          group: 'codes' as const,
-          labelEn: id.slice(5),
-          labelAr: id.slice(5),
-          shortLabelEn: id.slice(5),
-          shortLabelAr: id.slice(5),
-          defaultWidth: 108,
-          minWidth: 64,
-          align: 'left' as const,
-        }
-      : undefined);
+
+    const def =
+      WBS_COLUMN_MAP[id] ??
+      (isCodeColumnId(id)
+        ? (getColumnDef(id, codeTypes) ?? {
+            id,
+            group: 'codes' as const,
+            labelEn: extractCodeTypeId(id),
+            labelAr: extractCodeTypeId(id),
+            shortLabelEn: extractCodeTypeId(id),
+            shortLabelAr: extractCodeTypeId(id),
+            defaultWidth: 108,
+            minWidth: 64,
+            align: 'left' as const,
+          })
+        : undefined);
     if (!def || seen.has(id)) continue;
     seen.add(id);
 
     const rawWidth = Number(obj['width']);
     const width = Number.isFinite(rawWidth)
-      ? Math.max(def.minWidth, Math.min(520, Math.round(rawWidth)))
+      ? Math.max(40, Math.min(420, Math.round(rawWidth)))
       : def.defaultWidth;
     const visible = def.locked ? true : Boolean(obj['visible']);
-    out.push({ id, visible, width });
+    const override = clampColumnOverride(obj['override'] as ColumnOverride | undefined);
+    out.push({ id, visible, width, ...(override ? { override } : {}) });
   }
 
   for (const def of WBS_COLUMN_DEFS) {
@@ -368,13 +582,13 @@ export function normalizeColumnConfig(
     }
   }
   for (const ct of codeTypes) {
-    const cid: WbsColumnId = `code:${ct.id}`;
-    if (!seen.has(cid)) {
-      out.push({ id: cid, visible: false, width: 108 });
+    const acId: WbsColumnId = `ac:${ct.id}`;
+    const legacyId: WbsColumnId = `code:${ct.id}`;
+    if (!seen.has(acId) && !seen.has(legacyId)) {
+      out.push({ id: acId, visible: false, width: 108 });
     }
   }
 
-  // Ensure at least one visible column (locked `name`)
   if (!out.some((c) => c.visible)) {
     return getDefaultColumnConfig();
   }
@@ -388,7 +602,9 @@ export function getVisibleColumns(
   return config.filter((c) => {
     if (!c.visible) return false;
     if (WBS_COLUMN_MAP[c.id]) return true;
-    if (c.id.startsWith('code:')) return codeTypes.length === 0 || Boolean(getColumnDef(c.id, codeTypes));
+    if (isCodeColumnId(c.id)) {
+      return codeTypes.length === 0 || Boolean(getColumnDef(c.id, codeTypes));
+    }
     return false;
   });
 }
@@ -403,15 +619,21 @@ export interface ColumnFormatContext {
   locale: Locale;
   baseCurrency: string;
   defaultCalendarId: string;
+  dataDate?: string;
   calendarsById: Map<string, WorkCalendar>;
   calendarEnginesById: Map<string, CalendarEngine>;
   wbsById: Map<string, WBSNode>;
   wbsChildrenByParent: Map<string | null, WBSNode[]>;
   activitiesByWbs: Map<string, Activity[]>;
+  activitiesById: Map<string, Activity>;
   baselineByActivityId: Map<string, BaselineActivitySnapshot>;
   scheduledByActivityId: Map<string, ScheduledActivity>;
   predsBySucc: Map<string, string[]>;
   succsByPred: Map<string, string[]>;
+  resourcesById: Map<string, Resource>;
+  assignmentsByActivityId: Map<string, ResourceAssignment[]>;
+  stepsByActivityId: Map<string, ActivityStep[]>;
+  exchangeRates: ExchangeRate[];
   codeValueById: Map<string, ActivityCodeValue>;
   activityFloatPaths?: Record<string, number>;
   timeDisplayMode?: TimeDisplayMode;
@@ -421,6 +643,7 @@ export function buildColumnFormatContext(params: {
   locale: Locale;
   baseCurrency: string;
   defaultCalendarId: string;
+  dataDate?: string;
   calendars: WorkCalendar[];
   wbsNodes: WBSNode[];
   activities: Activity[];
@@ -428,6 +651,10 @@ export function buildColumnFormatContext(params: {
   baselineActivities: BaselineActivitySnapshot[];
   activeBaselineId: string | null;
   scheduledActivities: Record<string, ScheduledActivity>;
+  resources?: Resource[];
+  assignments?: ResourceAssignment[];
+  activitySteps?: ActivityStep[];
+  exchangeRates?: ExchangeRate[];
   codeValues?: ActivityCodeValue[];
   activityFloatPaths?: Record<string, number>;
   timeDisplayMode?: TimeDisplayMode;
@@ -448,8 +675,10 @@ export function buildColumnFormatContext(params: {
   }
 
   const activitiesByWbs = new Map<string, Activity[]>();
+  const activitiesById = new Map<string, Activity>();
   const codeById = new Map<string, string>();
   for (const a of params.activities) {
+    activitiesById.set(a.id, a);
     codeById.set(a.id, a.activityCode);
     const list = activitiesByWbs.get(a.wbsId);
     if (list) list.push(a);
@@ -487,52 +716,86 @@ export function buildColumnFormatContext(params: {
     }
   }
 
-  const scheduledByActivityId = new Map<string, ScheduledActivity>(
-    Object.entries(params.scheduledActivities),
-  );
+  const assignmentsByActivityId = new Map<string, ResourceAssignment[]>();
+  for (const asg of params.assignments ?? []) {
+    const list = assignmentsByActivityId.get(asg.activityId);
+    if (list) list.push(asg);
+    else assignmentsByActivityId.set(asg.activityId, [asg]);
+  }
+
+  const stepsByActivityId = new Map<string, ActivityStep[]>();
+  for (const st of params.activitySteps ?? []) {
+    const list = stepsByActivityId.get(st.activityId);
+    if (list) list.push(st);
+    else stepsByActivityId.set(st.activityId, [st]);
+  }
 
   return {
     locale: params.locale,
     baseCurrency: params.baseCurrency,
     defaultCalendarId: params.defaultCalendarId,
+    dataDate: params.dataDate,
     calendarsById,
     calendarEnginesById,
     wbsById,
     wbsChildrenByParent,
     activitiesByWbs,
+    activitiesById,
     baselineByActivityId,
-    scheduledByActivityId,
+    scheduledByActivityId: new Map(Object.entries(params.scheduledActivities)),
     predsBySucc,
     succsByPred,
+    resourcesById: new Map((params.resources ?? []).map((r) => [r.id, r])),
+    assignmentsByActivityId,
+    stepsByActivityId,
+    exchangeRates: params.exchangeRates ?? [],
     codeValueById: new Map((params.codeValues ?? []).map((v) => [v.id, v])),
     activityFloatPaths: params.activityFloatPaths,
     timeDisplayMode: params.timeDisplayMode,
   };
 }
 
+function fin(n: number | undefined | null): number {
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+}
+
+function safeDiv(num: number, den: number): number | null {
+  if (!Number.isFinite(num) || !Number.isFinite(den) || Math.abs(den) < 1e-9) return null;
+  const r = num / den;
+  return Number.isFinite(r) ? r : null;
+}
+
 function fmtDays(days: number, locale: Locale): string {
-  return `${days}${locale === 'ar' ? 'ي' : 'd'}`;
+  return `${Math.round(fin(days))}${locale === 'ar' ? 'ي' : 'd'}`;
 }
 
 function fmtSignedDays(days: number, locale: Locale): string {
-  const sign = days > 0 ? '+' : '';
-  return `${sign}${days}${locale === 'ar' ? 'ي' : 'd'}`;
+  const rounded = Math.round(fin(days));
+  const sign = rounded > 0 ? '+' : '';
+  return `${sign}${rounded}${locale === 'ar' ? 'ي' : 'd'}`;
 }
 
 function fmtMoney(amount: number, currency: string): string {
-  const formatted = new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 0,
-  }).format(Math.round(amount));
+  const rounded = Math.round(fin(amount));
+  const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(rounded);
   return `${formatted} ${currency}`;
 }
 
 function fmtSignedMoney(amount: number, currency: string): string {
-  const rounded = Math.round(amount);
+  const rounded = Math.round(fin(amount));
   const sign = rounded > 0 ? '+' : '';
-  const formatted = new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 0,
-  }).format(rounded);
+  const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(rounded);
   return `${sign}${formatted} ${currency}`;
+}
+
+function fmtUnits(u: number): string {
+  const safe = fin(u);
+  return safe.toLocaleString('en-US', { maximumFractionDigits: 1 });
+}
+
+function fmtRatio(v: number | null): string {
+  if (v === null || !Number.isFinite(v)) return '—';
+  return v.toFixed(2);
 }
 
 function getEngineForActivity(act: Activity, ctx: ColumnFormatContext): CalendarEngine | undefined {
@@ -544,24 +807,85 @@ function getEngineForActivity(act: Activity, ctx: ColumnFormatContext): Calendar
   );
 }
 
-function computeActivityActualAndRemaining(act: Activity): {
-  actualDuration: number;
-  remainingDuration: number;
+function computeActivityUnits(actId: string, ctx: ColumnFormatContext): {
+  bLab: number;
+  aLab: number;
+  rLab: number;
+  acLab: number;
+  bNLab: number;
+  aNLab: number;
+  rNLab: number;
+  acNLab: number;
 } {
-  if (act.actualFinish) {
-    return { actualDuration: act.durationDays, remainingDuration: 0 };
+  let bLab = 0, aLab = 0, rLab = 0;
+  let bNLab = 0, aNLab = 0, rNLab = 0;
+  for (const asg of ctx.assignmentsByActivityId.get(actId) ?? []) {
+    const res = ctx.resourcesById.get(asg.resourceId);
+    const p = Math.max(0, fin(asg.plannedUnits));
+    const a = Math.max(0, fin(asg.actualUnits));
+    const r = Math.max(0, fin(asg.remainingUnits));
+    if (res?.type === 'labor') {
+      bLab += p; aLab += a; rLab += r;
+    } else {
+      bNLab += p; aNLab += a; rNLab += r;
+    }
   }
-  const rem =
-    act.remainingDurationDays !== undefined
-      ? Math.max(0, Math.round(act.remainingDurationDays))
-      : Math.max(0, Math.round(act.durationDays * (1 - act.durationPercentComplete / 100)));
-  const actDur = Math.max(0, act.durationDays - rem);
-  return { actualDuration: actDur, remainingDuration: rem };
+  return {
+    bLab, aLab, rLab, acLab: aLab + rLab,
+    bNLab, aNLab, rNLab, acNLab: aNLab + rNLab,
+  };
+}
+
+function computeActivityEvmNumbers(
+  act: Activity,
+  scheduled: ScheduledActivity | undefined,
+  ctx: ColumnFormatContext,
+): {
+  bac: number; pv: number; ev: number; ac: number;
+  sv: number; cv: number; spi: number | null; cpi: number | null;
+  eac: number; etc: number; vac: number; tcpi: number | null;
+} {
+  const bl = ctx.baselineByActivityId.get(act.id);
+  const bac = fin(bl?.plannedCostBase ?? scheduled?.plannedCostBase ?? 0);
+  const ac = fin(scheduled?.actualCostBase ?? 0);
+  const pct = Math.min(100, Math.max(0, fin(act.physicalPercentComplete))) / 100;
+  const ev = bac * pct;
+
+  // Approximate linear PV fraction up to dataDate (finite-safe)
+  let pv = 0;
+  if (bac > 0) {
+    const startISO = bl?.startDate ?? scheduled?.earlyStart;
+    const finISO = bl?.finishDate ?? scheduled?.earlyFinish;
+    if (startISO && finISO && ctx.dataDate) {
+      try {
+        const sE = parseISODate(startISO);
+        const fE = parseISODate(finISO);
+        const dE = parseISODate(ctx.dataDate);
+        if (dE >= fE) pv = bac;
+        else if (dE <= sE) pv = 0;
+        else pv = bac * ((dE - sE) / Math.max(1, fE - sE));
+      } catch {
+        pv = 0;
+      }
+    }
+  }
+  const sv = ev - pv;
+  const cv = ev - ac;
+  const spi = safeDiv(ev, pv);
+  const cpi = safeDiv(ev, ac);
+  const eac = cpi !== null && cpi > 0 ? bac / cpi : ac + Math.max(0, bac - ev);
+  const etc = Math.max(0, eac - ac);
+  const vac = bac - eac;
+  const tcpi = safeDiv(bac - ev, bac - ac);
+  return { bac, pv, ev, ac, sv, cv, spi, cpi, eac, etc, vac, tcpi };
 }
 
 function collectDescendantActivityIds(wbsId: string, ctx: ColumnFormatContext): string[] {
   const ids: string[] = [];
+  const visited = new Set<string>();
   const visit = (id: string) => {
+    if (visited.has(id)) return;
+    visited.add(id);
     for (const a of ctx.activitiesByWbs.get(id) ?? []) ids.push(a.id);
     for (const child of ctx.wbsChildrenByParent.get(id) ?? []) visit(child.id);
   };
@@ -585,8 +909,8 @@ export function formatActivityCell(
   const currentStart = act.actualStart ?? scheduled?.earlyStart;
   const currentFinish = act.actualFinish ?? scheduled?.earlyFinish;
 
-  if (colId.startsWith('code:')) {
-    const typeId = colId.slice(5);
+  if (isCodeColumnId(colId)) {
+    const typeId = extractCodeTypeId(colId);
     const valId = act.codeValues?.[typeId];
     const cv = valId ? ctx.codeValueById.get(valId) : undefined;
     if (!cv) return { text: '—', tone: 'muted' };
@@ -600,42 +924,55 @@ export function formatActivityCell(
       return { text: isAr ? act.nameAr : act.name, tone: 'neutral' };
     case 'wbsCode':
       return { text: ctx.wbsById.get(act.wbsId)?.code ?? '—', tone: 'muted' };
-    case 'activityType': {
-      const p6Type = getActivityP6Type(act);
-      return { text: getActivityTypeShortLabel(p6Type, ctx.locale), tone: 'muted' };
+    case 'wbsName': {
+      const w = ctx.wbsById.get(act.wbsId);
+      return { text: w ? (isAr ? w.nameAr : w.name) : '—', tone: 'muted' };
     }
-    case 'durationType': {
-      const dType = getActivityDurationType(act);
-      return { text: getDurationTypeShortLabel(dType, ctx.locale), tone: 'muted' };
+    case 'activityType':
+      return { text: getActivityTypeShortLabel(getActivityP6Type(act), ctx.locale), tone: 'muted' };
+    case 'durationType':
+      return { text: getDurationTypeShortLabel(getActivityDurationType(act), ctx.locale), tone: 'muted' };
+    case 'percentCompleteType': {
+      const pt = normalizePercentCompleteType(act.percentCompleteType);
+      const text =
+        pt === 'CP_Drtn' ? (isAr ? 'المدة' : 'Duration')
+        : pt === 'CP_Units' ? (isAr ? 'الوحدات' : 'Units')
+        : (isAr ? 'فعلي' : 'Physical');
+      return { text, tone: 'muted' };
     }
     case 'calendar': {
       const calId = act.calendarId ?? ctx.defaultCalendarId;
       const cal = ctx.calendarsById.get(calId);
       return { text: cal ? (isAr ? cal.nameAr : cal.name) : '—', tone: 'muted' };
     }
+    case 'primaryResource': {
+      const rId = act.primaryResourceId ?? ctx.assignmentsByActivityId.get(act.id)?.[0]?.resourceId;
+      const res = rId ? ctx.resourcesById.get(rId) : undefined;
+      return { text: res ? (isAr ? res.nameAr : res.name) : '—', tone: 'muted' };
+    }
+    case 'activityCount':
+      return { text: '1', tone: 'muted', numericValue: 1 };
     case 'duration': {
       const isDerived = isSummaryOrEffortActivity(act);
-      const displayDur = isDerived
-        ? (scheduled?.derivedDurationDays ?? act.durationDays)
-        : act.durationDays;
+      const displayDur = isDerived ? (scheduled?.derivedDurationDays ?? act.durationDays) : act.durationDays;
       return { text: fmtDays(displayDur, ctx.locale), tone: isDerived ? 'muted' : 'neutral', numericValue: displayDur };
     }
     case 'actualDuration': {
-      const { actualDuration } = computeActivityActualAndRemaining(act);
-      return { text: fmtDays(actualDuration, ctx.locale), tone: 'neutral', numericValue: actualDuration };
+      const d = computeActivityDurationSummary(act);
+      return { text: fmtDays(d.actual, ctx.locale), tone: 'neutral', numericValue: d.actual };
     }
     case 'remainingDuration': {
-      const { remainingDuration } = computeActivityActualAndRemaining(act);
-      return { text: fmtDays(remainingDuration, ctx.locale), tone: 'neutral', numericValue: remainingDuration };
+      const d = computeActivityDurationSummary(act);
+      return { text: fmtDays(d.remaining, ctx.locale), tone: 'neutral', numericValue: d.remaining };
+    }
+    case 'atCompleteDuration': {
+      const d = computeActivityDurationSummary(act);
+      return { text: fmtDays(d.atComplete, ctx.locale), tone: 'neutral', numericValue: d.atComplete };
     }
     case 'durationVariance': {
       if (!bl) return { text: '—', tone: 'muted' };
       const delta = act.durationDays - bl.durationDays;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+      return { text: fmtSignedDays(delta, ctx.locale), tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral', numericValue: delta };
     }
     case 'start':
       return { text: formatDateWithTime(currentStart, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'neutral' };
@@ -657,27 +994,29 @@ export function formatActivityCell(
       return { text: formatDateWithTime(bl?.startDate, 'start', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
     case 'baselineFinish':
       return { text: formatDateWithTime(bl?.finishDate, 'finish', ctx.timeDisplayMode ?? 'hidden', eng), tone: 'muted' };
+    case 'expectedFinish':
+      return { text: act.expectedFinish || '—', tone: act.expectedFinish ? 'neutral' : 'muted' };
+    case 'suspendDate':
+      return { text: act.suspendDate || '—', tone: act.suspendDate ? 'negative' : 'muted' };
+    case 'resumeDate':
+      return { text: act.resumeDate || '—', tone: act.resumeDate ? 'positive' : 'muted' };
+    case 'constraintDate':
+      return { text: act.constraintDate || '—', tone: act.constraintDate ? 'neutral' : 'muted' };
+    case 'secondaryConstraintDate':
+      return { text: act.secondaryConstraintDate || '—', tone: act.secondaryConstraintDate ? 'neutral' : 'muted' };
     case 'startVariance': {
       if (!bl || !currentStart) return { text: '—', tone: 'muted' };
       const blEpoch = parseISODate(bl.startDate);
       const curEpoch = parseISODate(currentStart);
       const delta = eng ? eng.workingDaysDelta(blEpoch, curEpoch) : curEpoch - blEpoch;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+      return { text: fmtSignedDays(delta, ctx.locale), tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral', numericValue: delta };
     }
     case 'finishVariance': {
       if (!bl || !currentFinish) return { text: '—', tone: 'muted' };
       const blEpoch = parseISODate(bl.finishDate);
       const curEpoch = parseISODate(currentFinish);
       const delta = eng ? eng.workingDaysDelta(blEpoch, curEpoch) : curEpoch - blEpoch;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+      return { text: fmtSignedDays(delta, ctx.locale), tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral', numericValue: delta };
     }
     case 'totalFloat': {
       const tf = scheduled?.totalFloat ?? 0;
@@ -689,58 +1028,107 @@ export function formatActivityCell(
     }
     case 'floatPath': {
       const pathNum = ctx.activityFloatPaths?.[act.id];
-      return {
-        text: pathNum ? `P${pathNum}` : '—',
-        tone: pathNum === 1 ? 'critical' : pathNum ? 'neutral' : 'muted',
-        numericValue: pathNum,
-      };
+      return { text: pathNum ? `P${pathNum}` : '—', tone: pathNum === 1 ? 'critical' : pathNum ? 'neutral' : 'muted', numericValue: pathNum };
     }
     case 'status': {
-      if (act.actualFinish || act.physicalPercentComplete >= 100) {
-        return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
-      }
-      if (act.actualStart || act.physicalPercentComplete > 0) {
-        return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
-      }
+      if (act.actualFinish || act.physicalPercentComplete >= 100) return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
+      if (act.actualStart || act.physicalPercentComplete > 0) return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
       return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
     }
     case 'critical':
-      return {
-        text: isCrit ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No',
-        tone: isCrit ? 'critical' : 'muted',
-      };
+      return { text: isCrit ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No', tone: isCrit ? 'critical' : 'muted' };
     case 'physicalPercent':
-      return {
-        text: `${Math.round(act.physicalPercentComplete)}%`,
-        tone: 'neutral',
-        numericValue: act.physicalPercentComplete,
-      };
+      return { text: `${Math.round(fin(act.physicalPercentComplete))}%`, tone: 'neutral', numericValue: fin(act.physicalPercentComplete) };
     case 'durationPercent':
-      return {
-        text: `${Math.round(act.durationPercentComplete)}%`,
-        tone: 'neutral',
-        numericValue: act.durationPercentComplete,
-      };
+      return { text: `${Math.round(fin(act.durationPercentComplete))}%`, tone: 'neutral', numericValue: fin(act.durationPercentComplete) };
+    case 'performancePercent': {
+      const pct = Math.round(fin(act.physicalPercentComplete));
+      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
+    }
+    case 'unitsPercent': {
+      const u = computeActivityUnits(act.id, ctx);
+      const totB = u.bLab + u.bNLab;
+      const totA = u.aLab + u.aNLab;
+      const pct = totB > 0 ? Math.min(100, Math.round((totA / totB) * 100)) : 0;
+      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
+    }
     case 'priority':
-      return {
-        text: String(act.priority ?? 0),
-        tone: (act.priority ?? 0) > 0 ? 'positive' : 'muted',
-        numericValue: act.priority ?? 0,
-      };
+      return { text: String(act.priority ?? 0), tone: (act.priority ?? 0) > 0 ? 'positive' : 'muted', numericValue: act.priority ?? 0 };
     case 'constraint': {
       const norm = normalizeConstraintType(act.constraintType);
       if (norm === 'NONE') return { text: '—', tone: 'muted' };
       const lbl = getConstraintShortLabel(norm, ctx.locale);
-      const text = act.constraintDate ? `${lbl} ${act.constraintDate}` : lbl;
-      return { text, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
+      return { text: act.constraintDate ? `${lbl} ${act.constraintDate}` : lbl, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
     }
     case 'secondaryConstraint': {
       const norm = normalizeConstraintType(act.secondaryConstraintType);
       if (norm === 'NONE') return { text: '—', tone: 'muted' };
       const lbl = getConstraintShortLabel(norm, ctx.locale);
-      const text = act.secondaryConstraintDate ? `${lbl} ${act.secondaryConstraintDate}` : lbl;
-      return { text, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
+      return { text: act.secondaryConstraintDate ? `${lbl} ${act.secondaryConstraintDate}` : lbl, tone: isHardConstraint(norm) ? 'critical' : 'neutral' };
     }
+    // Costs
+    case 'budgetedLaborCost':
+    case 'budgetedEquipmentCost':
+    case 'budgetedMaterialCost':
+    case 'budgetedExpenseCost': {
+      const bd = computeActivityCostBreakdown(
+        act,
+        ctx.assignmentsByActivityId.get(act.id) ?? [],
+        Array.from(ctx.resourcesById.values()),
+        ctx.baseCurrency,
+        ctx.exchangeRates,
+      );
+      const val =
+        colId === 'budgetedLaborCost' ? bd.labor.budgeted
+        : colId === 'budgetedEquipmentCost' ? bd.equipment.budgeted
+        : colId === 'budgetedMaterialCost' ? bd.material.budgeted
+        : bd.expenses.budgeted;
+      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    }
+    case 'budgetedCost': {
+      const val = fin(scheduled?.plannedCostBase);
+      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    }
+    case 'actualCost': {
+      const val = fin(scheduled?.actualCostBase);
+      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    }
+    case 'remainingCost': {
+      const val = fin(scheduled?.remainingCostBase);
+      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    }
+    case 'atCompleteCost': {
+      const val = fin(scheduled?.actualCostBase) + fin(scheduled?.remainingCostBase);
+      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    }
+    case 'costVariance': {
+      if (!bl || !scheduled) return { text: '—', tone: 'muted' };
+      const cv = fin(bl.plannedCostBase) - fin(scheduled.plannedCostBase);
+      return { text: fmtSignedMoney(cv, ctx.baseCurrency), tone: cv < 0 ? 'negative' : cv > 0 ? 'positive' : 'neutral', numericValue: cv };
+    }
+    // Units
+    case 'budgetedLaborUnits': { const v = computeActivityUnits(act.id, ctx).bLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'actualLaborUnits': { const v = computeActivityUnits(act.id, ctx).aLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'remainingLaborUnits': { const v = computeActivityUnits(act.id, ctx).rLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'atCompleteLaborUnits': { const v = computeActivityUnits(act.id, ctx).acLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'budgetedNonlaborUnits': { const v = computeActivityUnits(act.id, ctx).bNLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'actualNonlaborUnits': { const v = computeActivityUnits(act.id, ctx).aNLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'remainingNonlaborUnits': { const v = computeActivityUnits(act.id, ctx).rNLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    case 'atCompleteNonlaborUnits': { const v = computeActivityUnits(act.id, ctx).acNLab; return { text: fmtUnits(v), tone: 'neutral', numericValue: v }; }
+    // Earned Value
+    case 'evmPv': { const v = computeActivityEvmNumbers(act, scheduled, ctx).pv; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmEv': { const v = computeActivityEvmNumbers(act, scheduled, ctx).ev; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmAc': { const v = computeActivityEvmNumbers(act, scheduled, ctx).ac; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmSv': { const v = computeActivityEvmNumbers(act, scheduled, ctx).sv; return { text: fmtSignedMoney(v, ctx.baseCurrency), tone: v < 0 ? 'negative' : v > 0 ? 'positive' : 'neutral', numericValue: v }; }
+    case 'evmCv': { const v = computeActivityEvmNumbers(act, scheduled, ctx).cv; return { text: fmtSignedMoney(v, ctx.baseCurrency), tone: v < 0 ? 'negative' : v > 0 ? 'positive' : 'neutral', numericValue: v }; }
+    case 'evmSpi': { const v = computeActivityEvmNumbers(act, scheduled, ctx).spi; return { text: fmtRatio(v), tone: v !== null && v < 0.95 ? 'negative' : v !== null && v >= 1 ? 'positive' : 'muted', numericValue: v ?? undefined }; }
+    case 'evmCpi': { const v = computeActivityEvmNumbers(act, scheduled, ctx).cpi; return { text: fmtRatio(v), tone: v !== null && v < 0.95 ? 'negative' : v !== null && v >= 1 ? 'positive' : 'muted', numericValue: v ?? undefined }; }
+    case 'evmBac': { const v = computeActivityEvmNumbers(act, scheduled, ctx).bac; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmEac': { const v = computeActivityEvmNumbers(act, scheduled, ctx).eac; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmEtc': { const v = computeActivityEvmNumbers(act, scheduled, ctx).etc; return { text: fmtMoney(v, ctx.baseCurrency), tone: 'neutral', numericValue: v }; }
+    case 'evmVac': { const v = computeActivityEvmNumbers(act, scheduled, ctx).vac; return { text: fmtSignedMoney(v, ctx.baseCurrency), tone: v < 0 ? 'negative' : v > 0 ? 'positive' : 'neutral', numericValue: v }; }
+    case 'evmTcpi': { const v = computeActivityEvmNumbers(act, scheduled, ctx).tcpi; return { text: fmtRatio(v), tone: 'neutral', numericValue: v ?? undefined }; }
+    // Lists
     case 'predecessors': {
       const preds = ctx.predsBySucc.get(act.id)?.join(', ') ?? '';
       return { text: preds || '—', tone: 'muted' };
@@ -749,73 +1137,68 @@ export function formatActivityCell(
       const succs = ctx.succsByPred.get(act.id)?.join(', ') ?? '';
       return { text: succs || '—', tone: 'muted' };
     }
-    case 'budgetedCost': {
-      const val = scheduled?.plannedCostBase ?? 0;
-      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    case 'resourcesList': {
+      const names = (ctx.assignmentsByActivityId.get(act.id) ?? [])
+        .map((a) => {
+          const r = ctx.resourcesById.get(a.resourceId);
+          return r ? (isAr ? r.nameAr : r.name) : '';
+        })
+        .filter(Boolean);
+      return { text: names.length > 0 ? names.join(', ') : '—', tone: 'muted' };
     }
-    case 'actualCost': {
-      const val = scheduled?.actualCostBase ?? 0;
-      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    case 'expensesCount': {
+      const cnt = act.expenses?.length ?? 0;
+      return { text: String(cnt), tone: cnt > 0 ? 'neutral' : 'muted', numericValue: cnt };
     }
-    case 'remainingCost': {
-      const val = scheduled?.remainingCostBase ?? 0;
-      return { text: fmtMoney(val, ctx.baseCurrency), tone: 'neutral', numericValue: val };
+    // Activity Steps
+    case 'stepsPercent': {
+      const sts = ctx.stepsByActivityId.get(act.id) ?? [];
+      if (sts.length === 0) return { text: '—', tone: 'muted' };
+      const pct = Math.round(computePhysicalPercentFromSteps(sts));
+      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
     }
-    case 'costVariance': {
-      if (!bl || !scheduled) return { text: '—', tone: 'muted' };
-      const cv = bl.plannedCostBase - scheduled.plannedCostBase;
-      return {
-        text: fmtSignedMoney(cv, ctx.baseCurrency),
-        tone: cv < 0 ? 'negative' : cv > 0 ? 'positive' : 'neutral',
-        numericValue: cv,
-      };
+    case 'stepsCount': {
+      const cnt = ctx.stepsByActivityId.get(act.id)?.length ?? 0;
+      return { text: String(cnt), tone: cnt > 0 ? 'neutral' : 'muted', numericValue: cnt };
     }
     default:
       return { text: '—', tone: 'muted' };
   }
 }
 
-/**
- * Shared pure cell formatter for both WBS rollup rows and custom Group summary rows.
- * Applies Primavera P6 summary semantics and timeDisplayMode consistently everywhere.
- */
 function formatSummaryRollupCell(
   colId: WbsColumnId,
   codeText: string,
   nameText: string,
   rollup: WBSRollup | undefined,
   bl: { minStart?: string | null; maxFinish?: string | null; plannedSum: number } | null,
+  descendantIds: string[],
   ctx: ColumnFormatContext,
 ): FormattedColumnCell {
   const isAr = ctx.locale === 'ar';
   const defaultEng =
     ctx.calendarEnginesById.get(ctx.defaultCalendarId) ??
     ctx.calendarEnginesById.values().next().value;
-  const mode = ctx.timeDisplayMode ?? 'hidden';
-  const fmtDate = (iso: string | null | undefined, role: 'start' | 'finish'): string =>
-    iso ? formatDateWithTime(iso, role, mode, defaultEng) : '—';
+  const fmtDate = (iso: string | null | undefined, kind: 'start' | 'finish') =>
+    formatDateWithTime(iso, kind, ctx.timeDisplayMode ?? 'hidden', defaultEng);
 
-  const summaryStart = rollup?.actualStart ?? rollup?.earlyStart ?? null;
-  const summaryFinish = rollup?.actualFinish ?? rollup?.earlyFinish ?? null;
-
-  if (colId.startsWith('code:')) {
-    return { text: '', tone: 'muted' };
-  }
+  const summaryStart = rollup?.actualStart ?? rollup?.earlyStart;
+  const summaryFinish =
+    rollup?.status === 'completed'
+      ? (rollup?.actualFinish ?? rollup?.earlyFinish)
+      : rollup?.earlyFinish;
 
   switch (colId) {
     case 'activityCode':
     case 'wbsCode':
       return { text: codeText, tone: 'neutral' };
     case 'name':
+    case 'wbsName':
       return { text: nameText, tone: 'neutral' };
-    case 'activityType':
-    case 'durationType':
-    case 'calendar':
-    case 'priority':
-    case 'predecessors':
-    case 'successors':
-    case 'floatPath':
-      return { text: '', tone: 'muted' };
+    case 'activityCount': {
+      const cnt = rollup?.activityCount ?? descendantIds.length;
+      return { text: String(cnt), tone: 'neutral', numericValue: cnt };
+    }
     case 'duration':
       return { text: fmtDays(rollup?.durationDays ?? 0, ctx.locale), tone: 'neutral' };
     case 'actualDuration': {
@@ -829,21 +1212,13 @@ function formatSummaryRollupCell(
       const rd =
         rollup?.remainingDurationDays !== undefined
           ? rollup.remainingDurationDays
-          : Math.max(
-              0,
-              Math.round((rollup?.durationDays ?? 0) * (1 - (rollup?.durationPercentComplete ?? 0) / 100)),
-            );
+          : Math.max(0, (rollup?.durationDays ?? 0) - Math.round(((rollup?.durationDays ?? 0) * (rollup?.durationPercentComplete ?? 0)) / 100));
       return { text: fmtDays(rd, ctx.locale), tone: 'neutral', numericValue: rd };
     }
-    case 'durationVariance': {
-      if (!bl || !bl.minStart || !bl.maxFinish || !defaultEng) return { text: '—', tone: 'muted' };
-      const blDur = defaultEng.durationFromISODates(bl.minStart, bl.maxFinish);
-      const delta = (rollup?.durationDays ?? 0) - blDur;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+    case 'atCompleteDuration': {
+      const ad = rollup?.actualDurationDays ?? 0;
+      const rd = rollup?.remainingDurationDays ?? 0;
+      return { text: fmtDays(ad + rd || (rollup?.durationDays ?? 0), ctx.locale), tone: 'neutral' };
     }
     case 'start':
       return { text: fmtDate(summaryStart, 'start'), tone: 'neutral' };
@@ -858,15 +1233,9 @@ function formatSummaryRollupCell(
     case 'lateFinish':
       return { text: fmtDate(rollup?.lateFinish, 'finish'), tone: 'muted' };
     case 'actualStart':
-      return {
-        text: fmtDate(rollup?.actualStart, 'start'),
-        tone: rollup?.actualStart ? 'positive' : 'muted',
-      };
+      return { text: fmtDate(rollup?.actualStart, 'start'), tone: rollup?.actualStart ? 'positive' : 'muted' };
     case 'actualFinish':
-      return {
-        text: fmtDate(rollup?.actualFinish, 'finish'),
-        tone: rollup?.actualFinish ? 'positive' : 'muted',
-      };
+      return { text: fmtDate(rollup?.actualFinish, 'finish'), tone: rollup?.actualFinish ? 'positive' : 'muted' };
     case 'baselineStart':
       return { text: fmtDate(bl?.minStart, 'start'), tone: 'muted' };
     case 'baselineFinish':
@@ -876,74 +1245,154 @@ function formatSummaryRollupCell(
       const blE = parseISODate(bl.minStart);
       const curE = parseISODate(summaryStart);
       const delta = defaultEng ? defaultEng.workingDaysDelta(blE, curE) : curE - blE;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+      return { text: fmtSignedDays(delta, ctx.locale), tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral', numericValue: delta };
     }
     case 'finishVariance': {
       if (!bl?.maxFinish || !summaryFinish) return { text: '—', tone: 'muted' };
       const blE = parseISODate(bl.maxFinish);
       const curE = parseISODate(summaryFinish);
       const delta = defaultEng ? defaultEng.workingDaysDelta(blE, curE) : curE - blE;
-      return {
-        text: fmtSignedDays(delta, ctx.locale),
-        tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral',
-        numericValue: delta,
-      };
+      return { text: fmtSignedDays(delta, ctx.locale), tone: delta > 0 ? 'negative' : delta < 0 ? 'positive' : 'neutral', numericValue: delta };
     }
     case 'status': {
       const st = rollup?.status ?? 'not_started';
-      if (st === 'completed') {
-        return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
-      }
-      if (st === 'in_progress') {
-        return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
-      }
+      if (st === 'completed') return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
+      if (st === 'in_progress') return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
       return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
     }
     case 'totalFloat':
-      return {
-        text: String(rollup?.totalFloat ?? 0),
-        tone: rollup?.isCritical ? 'critical' : 'muted',
-      };
+      return { text: String(rollup?.totalFloat ?? 0), tone: rollup?.isCritical ? 'critical' : 'muted' };
     case 'freeFloat':
-      return {
-        text: rollup?.freeFloat !== undefined ? String(rollup.freeFloat) : '—',
-        tone: 'muted',
-      };
+      return { text: rollup?.freeFloat !== undefined ? String(rollup.freeFloat) : '—', tone: 'muted' };
     case 'critical':
-      return {
-        text: rollup?.isCritical ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No',
-        tone: rollup?.isCritical ? 'critical' : 'muted',
-      };
+      return { text: rollup?.isCritical ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No', tone: rollup?.isCritical ? 'critical' : 'muted' };
     case 'physicalPercent':
-      return { text: `${Math.round(rollup?.physicalPercentComplete ?? 0)}%`, tone: 'neutral' };
+    case 'performancePercent':
+      return { text: `${Math.round(fin(rollup?.physicalPercentComplete))}%`, tone: 'neutral' };
     case 'durationPercent':
-      return { text: `${Math.round(rollup?.durationPercentComplete ?? 0)}%`, tone: 'neutral' };
+      return { text: `${Math.round(fin(rollup?.durationPercentComplete))}%`, tone: 'neutral' };
     case 'budgetedCost':
       return { text: fmtMoney(rollup?.plannedCostBase ?? 0, ctx.baseCurrency), tone: 'neutral' };
     case 'actualCost':
       return { text: fmtMoney(rollup?.actualCostBase ?? 0, ctx.baseCurrency), tone: 'neutral' };
     case 'remainingCost':
       return { text: fmtMoney(rollup?.remainingCostBase ?? 0, ctx.baseCurrency), tone: 'neutral' };
+    case 'atCompleteCost':
+      return { text: fmtMoney(fin(rollup?.actualCostBase) + fin(rollup?.remainingCostBase), ctx.baseCurrency), tone: 'neutral' };
     case 'costVariance': {
       if (!bl || !rollup) return { text: '—', tone: 'muted' };
       const cv = bl.plannedSum - rollup.plannedCostBase;
+      return { text: fmtSignedMoney(cv, ctx.baseCurrency), tone: cv < 0 ? 'negative' : cv > 0 ? 'positive' : 'neutral' };
+    }
+    case 'budgetedLaborUnits':
+    case 'actualLaborUnits':
+    case 'remainingLaborUnits':
+    case 'atCompleteLaborUnits':
+    case 'budgetedNonlaborUnits':
+    case 'actualNonlaborUnits':
+    case 'remainingNonlaborUnits':
+    case 'atCompleteNonlaborUnits': {
+      let sum = 0;
+      for (const id of descendantIds) {
+        const u = computeActivityUnits(id, ctx);
+        sum +=
+          colId === 'budgetedLaborUnits' ? u.bLab
+          : colId === 'actualLaborUnits' ? u.aLab
+          : colId === 'remainingLaborUnits' ? u.rLab
+          : colId === 'atCompleteLaborUnits' ? u.acLab
+          : colId === 'budgetedNonlaborUnits' ? u.bNLab
+          : colId === 'actualNonlaborUnits' ? u.aNLab
+          : colId === 'remainingNonlaborUnits' ? u.rNLab
+          : u.acNLab;
+      }
+      return { text: fmtUnits(sum), tone: 'neutral', numericValue: sum };
+    }
+    case 'evmPv':
+    case 'evmEv':
+    case 'evmAc':
+    case 'evmSv':
+    case 'evmCv':
+    case 'evmBac':
+    case 'evmEac':
+    case 'evmEtc':
+    case 'evmVac':
+    case 'evmSpi':
+    case 'evmCpi':
+    case 'evmTcpi': {
+      let bac = 0, pv = 0, ev = 0, ac = 0;
+      for (const id of descendantIds) {
+        const act = ctx.activitiesById.get(id);
+        if (!act) continue;
+        const m = computeActivityEvmNumbers(act, ctx.scheduledByActivityId.get(id), ctx);
+        bac += m.bac; pv += m.pv; ev += m.ev; ac += m.ac;
+      }
+      const sv = ev - pv;
+      const cv = ev - ac;
+      const spi = safeDiv(ev, pv);
+      const cpi = safeDiv(ev, ac);
+      const eac = cpi !== null && cpi > 0 ? bac / cpi : ac + Math.max(0, bac - ev);
+      const etc = Math.max(0, eac - ac);
+      const vac = bac - eac;
+      const tcpi = safeDiv(bac - ev, bac - ac);
+      if (colId === 'evmSpi') return { text: fmtRatio(spi), tone: spi !== null && spi < 0.95 ? 'negative' : 'neutral' };
+      if (colId === 'evmCpi') return { text: fmtRatio(cpi), tone: cpi !== null && cpi < 0.95 ? 'negative' : 'neutral' };
+      if (colId === 'evmTcpi') return { text: fmtRatio(tcpi), tone: 'neutral' };
+      const val =
+        colId === 'evmPv' ? pv
+        : colId === 'evmEv' ? ev
+        : colId === 'evmAc' ? ac
+        : colId === 'evmSv' ? sv
+        : colId === 'evmCv' ? cv
+        : colId === 'evmBac' ? bac
+        : colId === 'evmEac' ? eac
+        : colId === 'evmEtc' ? etc
+        : vac;
+      const isSigned = colId === 'evmSv' || colId === 'evmCv' || colId === 'evmVac';
       return {
-        text: fmtSignedMoney(cv, ctx.baseCurrency),
-        tone: cv < 0 ? 'negative' : cv > 0 ? 'positive' : 'neutral',
+        text: isSigned ? fmtSignedMoney(val, ctx.baseCurrency) : fmtMoney(val, ctx.baseCurrency),
+        tone: isSigned ? (val < 0 ? 'negative' : val > 0 ? 'positive' : 'neutral') : 'neutral',
+        numericValue: val,
       };
+    }
+    case 'budgetedLaborCost':
+    case 'budgetedEquipmentCost':
+    case 'budgetedMaterialCost':
+    case 'budgetedExpenseCost': {
+      let sum = 0;
+      const resArr = Array.from(ctx.resourcesById.values());
+      for (const id of descendantIds) {
+        const act = ctx.activitiesById.get(id);
+        if (!act) continue;
+        const bd = computeActivityCostBreakdown(
+          act,
+          ctx.assignmentsByActivityId.get(id) ?? [],
+          resArr,
+          ctx.baseCurrency,
+          ctx.exchangeRates,
+        );
+        sum +=
+          colId === 'budgetedLaborCost' ? bd.labor.budgeted
+          : colId === 'budgetedEquipmentCost' ? bd.equipment.budgeted
+          : colId === 'budgetedMaterialCost' ? bd.material.budgeted
+          : bd.expenses.budgeted;
+      }
+      return { text: fmtMoney(sum, ctx.baseCurrency), tone: 'neutral', numericValue: sum };
+    }
+    case 'expensesCount': {
+      let cnt = 0;
+      for (const id of descendantIds) cnt += ctx.activitiesById.get(id)?.expenses?.length ?? 0;
+      return { text: String(cnt), tone: 'muted', numericValue: cnt };
+    }
+    case 'stepsCount': {
+      let cnt = 0;
+      for (const id of descendantIds) cnt += ctx.stepsByActivityId.get(id)?.length ?? 0;
+      return { text: String(cnt), tone: 'muted', numericValue: cnt };
     }
     default:
       return { text: '—', tone: 'muted' };
   }
 }
 
-/**
- * Pure cell value formatter for a WBS rollup row.
- */
 export function formatWbsCell(
   colId: WbsColumnId,
   wbs: WBSNode,
@@ -951,6 +1400,7 @@ export function formatWbsCell(
   ctx: ColumnFormatContext,
 ): FormattedColumnCell {
   const isAr = ctx.locale === 'ar';
+  const descIds = collectDescendantActivityIds(wbs.id, ctx);
   let bl: { minStart?: string | null; maxFinish?: string | null; plannedSum: number } | null = null;
   if (
     colId === 'baselineStart' ||
@@ -960,7 +1410,6 @@ export function formatWbsCell(
     colId === 'durationVariance' ||
     colId === 'costVariance'
   ) {
-    const descIds = collectDescendantActivityIds(wbs.id, ctx);
     let minStart: string | undefined;
     let maxFinish: string | undefined;
     let plannedSum = 0;
@@ -975,12 +1424,9 @@ export function formatWbsCell(
     }
     bl = hasAny ? { minStart, maxFinish, plannedSum } : null;
   }
-  return formatSummaryRollupCell(colId, wbs.code, isAr ? wbs.nameAr : wbs.name, rollup, bl, ctx);
+  return formatSummaryRollupCell(colId, wbs.code, isAr ? wbs.nameAr : wbs.name, rollup, bl, descIds, ctx);
 }
 
-/**
- * Pure cell value formatter for a custom Activity-Code / Group summary row.
- */
 export function formatGroupCell(
   colId: WbsColumnId,
   label: string,
@@ -995,5 +1441,5 @@ export function formatGroupCell(
           plannedSum: rollup.baselineCostBase ?? 0,
         }
       : null;
-  return formatSummaryRollupCell(colId, '', label, rollup, bl, ctx);
+  return formatSummaryRollupCell(colId, '', label, rollup, bl, [], ctx);
 }
