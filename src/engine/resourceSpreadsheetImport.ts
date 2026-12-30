@@ -10,6 +10,12 @@
 
 import * as XLSX from 'xlsx';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
+import {
+  findMissingUnits,
+  findUnitByAbbreviation,
+  normalizeUnitAbbreviation,
+  type UnitOfMeasure,
+} from '@/utils/unitsOfMeasure';
 import type {
   Activity,
   Project,
@@ -407,6 +413,7 @@ export interface ResourceRowPreview {
   code: string;
   name: string;
   type: ResourceType;
+  unitLabel?: string;
   rate: number;
   currency: string;
   errors: string[];
@@ -438,6 +445,8 @@ export interface ResourceImportPlan {
   updatedAssignments: ResourceAssignment[];
   /** Activity IDs whose existing assignments should be deleted before inserting imported ones */
   replaceActivityIds: string[];
+  /** Brand-new unit abbreviations not currently in the managed Units of Measure list */
+  missingUnits: string[];
   counts: {
     newResources: number;
     updatedResources: number;
@@ -457,6 +466,7 @@ export interface BuildResourceImportPlanInput {
   activities: Activity[];
   existingResources: Resource[];
   existingAssignments: ResourceAssignment[];
+  unitsOfMeasure?: readonly UnitOfMeasure[];
   conflictMode: ResourceConflictMode;
   resourcesRows?: string[][];
   resourcesMapping?: ResourceFieldKey[];
@@ -480,6 +490,7 @@ export function buildResourceImportPlan(
     activities,
     existingResources,
     existingAssignments,
+    unitsOfMeasure,
     conflictMode,
     resourcesRows = [],
     resourcesMapping = [],
@@ -506,6 +517,7 @@ export function buildResourceImportPlan(
   const updatedResources: Resource[] = [];
   const seenResCodes = new Set<string>();
   const resolvedResByCode = new Map<string, Resource>(existingResByCode);
+  const candidateNewUnits: string[] = [];
 
   // ---------- 1. RESOURCES ----------
   for (let i = 0; i < resourcesRows.length; i++) {
@@ -607,7 +619,18 @@ export function buildResourceImportPlan(
     }
 
     seenResCodes.add(code.toLowerCase());
-    const finalUnitLabel = unitRaw || existing?.unitLabel || (parsedType.type === 'material' ? 'unit' : 'day');
+    let finalUnitLabel =
+      unitRaw || existing?.unitLabel || (parsedType.type === 'material' ? 'unit' : 'day');
+    if (unitRaw && unitsOfMeasure) {
+      const matchedUnit = findUnitByAbbreviation(unitRaw, unitsOfMeasure);
+      if (matchedUnit) {
+        finalUnitLabel = normalizeUnitAbbreviation(unitRaw, unitsOfMeasure);
+      } else {
+        finalUnitLabel = unitRaw;
+        candidateNewUnits.push(unitRaw);
+        warnings.push('New unit will be added to Units of Measure');
+      }
+    }
     const resObj: Resource = existing
       ? {
           ...existing,
@@ -646,6 +669,7 @@ export function buildResourceImportPlan(
       code: resObj.code,
       name: resObj.name,
       type: resObj.type,
+      unitLabel: resObj.unitLabel,
       rate: resObj.standardRate,
       currency: resObj.currency,
       errors: [],
@@ -824,6 +848,8 @@ export function buildResourceImportPlan(
     });
   }
 
+  const missingUnits = unitsOfMeasure ? findMissingUnits(candidateNewUnits, unitsOfMeasure) : [];
+
   return {
     resourcePreviews,
     assignmentPreviews,
@@ -832,6 +858,7 @@ export function buildResourceImportPlan(
     newAssignments,
     updatedAssignments,
     replaceActivityIds: [...replaceActivityIdSet],
+    missingUnits,
     counts: {
       newResources: newResources.length,
       updatedResources: updatedResources.length,

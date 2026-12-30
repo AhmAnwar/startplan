@@ -30,6 +30,14 @@ import {
   type RelationshipColumnPresetId,
   type RelationshipColumnState,
 } from '@/engine/relationshipColumns';
+import {
+  findMissingUnits,
+  getDefaultUnitsOfMeasure,
+  moveUnitItem,
+  normalizeUnitsList,
+  validateUnitAbbreviation,
+  type UnitOfMeasure,
+} from '@/utils/unitsOfMeasure';
 
 const WBS_COLUMNS_STORAGE_KEY = 'startplan.wbsColumns.v1';
 const RELATIONSHIP_COLUMNS_STORAGE_KEY = 'startplan.relationshipColumns.v1';
@@ -40,6 +48,30 @@ const HIDE_EMPTY_WBS_STORAGE_KEY = 'startplan.hideEmptyWbs.v1';
 const AUTO_SCHEDULE_STORAGE_KEY = 'startplan.autoSchedule.v1';
 const LINE_NUMBERS_STORAGE_KEY = 'startplan.showLineNumbers.v1';
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'startplan.sidebarCollapsed.v1';
+const UNITS_OF_MEASURE_STORAGE_KEY = 'startplan.unitsOfMeasure.v1';
+
+function loadPersistedUnitsOfMeasure(): UnitOfMeasure[] {
+  try {
+    const raw =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(UNITS_OF_MEASURE_STORAGE_KEY)
+        : null;
+    if (!raw) return getDefaultUnitsOfMeasure();
+    return normalizeUnitsList(JSON.parse(raw));
+  } catch {
+    return getDefaultUnitsOfMeasure();
+  }
+}
+
+function persistUnitsOfMeasure(list: UnitOfMeasure[]): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(UNITS_OF_MEASURE_STORAGE_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadPersistedSidebarCollapsed(): boolean {
   try {
@@ -230,6 +262,8 @@ interface UIState {
   clipboard: ActivityClipboard | null;
   spreadsheetImportOpen: boolean;
   resourceImportModalOpen: boolean;
+  unitsOfMeasure: UnitOfMeasure[];
+  unitsOfMeasureModalOpen: boolean;
   pasteModalTargetWbsId: string | null;
   quickAssignMode: QuickAssignMode | null;
   renumberModalOpen: boolean;
@@ -282,6 +316,21 @@ interface UIState {
   setClipboard: (clip: ActivityClipboard | null) => void;
   setSpreadsheetImportOpen: (open: boolean) => void;
   setResourceImportModalOpen: (open: boolean) => void;
+  setUnitsOfMeasureModalOpen: (open: boolean) => void;
+  addUnitOfMeasure: (unit: {
+    abbreviation: string;
+    nameEn: string;
+    nameAr: string;
+  }) => { ok: boolean; id?: string; error?: string };
+  updateUnitOfMeasure: (
+    id: string,
+    patch: Partial<Pick<UnitOfMeasure, 'abbreviation' | 'nameEn' | 'nameAr'>>,
+  ) => { ok: boolean; error?: string };
+  deleteUnitOfMeasure: (id: string) => { ok: boolean; error?: string };
+  moveUnitOfMeasure: (id: string, direction: 'up' | 'down') => void;
+  ensureUnitsExist: (abbrs: readonly string[]) => UnitOfMeasure[];
+  setUnitsOfMeasure: (list: UnitOfMeasure[]) => void;
+  resetUnitsOfMeasure: () => void;
   setPasteModalTargetWbsId: (wbsId: string | null) => void;
   setQuickAssignMode: (mode: QuickAssignMode | null) => void;
   setRenumberModalOpen: (open: boolean) => void;
@@ -345,6 +394,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   clipboard: null,
   spreadsheetImportOpen: false,
   resourceImportModalOpen: false,
+  unitsOfMeasure: loadPersistedUnitsOfMeasure(),
+  unitsOfMeasureModalOpen: false,
   pasteModalTargetWbsId: null,
   quickAssignMode: null,
   renumberModalOpen: false,
@@ -458,6 +509,102 @@ export const useUIStore = create<UIState>((set, get) => ({
   setClipboard: (clipboard) => set({ clipboard }),
   setSpreadsheetImportOpen: (spreadsheetImportOpen) => set({ spreadsheetImportOpen }),
   setResourceImportModalOpen: (resourceImportModalOpen) => set({ resourceImportModalOpen }),
+  setUnitsOfMeasureModalOpen: (unitsOfMeasureModalOpen) => set({ unitsOfMeasureModalOpen }),
+  addUnitOfMeasure: ({ abbreviation, nameEn, nameAr }) => {
+    const list = get().unitsOfMeasure;
+    const isAr = get().locale === 'ar';
+    const check = validateUnitAbbreviation(abbreviation, list);
+    if (!check.ok) {
+      return { ok: false, error: isAr ? check.messageAr : check.messageEn };
+    }
+    const id = `uom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const nextItem: UnitOfMeasure = {
+      id,
+      abbreviation: check.value,
+      nameEn: nameEn.trim() || check.value,
+      nameAr: nameAr.trim() || nameEn.trim() || check.value,
+    };
+    const next = [...list, nextItem];
+    persistUnitsOfMeasure(next);
+    set({ unitsOfMeasure: next });
+    return { ok: true, id };
+  },
+  updateUnitOfMeasure: (id, patch) => {
+    const list = get().unitsOfMeasure;
+    const idx = list.findIndex((u) => u.id === id);
+    if (idx === -1) return { ok: false, error: 'Unit not found' };
+    const current = list[idx]!;
+    const isAr = get().locale === 'ar';
+    let nextAbbr = current.abbreviation;
+    if (patch.abbreviation !== undefined) {
+      const check = validateUnitAbbreviation(patch.abbreviation, list, id);
+      if (!check.ok) {
+        return { ok: false, error: isAr ? check.messageAr : check.messageEn };
+      }
+      nextAbbr = check.value;
+    }
+    const nextItem: UnitOfMeasure = {
+      ...current,
+      abbreviation: nextAbbr,
+      nameEn: patch.nameEn !== undefined ? patch.nameEn.trim() || nextAbbr : current.nameEn,
+      nameAr:
+        patch.nameAr !== undefined
+          ? patch.nameAr.trim() || (patch.nameEn?.trim() || nextAbbr)
+          : current.nameAr,
+    };
+    const next = [...list];
+    next[idx] = nextItem;
+    persistUnitsOfMeasure(next);
+    set({ unitsOfMeasure: next });
+    return { ok: true };
+  },
+  deleteUnitOfMeasure: (id) => {
+    const list = get().unitsOfMeasure;
+    const isAr = get().locale === 'ar';
+    if (list.length <= 1) {
+      return {
+        ok: false,
+        error: isAr
+          ? 'يجب الاحتفاظ بوحدة قياس واحدة على الأقل.'
+          : 'At least one unit of measure must remain.',
+      };
+    }
+    const next = list.filter((u) => u.id !== id);
+    if (next.length === list.length) return { ok: false, error: 'Unit not found' };
+    persistUnitsOfMeasure(next);
+    set({ unitsOfMeasure: next });
+    return { ok: true };
+  },
+  moveUnitOfMeasure: (id, direction) => {
+    const next = moveUnitItem(get().unitsOfMeasure, id, direction);
+    persistUnitsOfMeasure(next);
+    set({ unitsOfMeasure: next });
+  },
+  ensureUnitsExist: (abbrs) => {
+    const current = get().unitsOfMeasure;
+    const missing = findMissingUnits(abbrs, current);
+    if (missing.length === 0) return [];
+    const added: UnitOfMeasure[] = missing.map((abbr, i) => ({
+      id: `uom-imp-${Date.now()}-${i}`,
+      abbreviation: abbr,
+      nameEn: abbr,
+      nameAr: abbr,
+    }));
+    const next = [...current, ...added];
+    persistUnitsOfMeasure(next);
+    set({ unitsOfMeasure: next });
+    return added;
+  },
+  setUnitsOfMeasure: (list) => {
+    const normalized = normalizeUnitsList(list);
+    persistUnitsOfMeasure(normalized);
+    set({ unitsOfMeasure: normalized });
+  },
+  resetUnitsOfMeasure: () => {
+    const defaults = getDefaultUnitsOfMeasure();
+    persistUnitsOfMeasure(defaults);
+    set({ unitsOfMeasure: defaults });
+  },
   setPasteModalTargetWbsId: (pasteModalTargetWbsId) => set({ pasteModalTargetWbsId }),
   setQuickAssignMode: (quickAssignMode) => set({ quickAssignMode }),
   setRenumberModalOpen: (renumberModalOpen) => set({ renumberModalOpen }),

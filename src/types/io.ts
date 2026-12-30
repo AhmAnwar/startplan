@@ -16,6 +16,7 @@ import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from './code
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from './financialPeriods';
 import type { ActivityStep } from './steps';
 import type { PrintPreset } from './print';
+import type { UnitOfMeasure } from '@/utils/unitsOfMeasure';
 
 export interface ProjectBundle {
   project: Project;
@@ -44,6 +45,7 @@ export interface JsonBackupEnvelope {
   projects: ProjectBundle[];
   printPresets?: PrintPreset[];
   scheduleLayouts?: ScheduleLayout[];
+  unitsOfMeasure?: UnitOfMeasure[];
 }
 
 export interface ImportDiagnostic {

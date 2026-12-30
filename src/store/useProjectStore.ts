@@ -72,6 +72,7 @@ import { buildSeedProjectBundle, SEED_PROJECT_ID } from '@/db/seed';
 import { useHistoryStore } from './useHistoryStore';
 import { useUIStore } from './useUIStore';
 import { serializeJsonBackup } from '@/engine/exporters/jsonBackup';
+import { mergeUnitsIntoList, type UnitOfMeasure } from '@/utils/unitsOfMeasure';
 import type { CycleError, ScheduleComputation } from '@/types/schedule';
 import type { DelayEvent, DependencyType, NodeType, ScheduleLogicMode } from '@/types/domain';
 import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/types/codes';
@@ -181,6 +182,7 @@ interface ProjectState {
     projects: ProjectBundle[],
     printPresets?: PrintPreset[],
     scheduleLayouts?: ScheduleLayout[],
+    unitsOfMeasure?: UnitOfMeasure[],
   ) => Promise<void>;
 
   // Phase 3: WBS, Activity, Dependency mutations
@@ -1909,10 +1911,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       listPrintPresets(),
       listScheduleLayouts(),
     ]);
-    return serializeJsonBackup(bundles, presets, layouts);
+    return serializeJsonBackup(
+      bundles,
+      presets,
+      layouts,
+      useUIStore.getState().unitsOfMeasure,
+    );
   },
 
-  restoreBackupProjects: async (projects, printPresets, scheduleLayouts) => {
+  restoreBackupProjects: async (projects, printPresets, scheduleLayouts, unitsOfMeasure) => {
     await db.transaction(
       'rw',
       [
@@ -1965,6 +1972,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
     if (scheduleLayouts !== undefined) {
       await replaceScheduleLayouts(scheduleLayouts);
+    }
+    if (unitsOfMeasure && unitsOfMeasure.length > 0) {
+      const ui = useUIStore.getState();
+      ui.setUnitsOfMeasure(mergeUnitsIntoList(ui.unitsOfMeasure, unitsOfMeasure));
     }
     const primary = projects[0]!;
     await setSetting(APP_SETTING_KEYS.activeProjectId, primary.project.id);

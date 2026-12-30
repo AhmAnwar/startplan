@@ -113,6 +113,7 @@ export function ImportExportView() {
         validated.envelope.projects,
         validated.envelope.printPresets,
         validated.envelope.scheduleLayouts,
+        validated.envelope.unitsOfMeasure,
       );
       const count = validated.envelope.projects[0]?.activities.length ?? 0;
       setDiagnostics([

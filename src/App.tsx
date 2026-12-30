@@ -16,6 +16,7 @@ import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
 import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
 import { SpreadsheetImportModal } from '@/components/schedule/SpreadsheetImportModal';
 import { ResourceImportModal } from '@/components/resources/ResourceImportModal';
+import { UnitsOfMeasureModal } from '@/components/resources/UnitsOfMeasureModal';
 import { PasteOptionsModal } from '@/components/schedule/PasteOptionsModal';
 import { QuickAssignModal } from '@/components/schedule/QuickAssignModal';
 import { RenumberIdsModal } from '@/components/schedule/RenumberIdsModal';
@@ -42,6 +43,7 @@ export function App() {
     setGlobalChangeOpen,
     setSpreadsheetImportOpen,
     setResourceImportModalOpen,
+    setUnitsOfMeasureModalOpen,
     setPasteModalTargetWbsId,
     setQuickAssignMode,
     setRenumberModalOpen,
@@ -80,6 +82,7 @@ export function App() {
         setGlobalChangeOpen(false);
         setSpreadsheetImportOpen(false);
         setResourceImportModalOpen(false);
+        setUnitsOfMeasureModalOpen(false);
         setPasteModalTargetWbsId(null);
         setQuickAssignMode(null);
         setRenumberModalOpen(false);
@@ -184,7 +187,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setResourceImportModalOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, toggleSidebarCollapsed, setClipboard]);
+  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setResourceImportModalOpen, setUnitsOfMeasureModalOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, toggleSidebarCollapsed, setClipboard]);
 
   if (!initialized || loading) {
     return (
@@ -224,6 +227,7 @@ export function App() {
       <TaskInspectorModal />
       <SpreadsheetImportModal />
       <ResourceImportModal />
+      <UnitsOfMeasureModal />
       <PasteOptionsModal />
       <QuickAssignModal />
       <RenumberIdsModal />

@@ -33,7 +33,14 @@ type SourceTab = 'upload' | 'paste';
 type EntityTab = 'resources' | 'assignments';
 
 export function ResourceImportModal() {
-  const { locale, resourceImportModalOpen, setResourceImportModalOpen, showToast } = useUIStore();
+  const {
+    locale,
+    resourceImportModalOpen,
+    setResourceImportModalOpen,
+    unitsOfMeasure,
+    ensureUnitsExist,
+    showToast,
+  } = useUIStore();
   const {
     project,
     calendars,
@@ -68,6 +75,7 @@ export function ResourceImportModal() {
       activities,
       existingResources: resources,
       existingAssignments: assignments,
+      unitsOfMeasure,
       conflictMode,
       resourcesRows: resSheet?.rows ?? [],
       resourcesMapping: resMapping,
@@ -80,6 +88,7 @@ export function ResourceImportModal() {
     activities,
     resources,
     assignments,
+    unitsOfMeasure,
     conflictMode,
     resSheet,
     asgSheet,
@@ -186,10 +195,20 @@ export function ResourceImportModal() {
     setApplying(true);
     try {
       await applyResourceSpreadsheetImport(plan);
+      const addedUnits =
+        plan.missingUnits.length > 0 ? ensureUnitsExist(plan.missingUnits) : [];
+      const unitSuffixEn =
+        addedUnits.length > 0
+          ? ` (+${addedUnits.length} unit${addedUnits.length > 1 ? 's' : ''}: ${addedUnits.map((u) => u.abbreviation).join(', ')})`
+          : '';
+      const unitSuffixAr =
+        addedUnits.length > 0
+          ? ` (+${addedUnits.length} وحدة: ${addedUnits.map((u) => u.abbreviation).join(', ')})`
+          : '';
       showToast(
         isAr
-          ? `تم استيراد ${plan.counts.newResources} مورد جديد (${plan.counts.updatedResources} محدّث) و${plan.counts.newAssignments} تعيين (${plan.counts.updatedAssignments} محدّث)`
-          : `Imported ${plan.counts.newResources} new / ${plan.counts.updatedResources} updated resources & ${plan.counts.newAssignments} new / ${plan.counts.updatedAssignments} updated assignments`,
+          ? `تم استيراد ${plan.counts.newResources} مورد جديد (${plan.counts.updatedResources} محدّث) و${plan.counts.newAssignments} تعيين (${plan.counts.updatedAssignments} محدّث)${unitSuffixAr}`
+          : `Imported ${plan.counts.newResources} new / ${plan.counts.updatedResources} updated resources & ${plan.counts.newAssignments} new / ${plan.counts.updatedAssignments} updated assignments${unitSuffixEn}`,
         'success',
       );
       setResSheet(null);
@@ -498,6 +517,7 @@ export function ResourceImportModal() {
                           <th className="py-1.5 px-2.5 text-start">{isAr ? 'كود المورد' : 'Resource ID'}</th>
                           <th className="py-1.5 px-2.5 text-start">{isAr ? 'الاسم' : 'Name'}</th>
                           <th className="py-1.5 px-2 text-center">{isAr ? 'النوع' : 'Type'}</th>
+                          <th className="py-1.5 px-2 text-center">{isAr ? 'الوحدة' : 'Unit'}</th>
                           <th className="py-1.5 px-2 text-end">{isAr ? 'السعر' : 'Rate'}</th>
                           <th className="py-1.5 px-2.5 text-start">{isAr ? 'الملاحظات' : 'Diagnostics'}</th>
                         </tr>
@@ -510,6 +530,7 @@ export function ResourceImportModal() {
                             <td dir="ltr" className="py-1.5 px-2.5 font-mono font-bold">{r.code || '—'}</td>
                             <td className="py-1.5 px-2.5 truncate max-w-[180px]">{r.name || '—'}</td>
                             <td className="py-1.5 px-2 text-center capitalize">{r.type}</td>
+                            <td dir="ltr" className="py-1.5 px-2 text-center font-mono">{r.unitLabel || '—'}</td>
                             <td dir="ltr" className="py-1.5 px-2 text-end font-mono tabular-nums">
                               {r.rate.toLocaleString()} {r.currency}
                             </td>

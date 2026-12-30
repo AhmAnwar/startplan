@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Plus, Trash2, Upload, Users, X } from 'lucide-react';
+import { BarChart3, Plus, Ruler, Settings2, Trash2, Upload, Users, X } from 'lucide-react';
 import { computeAssignmentCost, createRateMap, getRateToBase } from '@/engine/currency';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { defaultMaxUnitsPerDay } from '@/engine/resourceLeveling';
@@ -15,7 +15,13 @@ function fmtMoney(val: number, currency: string): string {
 }
 
 export function ResourcesView() {
-  const { locale, showToast, setResourceImportModalOpen } = useUIStore();
+  const {
+    locale,
+    showToast,
+    setResourceImportModalOpen,
+    unitsOfMeasure,
+    setUnitsOfMeasureModalOpen,
+  } = useUIStore();
   const {
     project,
     calendars,
@@ -94,9 +100,34 @@ export function ResourcesView() {
     grandActualBase += cost.actualCostBase;
   }
 
+  const resetAddForm = () => {
+    setRCode('');
+    setRName('');
+    setRNameAr('');
+    setRType('labor');
+    setRRateUnit('day');
+    setRUnitLabel('day');
+    setRRate(100);
+    setRCurrency(project?.baseCurrency ?? 'USD');
+  };
+
+  const handleCancelAddForm = () => {
+    resetAddForm();
+    setShowAddForm(false);
+  };
+
+  const inferRateUnitForLabel = (label: string, type: ResourceType): RateUnit => {
+    const k = label.trim().toLowerCase();
+    if (k === 'hr' || k === 'hour') return 'hour';
+    if (k === 'day') return 'day';
+    if (k === 'ls' || k === 'lump_sum' || type === 'fixed') return 'lump_sum';
+    return 'unit';
+  };
+
   const handleCreateResource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rCode.trim() || !rName.trim()) return;
+    const chosenUnit = rUnitLabel.trim() || unitsOfMeasure[0]?.abbreviation || rRateUnit;
     const newRes: Resource = {
       id: `res-${Date.now()}`,
       projectId: project.id,
@@ -104,15 +135,13 @@ export function ResourcesView() {
       name: rName.trim(),
       nameAr: rNameAr.trim() || rName.trim(),
       type: rType,
-      rateUnit: rRateUnit,
-      unitLabel: rUnitLabel.trim() || rRateUnit,
+      rateUnit: inferRateUnitForLabel(chosenUnit, rType),
+      unitLabel: chosenUnit,
       standardRate: Math.max(0, Number(rRate) || 0),
       currency: rCurrency,
     };
     await upsertResource(newRes);
-    setRCode('');
-    setRName('');
-    setRNameAr('');
+    resetAddForm();
     setShowAddForm(false);
     showToast(isAr ? 'تمت إضافة المورد بنجاح' : 'Resource added', 'success');
   };
@@ -202,6 +231,15 @@ export function ResourcesView() {
           </div>
           <button
             type="button"
+            data-testid="resources-open-uom-btn"
+            onClick={() => setUnitsOfMeasureModalOpen(true)}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-app-border-strong bg-app-surface hover:border-brand hover:text-brand text-text-primary text-xs font-semibold cursor-pointer transition-colors"
+          >
+            <Ruler className="h-3.5 w-3.5" />
+            <span>{isAr ? 'وحدات القياس' : 'Units of Measure'}</span>
+          </button>
+          <button
+            type="button"
             data-testid="resources-open-import-btn"
             onClick={() => setResourceImportModalOpen(true)}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-600/40 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer transition-colors"
@@ -211,6 +249,7 @@ export function ResourcesView() {
           </button>
           <button
             type="button"
+            data-testid="resources-add-btn"
             onClick={() => setShowAddForm((v) => !v)}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
           >
@@ -230,48 +269,149 @@ export function ResourcesView() {
       {/* Add Resource Form */}
       {showAddForm && (
         <form
+          data-testid="add-resource-form"
           onSubmit={handleCreateResource}
-          className="rounded-xl border border-brand/30 bg-app-surface p-4 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs items-end"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              handleCancelAddForm();
+            }
+          }}
+          className="rounded-xl border border-brand/30 bg-app-surface p-3.5 space-y-2.5 text-xs"
         >
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'الرمز' : 'Code'}</span>
-            <input required value={rCode} onChange={(e) => setRCode(e.target.value)} placeholder="M-CEM" className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono" />
-          </label>
-          <label className="space-y-1 col-span-1 md:col-span-2">
-            <span className="font-semibold text-text-secondary">{isAr ? 'الاسم (EN)' : 'Name (EN)'}</span>
-            <input required value={rName} onChange={(e) => setRName(e.target.value)} placeholder="Portland Cement" className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt" />
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'الاسم (AR)' : 'Name (AR)'}</span>
-            <input value={rNameAr} onChange={(e) => setRNameAr(e.target.value)} placeholder="أسمنت بورتلاندي" className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt" />
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'النوع' : 'Type'}</span>
-            <select value={rType} onChange={(e) => setRType(e.target.value as ResourceType)} className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt">
-              <option value="labor">{typeLabel.labor}</option>
-              <option value="equipment">{typeLabel.equipment}</option>
-              <option value="material">{typeLabel.material}</option>
-              <option value="fixed">{typeLabel.fixed}</option>
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'الوحدة' : 'Unit'}</span>
-            <input value={rUnitLabel} onChange={(e) => { setRUnitLabel(e.target.value); setRRateUnit(e.target.value === 'hr' ? 'hour' : e.target.value === 'day' ? 'day' : 'unit'); }} placeholder="m³ / ton / bag" className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt" />
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-text-secondary">{isAr ? 'السعر / العملة' : 'Rate & FX'}</span>
-            <div className="flex gap-1">
-              <input type="number" min={0} step="any" value={rRate} onChange={(e) => setRRate(Number(e.target.value))} className="w-20 h-8 px-1.5 rounded border border-app-border-strong bg-app-surface-alt font-mono" />
-              <select value={rCurrency} onChange={(e) => setRCurrency(e.target.value)} className="h-8 px-1 rounded border border-app-border-strong bg-app-surface-alt font-mono">
-                {exchangeRates.map((fx) => (
-                  <option key={fx.currencyCode} value={fx.currencyCode}>{fx.currencyCode}</option>
-                ))}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-2.5 items-end">
+            <label className="space-y-1 lg:col-span-2">
+              <span className="font-semibold text-text-secondary">{isAr ? 'الرمز' : 'Code'}</span>
+              <input
+                required
+                data-testid="add-res-code-input"
+                value={rCode}
+                onChange={(e) => setRCode(e.target.value)}
+                placeholder="M-CEM"
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono"
+              />
+            </label>
+            <label className="space-y-1 lg:col-span-3">
+              <span className="font-semibold text-text-secondary">{isAr ? 'الاسم (EN)' : 'Name (EN)'}</span>
+              <input
+                required
+                data-testid="add-res-name-input"
+                value={rName}
+                onChange={(e) => setRName(e.target.value)}
+                placeholder="Portland Cement"
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+              />
+            </label>
+            <label className="space-y-1 lg:col-span-2">
+              <span className="font-semibold text-text-secondary">{isAr ? 'الاسم (AR)' : 'Name (AR)'}</span>
+              <input
+                value={rNameAr}
+                onChange={(e) => setRNameAr(e.target.value)}
+                placeholder="أسمنت بورتلاندي"
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+              />
+            </label>
+            <label className="space-y-1 lg:col-span-2">
+              <span className="font-semibold text-text-secondary">{isAr ? 'النوع' : 'Type'}</span>
+              <select
+                value={rType}
+                onChange={(e) => setRType(e.target.value as ResourceType)}
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+              >
+                <option value="labor">{typeLabel.labor}</option>
+                <option value="equipment">{typeLabel.equipment}</option>
+                <option value="material">{typeLabel.material}</option>
+                <option value="fixed">{typeLabel.fixed}</option>
               </select>
+            </label>
+            <div className="space-y-1 col-span-2 sm:col-span-2 lg:col-span-3">
+              <label htmlFor="add-res-unit-select" className="block font-semibold text-text-secondary">
+                {isAr ? 'الوحدة' : 'Unit'}
+              </label>
+              <div className="flex items-center gap-1">
+                <select
+                  id="add-res-unit-select"
+                  data-testid="add-res-unit-select"
+                  value={rUnitLabel}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRUnitLabel(val);
+                    setRRateUnit(inferRateUnitForLabel(val, rType));
+                  }}
+                  className="flex-1 min-w-0 h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+                >
+                  {!unitsOfMeasure.some(
+                    (u) => u.abbreviation.toLowerCase() === rUnitLabel.toLowerCase(),
+                  ) && rUnitLabel ? (
+                    <option value={rUnitLabel}>{rUnitLabel}</option>
+                  ) : null}
+                  {unitsOfMeasure.map((u) => (
+                    <option key={u.id} value={u.abbreviation}>
+                      {u.abbreviation} — {isAr ? u.nameAr : u.nameEn}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="add-res-manage-uom-btn"
+                  onClick={() => setUnitsOfMeasureModalOpen(true)}
+                  title={isAr ? 'إدارة وحدات القياس' : 'Manage Units of Measure'}
+                  aria-label={isAr ? 'إدارة وحدات القياس' : 'Manage Units of Measure'}
+                  className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded border border-app-border-strong bg-app-surface-alt hover:border-brand hover:text-brand text-text-secondary cursor-pointer transition-colors"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-          </label>
-          <button type="submit" className="h-8 px-3 rounded bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer">
-            {isAr ? 'حفظ' : 'Save'}
-          </button>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-2.5 pt-2 border-t border-app-border/60">
+            <label className="space-y-1">
+              <span className="font-semibold text-text-secondary">
+                {isAr ? 'السعر / العملة' : 'Rate & Currency'}
+              </span>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={rRate}
+                  onChange={(e) => setRRate(Number(e.target.value))}
+                  className="w-28 h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono"
+                />
+                <select
+                  value={rCurrency}
+                  onChange={(e) => setRCurrency(e.target.value)}
+                  className="h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt font-mono"
+                >
+                  {exchangeRates.map((fx) => (
+                    <option key={fx.currencyCode} value={fx.currencyCode}>
+                      {fx.currencyCode}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </label>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="add-res-cancel-btn"
+                onClick={handleCancelAddForm}
+                className="h-8 px-3.5 rounded-md border border-app-border-strong bg-app-surface-alt hover:bg-app-border/50 text-text-secondary font-medium whitespace-nowrap cursor-pointer transition-colors"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                data-testid="add-res-save-btn"
+                className="h-8 px-4 rounded-md bg-brand hover:bg-brand-hover text-white font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                {isAr ? 'حفظ' : 'Save'}
+              </button>
+            </div>
+          </div>
         </form>
       )}
 

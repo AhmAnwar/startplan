@@ -6,6 +6,7 @@
 import type { JsonBackupEnvelope, ProjectBundle } from '@/types/io';
 import type { ScheduleLayout } from '@/types/codes';
 import type { PrintPreset } from '@/types/print';
+import type { UnitOfMeasure } from '@/utils/unitsOfMeasure';
 
 export const BACKUP_APP_ID = 'StartPlan' as const;
 export const BACKUP_SCHEMA_VERSION = 6 as const;
@@ -14,6 +15,7 @@ export function serializeJsonBackup(
   projects: ProjectBundle[],
   printPresets: PrintPreset[] = [],
   scheduleLayouts: ScheduleLayout[] = [],
+  unitsOfMeasure?: UnitOfMeasure[],
 ): string {
   const envelope: JsonBackupEnvelope = {
     app: BACKUP_APP_ID,
@@ -30,6 +32,7 @@ export function serializeJsonBackup(
     })),
     printPresets,
     scheduleLayouts,
+    ...(unitsOfMeasure && unitsOfMeasure.length > 0 ? { unitsOfMeasure } : {}),
   };
   return JSON.stringify(envelope, null, 2);
 }
@@ -95,6 +98,9 @@ export function parseAndValidateJsonBackup(rawText: string): BackupParseResult {
   }
   if (parsed['scheduleLayouts'] === undefined) {
     parsed['scheduleLayouts'] = [];
+  }
+  if (parsed['unitsOfMeasure'] !== undefined && !isArray(parsed['unitsOfMeasure'])) {
+    return { ok: false, error: 'Invalid "unitsOfMeasure" field (expected an array).' };
   }
 
   const projects = parsed['projects'];
