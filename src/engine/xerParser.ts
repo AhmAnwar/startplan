@@ -30,6 +30,13 @@ import {
   normalizeConstraintType,
   toXerConstraintCode,
 } from '@/utils/constraints';
+import {
+  getActivityDurationType,
+  getActivityP6Type,
+  isMilestoneType,
+  normalizeActivityType,
+  normalizeDurationType,
+} from '@/utils/activityTypes';
 import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ActivityStep } from '@/types/steps';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
@@ -404,9 +411,10 @@ export function parseXer(content: string): ImportResult {
     const calHours = calHoursMap.get(origCalId) ?? defaultHoursPerDay;
     taskHoursMap.set(origId, calHours);
 
-    const taskType = tr['task_type'] ?? 'TT_Task';
-    const isMilestone = taskType === 'TT_Mile' || taskType === 'TT_FinMile';
-    const isLoe = taskType === 'TT_LOE';
+    const p6Type = normalizeActivityType(tr['task_type']);
+    const p6DurationType = normalizeDurationType(tr['duration_type']);
+    const isMilestone = isMilestoneType(p6Type);
+    const isLoe = p6Type === 'TT_LOE' || p6Type === 'TT_WBS';
     const targetHrs = toNum(tr['target_drtn_hr_cnt'], 0);
     const remainHrs = toNum(tr['remain_drtn_hr_cnt'], targetHrs);
     const durationDays = isMilestone ? 0 : Math.max(0, Math.round(targetHrs / calHours));
@@ -448,7 +456,9 @@ export function parseXer(content: string): ImportResult {
       name: tr['task_name']?.trim() || tr['task_code']?.trim() || `Task ${idx + 1}`,
       nameAr: tr['task_name']?.trim() || tr['task_code']?.trim() || `نشاط ${idx + 1}`,
       nodeType: isMilestone ? 'milestone' : isLoe ? 'loe' : 'task',
-      milestoneType: isMilestone ? (taskType === 'TT_Mile' ? 'start' : 'finish') : undefined,
+      p6ActivityType: p6Type,
+      durationType: p6DurationType,
+      milestoneType: isMilestone ? (p6Type === 'TT_Mile' ? 'start' : 'finish') : undefined,
       durationDays,
       calendarId: origCalId ? (calIdMap.get(origCalId) ?? null) : null,
       durationPercentComplete: durationPct,
@@ -817,17 +827,12 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
   activities.forEach((a, i) => actIdToNum.set(a.id, String(1000 + i)));
   const taskRows: string[][] = activities.map((a) => {
     const hrs = (a.calendarId ? calHoursById.get(a.calendarId) : undefined) ?? defHours;
-    const taskType =
-      a.nodeType === 'milestone'
-        ? a.milestoneType === 'start'
-          ? 'TT_Mile'
-          : 'TT_FinMile'
-        : a.nodeType === 'loe'
-          ? 'TT_LOE'
-          : 'TT_Task';
-    const targetHrs = a.nodeType === 'milestone' ? 0 : a.durationDays * hrs;
+    const taskType = getActivityP6Type(a);
+    const durationType = getActivityDurationType(a);
+    const isMile = isMilestoneType(taskType);
+    const targetHrs = isMile ? 0 : a.durationDays * hrs;
     const remainHrs =
-      a.nodeType === 'milestone'
+      isMile
         ? 0
         : targetHrs * (1 - Math.min(100, Math.max(0, a.durationPercentComplete)) / 100);
     const sched = schedule?.activities[a.id];
@@ -845,6 +850,7 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       a.calendarId ? (calIdToNum.get(a.calendarId) ?? defCalNum) : defCalNum,
       String(a.physicalPercentComplete),
       taskType,
+      durationType,
       status,
       a.activityCode,
       a.name,
@@ -873,6 +879,7 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       'clndr_id',
       'phys_complete_pct',
       'task_type',
+      'duration_type',
       'status_code',
       'task_code',
       'task_name',

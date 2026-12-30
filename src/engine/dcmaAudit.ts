@@ -24,6 +24,7 @@ import {
   getConstraintShortLabel,
   isHardConstraint,
 } from '@/utils/constraints';
+import { isSummaryOrEffortActivity } from '@/utils/activityTypes';
 
 export const DEFAULT_DCMA_THRESHOLDS: DcmaThresholds = {
   logicMaxPct: 5,
@@ -136,8 +137,10 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   const activeBaselineName = activeBlObj?.name ?? (baselineActive ? 'Active Baseline' : 'None');
   const activeBaselineNameAr = activeBlObj?.nameAr ?? (baselineActive ? 'خط الأساس النشط' : 'لا يوجد');
 
-  const incomplete = activities.filter((a) => !a.actualFinish && a.nodeType !== 'loe');
-  const incompleteTasks = incomplete.filter((a) => a.nodeType !== 'milestone' && a.nodeType !== 'loe');
+  const incomplete = activities.filter((a) => !a.actualFinish && !isSummaryOrEffortActivity(a));
+  const incompleteTasks = incomplete.filter(
+    (a) => a.nodeType !== 'milestone' && !isSummaryOrEffortActivity(a),
+  );
 
   // Identify project start/finish boundary nodes to avoid false positive Missing Logic on NTP / Handover
   const startBoundaryIds = new Set<string>();

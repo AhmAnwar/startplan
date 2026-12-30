@@ -39,6 +39,11 @@ import {
   getActivityConstraintPair,
   isMandatoryConstraint,
 } from '@/utils/constraints';
+import {
+  getActivityP6Type,
+  isMilestoneType,
+  isSummaryOrEffortActivity,
+} from '@/utils/activityTypes';
 
 export interface ComputeScheduleInput {
   project: Project;
@@ -244,15 +249,22 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   }
 
   const actMap = new Map<string, Activity>(activities.map((a) => [a.id, a]));
-  const loeActivities = activities.filter((a) => a.nodeType === 'loe');
-  const loeIdSet = new Set(loeActivities.map((a) => a.id));
-  const coreActivities = activities.filter((a) => a.nodeType !== 'loe');
+  const loeActivities = activities.filter(
+    (a) => getActivityP6Type(a) === 'TT_LOE',
+  );
+  const wbsSummaryActivities = activities.filter(
+    (a) => getActivityP6Type(a) === 'TT_WBS',
+  );
+  const summaryOrLoeIdSet = new Set(
+    activities.filter((a) => isSummaryOrEffortActivity(a)).map((a) => a.id),
+  );
+  const coreActivities = activities.filter((a) => !summaryOrLoeIdSet.has(a.id));
   const coreDeps = dependencies.filter(
     (d) =>
       actMap.has(d.predecessorId) &&
       actMap.has(d.successorId) &&
-      !loeIdSet.has(d.predecessorId) &&
-      !loeIdSet.has(d.successorId),
+      !summaryOrLoeIdSet.has(d.predecessorId) &&
+      !summaryOrLoeIdSet.has(d.successorId),
   );
 
   // 1. Cycle detection on core (non-LOE) network so LOE links never cause false cycles
@@ -294,8 +306,33 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     }
   }
 
-  const getActCal = (act: Activity): CalendarEngine =>
-    (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projectCal;
+  // Pre-index resources & assignments so TT_Rsrc can resolve primary resource calendar
+  const resourceMap = new Map<string, Resource>(resources.map((r) => [r.id, r]));
+  const assignmentsByAct = new Map<string, ResourceAssignment[]>();
+  for (const asg of assignments) {
+    const list = assignmentsByAct.get(asg.activityId);
+    if (list) list.push(asg);
+    else assignmentsByAct.set(asg.activityId, [asg]);
+  }
+
+  /**
+   * Resolve effective WorkCalendar for an activity:
+   * - For TT_Rsrc (Resource Dependent): primary assigned resource's calendar (if set & exists)
+   *   → activity.calendarId → project default calendar.
+   * - For all other types: activity.calendarId → project default calendar.
+   */
+  const getActCal = (act: Activity): CalendarEngine => {
+    if (getActivityP6Type(act) === 'TT_Rsrc') {
+      const actAsgs = assignmentsByAct.get(act.id);
+      if (actAsgs && actAsgs.length > 0) {
+        const primaryRes = resourceMap.get(actAsgs[0]!.resourceId);
+        if (primaryRes?.calendarId && calMap.has(primaryRes.calendarId)) {
+          return calMap.get(primaryRes.calendarId)!;
+        }
+      }
+    }
+    return (act.calendarId ? calMap.get(act.calendarId) : undefined) ?? projectCal;
+  };
 
   // 2. Forward Pass (half-open epoch intervals [es, ef))
   // Supports all 3 P6 Schedule Logic Modes: retained_logic, progress_override, actual_dates
@@ -306,7 +343,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   const waitingOnPredMap = new Map<string, boolean>();
 
   const computeRemainingDur = (act: Activity, origDur: number): number => {
-    if (act.nodeType === 'milestone') return 0;
+    if (isMilestoneType(getActivityP6Type(act))) return 0;
     if (act.actualFinish) return 0;
     if (act.remainingDurationDays !== undefined) {
       return Math.max(0, Math.round(act.remainingDurationDays));
@@ -317,7 +354,7 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   for (const id of topoOrder) {
     const v = actMap.get(id)!;
     const vCal = getActCal(v);
-    const dur = v.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(v.durationDays));
+    const dur = isMilestoneType(getActivityP6Type(v)) ? 0 : Math.max(0, Math.round(v.durationDays));
     const isCompleted = Boolean(v.actualFinish);
     const isInProgress = Boolean(v.actualStart) && !isCompleted;
 
@@ -581,13 +618,6 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
 
   // 4. Cost normalization setup
   const rateMap = createRateMap(project.baseCurrency, exchangeRates);
-  const resourceMap = new Map<string, Resource>(resources.map((r) => [r.id, r]));
-  const assignmentsByAct = new Map<string, ResourceAssignment[]>();
-  for (const asg of assignments) {
-    const list = assignmentsByAct.get(asg.activityId);
-    if (list) list.push(asg);
-    else assignmentsByAct.set(asg.activityId, [asg]);
-  }
 
   let projectStartEpochCore = Infinity;
   for (const es of esMap.values()) {
@@ -603,7 +633,8 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
 
   for (const act of coreActivities) {
     const uCal = getActCal(act);
-    const dur = act.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(act.durationDays));
+    const actP6Type = getActivityP6Type(act);
+    const dur = isMilestoneType(actP6Type) ? 0 : Math.max(0, Math.round(act.durationDays));
     const es = esMap.get(act.id)!;
     const ef = efMap.get(act.id)!;
     const ls = lsMap.get(act.id)!;
@@ -688,7 +719,12 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       rateMap,
     );
 
-    const mType = act.milestoneType ?? 'finish';
+    const mType =
+      actP6Type === 'TT_Mile'
+        ? 'start'
+        : actP6Type === 'TT_FinMile'
+          ? 'finish'
+          : (act.milestoneType ?? 'finish');
     const earlyStartDisplay =
       dur > 0 ? uCal.snapForward(es) : uCal.toDisplayFinishEpoch(es, ef, 0, mType);
     const earlyFinishDisplay = uCal.toDisplayFinishEpoch(es, ef, dur, mType);
@@ -721,10 +757,10 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   for (const act of loeActivities) {
     const uCal = getActCal(act);
     const loePreds = dependencies.filter(
-      (d) => d.successorId === act.id && !loeIdSet.has(d.predecessorId) && esMap.has(d.predecessorId),
+      (d) => d.successorId === act.id && !summaryOrLoeIdSet.has(d.predecessorId) && esMap.has(d.predecessorId),
     );
     const loeSuccs = dependencies.filter(
-      (d) => d.predecessorId === act.id && !loeIdSet.has(d.successorId) && esMap.has(d.successorId),
+      (d) => d.predecessorId === act.id && !summaryOrLoeIdSet.has(d.successorId) && esMap.has(d.successorId),
     );
 
     // Start anchor: earliest SS/FS predecessor anchor (falling back to project start)
@@ -819,6 +855,62 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         isDriving: false,
       };
     }
+  }
+
+  // 5c. Compute Primavera P6 TT_WBS (WBS Summary) spans from sibling activities in the same WBS.
+  // WBS Summary activities never drive other tasks or become critical path bottlenecks.
+  for (const act of wbsSummaryActivities) {
+    const uCal = getActCal(act);
+    let minES = Infinity;
+    let maxEF = -Infinity;
+    for (const peer of activities) {
+      if (peer.id === act.id || peer.wbsId !== act.wbsId) continue;
+      if (getActivityP6Type(peer) === 'TT_WBS') continue;
+      const ps = scheduledActivities[peer.id];
+      if (!ps) continue;
+      if (ps.esEpoch < minES) minES = ps.esEpoch;
+      if (ps.efEpoch > maxEF) maxEF = ps.efEpoch;
+    }
+    const wbsES = Number.isFinite(minES) ? minES : projectStartEpochCore;
+    let wbsEF = Number.isFinite(maxEF) ? maxEF : projectFinishEpoch;
+    if (wbsEF <= wbsES) {
+      wbsEF = uCal.addWorkingDays(wbsES, Math.max(1, Math.round(act.durationDays || 1)));
+    }
+    const derivedDur = Math.max(1, uCal.workingDaysDelta(wbsES, wbsEF));
+    esMap.set(act.id, wbsES);
+    efMap.set(act.id, wbsEF);
+    lsMap.set(act.id, wbsES);
+    lfMap.set(act.id, wbsEF);
+
+    const costs = computeActivityCostSummary(
+      act,
+      assignmentsByAct.get(act.id) ?? [],
+      resourceMap,
+      project.baseCurrency,
+      rateMap,
+    );
+
+    const earlyStartDisplay = uCal.snapForward(wbsES);
+    const earlyFinishDisplay = uCal.toDisplayFinishEpoch(wbsES, wbsEF, derivedDur, 'finish');
+
+    scheduledActivities[act.id] = {
+      activityId: act.id,
+      esEpoch: wbsES,
+      efEpoch: wbsEF,
+      lsEpoch: wbsES,
+      lfEpoch: wbsEF,
+      earlyStart: formatISODate(earlyStartDisplay),
+      earlyFinish: formatISODate(earlyFinishDisplay),
+      lateStart: formatISODate(earlyStartDisplay),
+      lateFinish: formatISODate(earlyFinishDisplay),
+      totalFloat: 0,
+      freeFloat: 0,
+      isCritical: false,
+      derivedDurationDays: derivedDur,
+      plannedCostBase: costs.plannedCostBase,
+      actualCostBase: costs.actualCostBase,
+      remainingCostBase: costs.remainingCostBase,
+    };
   }
 
   // 6. WBS Bottom-Up Rollups (handles arbitrary multi-level WBS nesting)

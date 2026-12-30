@@ -144,6 +144,10 @@ export interface Activity {
   name: string;
   nameAr: string;
   nodeType: NodeType;
+  /** Canonical Primavera P6 Activity Type (`TT_Task`, `TT_Rsrc`, `TT_Mile`, `TT_FinMile`, `TT_LOE`, `TT_WBS`) */
+  p6ActivityType?: 'TT_Task' | 'TT_Rsrc' | 'TT_Mile' | 'TT_FinMile' | 'TT_LOE' | 'TT_WBS';
+  /** Canonical Primavera P6 Duration Type (`DT_FixedDrtn`, `DT_FixedDUR2`, `DT_FixedQty`, `DT_FixedRate`) */
+  durationType?: 'DT_FixedDUR2' | 'DT_FixedDrtn' | 'DT_FixedQty' | 'DT_FixedRate';
   milestoneType?: MilestoneType;
   /** Working days (integer >= 0; 0 for milestones) */
   durationDays: number;

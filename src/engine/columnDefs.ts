@@ -22,12 +22,21 @@ import {
   isHardConstraint,
   normalizeConstraintType,
 } from '@/utils/constraints';
+import {
+  getActivityDurationType,
+  getActivityP6Type,
+  getActivityTypeShortLabel,
+  getDurationTypeShortLabel,
+  isSummaryOrEffortActivity,
+} from '@/utils/activityTypes';
 
 export type WbsColumnId =
   // Identity & WBS
   | 'activityCode'
   | 'name'
   | 'wbsCode'
+  | 'activityType'
+  | 'durationType'
   | 'calendar'
   // Durations
   | 'duration'
@@ -134,6 +143,8 @@ export const WBS_COLUMN_DEFS: readonly WbsColumnDef[] = [
   { id: 'activityCode', group: 'identity', labelEn: 'Activity ID', labelAr: 'رمز النشاط', shortLabelEn: 'ID', shortLabelAr: 'الرمز', defaultWidth: 128, minWidth: 68, align: 'left', mono: true },
   { id: 'name', group: 'identity', labelEn: 'WBS / Activity Name', labelAr: 'هيكل تجزئة العمل / النشاط', shortLabelEn: 'WBS / Activity Name', shortLabelAr: 'النشاط / المرحلة', defaultWidth: 230, minWidth: 140, align: 'left', locked: true, editable: 'name' },
   { id: 'wbsCode', group: 'identity', labelEn: 'WBS Code', labelAr: 'رمز WBS', shortLabelEn: 'WBS', shortLabelAr: 'WBS', defaultWidth: 72, minWidth: 52, align: 'center', mono: true },
+  { id: 'activityType', group: 'identity', labelEn: 'Activity Type', labelAr: 'نوع النشاط', shortLabelEn: 'Type', shortLabelAr: 'النوع', defaultWidth: 94, minWidth: 64, align: 'center' },
+  { id: 'durationType', group: 'identity', labelEn: 'Duration Type', labelAr: 'نوع المدة', shortLabelEn: 'Dur Type', shortLabelAr: 'نوع المدة', defaultWidth: 112, minWidth: 72, align: 'center' },
   { id: 'calendar', group: 'identity', labelEn: 'Calendar', labelAr: 'التقويم', shortLabelEn: 'Cal', shortLabelAr: 'التقويم', defaultWidth: 112, minWidth: 72, align: 'left' },
 
   // Durations (4)
@@ -589,17 +600,25 @@ export function formatActivityCell(
       return { text: isAr ? act.nameAr : act.name, tone: 'neutral' };
     case 'wbsCode':
       return { text: ctx.wbsById.get(act.wbsId)?.code ?? '—', tone: 'muted' };
+    case 'activityType': {
+      const p6Type = getActivityP6Type(act);
+      return { text: getActivityTypeShortLabel(p6Type, ctx.locale), tone: 'muted' };
+    }
+    case 'durationType': {
+      const dType = getActivityDurationType(act);
+      return { text: getDurationTypeShortLabel(dType, ctx.locale), tone: 'muted' };
+    }
     case 'calendar': {
       const calId = act.calendarId ?? ctx.defaultCalendarId;
       const cal = ctx.calendarsById.get(calId);
       return { text: cal ? (isAr ? cal.nameAr : cal.name) : '—', tone: 'muted' };
     }
     case 'duration': {
-      const displayDur =
-        act.nodeType === 'loe'
-          ? (scheduled?.derivedDurationDays ?? act.durationDays)
-          : act.durationDays;
-      return { text: fmtDays(displayDur, ctx.locale), tone: act.nodeType === 'loe' ? 'muted' : 'neutral', numericValue: displayDur };
+      const isDerived = isSummaryOrEffortActivity(act);
+      const displayDur = isDerived
+        ? (scheduled?.derivedDurationDays ?? act.durationDays)
+        : act.durationDays;
+      return { text: fmtDays(displayDur, ctx.locale), tone: isDerived ? 'muted' : 'neutral', numericValue: displayDur };
     }
     case 'actualDuration': {
       const { actualDuration } = computeActivityActualAndRemaining(act);
@@ -789,6 +808,8 @@ function formatSummaryRollupCell(
       return { text: codeText, tone: 'neutral' };
     case 'name':
       return { text: nameText, tone: 'neutral' };
+    case 'activityType':
+    case 'durationType':
     case 'calendar':
     case 'priority':
     case 'predecessors':

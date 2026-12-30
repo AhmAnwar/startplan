@@ -36,7 +36,17 @@ import { formatDateWithTime } from '@/engine/dateFormat';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { getDictionary } from '@/i18n';
-import type { ConstraintType, DependencyType, NodeType, ResourceCurveId } from '@/types/domain';
+import type { ConstraintType, DependencyType, ResourceCurveId } from '@/types/domain';
+import {
+  P6_ACTIVITY_TYPES,
+  P6_DURATION_TYPES,
+  activityTypeToPatch,
+  getActivityDurationType,
+  getActivityP6Type,
+  isSummaryOrEffortActivity,
+  type P6ActivityType,
+  type P6DurationType,
+} from '@/utils/activityTypes';
 import {
   P6_CONSTRAINT_OPTIONS,
   constraintRequiresDate,
@@ -1081,20 +1091,43 @@ export function TaskInspectorModal() {
               </span>
               <select
                 data-testid="inspector-node-type"
-                value={activity.nodeType}
+                value={getActivityP6Type(activity)}
                 onChange={(e) => {
-                  const nextType = e.target.value as NodeType;
-                  void updateActivity(activity.id, {
-                    nodeType: nextType,
-                    durationDays: nextType === 'milestone' ? 0 : Math.max(1, activity.durationDays || 5),
-                    milestoneType: nextType === 'milestone' ? (activity.milestoneType ?? 'finish') : undefined,
-                  });
+                  const nextP6Type = e.target.value as P6ActivityType;
+                  void updateActivity(
+                    activity.id,
+                    activityTypeToPatch(nextP6Type, activity.durationDays),
+                  );
                 }}
                 className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
               >
-                <option value="task">{isAr ? 'نشاط عادي (Task)' : 'Task Dependent'}</option>
-                <option value="milestone">{isAr ? 'معلم رئيسي (Milestone)' : 'Milestone'}</option>
-                <option value="loe">{isAr ? 'نشاط جهدي (LOE — Level of Effort)' : 'Level of Effort (LOE)'}</option>
+                {P6_ACTIVITY_TYPES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {isAr ? opt.labelAr : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-semibold text-text-secondary">
+                {isAr ? 'نوع المدة (Duration Type)' : 'Duration Type'}
+              </span>
+              <select
+                data-testid="inspector-duration-type"
+                value={getActivityDurationType(activity)}
+                onChange={(e) =>
+                  void updateActivity(activity.id, {
+                    durationType: e.target.value as P6DurationType,
+                  })
+                }
+                className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
+              >
+                {P6_DURATION_TYPES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {isAr ? opt.labelAr : opt.labelEn}
+                  </option>
+                ))}
               </select>
             </label>
 
@@ -1105,10 +1138,10 @@ export function TaskInspectorModal() {
               <DraftNumberInput
                 testId="inspector-duration-input"
                 min={0}
-                disabled={activity.nodeType === 'loe'}
-                title={activity.nodeType === 'loe' ? t.steps.loeDerivedDurHint : undefined}
+                disabled={isSummaryOrEffortActivity(activity)}
+                title={isSummaryOrEffortActivity(activity) ? t.steps.loeDerivedDurHint : undefined}
                 value={
-                  activity.nodeType === 'loe'
+                  isSummaryOrEffortActivity(activity)
                     ? (scheduled?.derivedDurationDays ?? activity.durationDays)
                     : activity.durationDays
                 }
@@ -1116,6 +1149,7 @@ export function TaskInspectorModal() {
                   updateActivity(activity.id, {
                     durationDays: dur,
                     nodeType: dur === 0 ? 'milestone' : 'task',
+                    p6ActivityType: dur === 0 ? 'TT_FinMile' : getActivityP6Type(activity) === 'TT_Rsrc' ? 'TT_Rsrc' : 'TT_Task',
                   })
                 }
                 className="w-full h-8 px-2.5 rounded border border-app-border-strong bg-app-surface-alt font-mono disabled:opacity-60"
@@ -1123,25 +1157,62 @@ export function TaskInspectorModal() {
             </label>
 
             <label className="space-y-1">
-              <span className="font-semibold text-text-secondary">
-                {isAr ? 'تقويم النشاط' : 'Activity Calendar'}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text-secondary">
+                  {isAr ? 'تقويم النشاط' : 'Activity Calendar'}
+                </span>
+                {activity.calendarId && activity.calendarId !== project?.defaultCalendarId && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold">
+                    {isAr ? 'مخصص' : 'Override'}
+                  </span>
+                )}
+              </div>
               <select
+                data-testid="inspector-calendar-select"
                 value={activity.calendarId ?? ''}
                 onChange={(e) =>
                   void updateActivity(activity.id, { calendarId: e.target.value || null })
                 }
                 className="w-full h-8 px-2 rounded border border-app-border-strong bg-app-surface-alt"
               >
-                <option value="">
-                  {isAr ? '— تقويم المشروع الافتراضي —' : '— Inherit Project Default —'}
-                </option>
-                {calendars.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {isAr ? c.nameAr : c.name}
-                  </option>
-                ))}
+                {(() => {
+                  const defCal = calendars.find((c) => c.id === project?.defaultCalendarId) ?? calendars[0];
+                  const defName = defCal ? (isAr ? defCal.nameAr : defCal.name) : '';
+                  return (
+                    <option value="">
+                      {isAr
+                        ? `استخدام تقويم المشروع (${defName})`
+                        : `Use Project Calendar (${defName})`}
+                    </option>
+                  );
+                })()}
+                {calendars.map((c) => {
+                  const workCount = c.workingDays.filter(Boolean).length;
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {isAr
+                        ? `${c.nameAr} (${workCount} ي/أسبوع)`
+                        : `${c.name} (${workCount}d/wk)`}
+                    </option>
+                  );
+                })}
               </select>
+              {(() => {
+                if (getActivityP6Type(activity) !== 'TT_Rsrc') return null;
+                const firstAsg = assignments.find((a) => a.activityId === activity.id);
+                const primaryRes = firstAsg ? resources.find((r) => r.id === firstAsg.resourceId) : undefined;
+                const resCal = primaryRes?.calendarId
+                  ? calendars.find((c) => c.id === primaryRes.calendarId)
+                  : undefined;
+                if (!resCal) return null;
+                return (
+                  <p className="text-[10px] text-sky-600 dark:text-sky-300 mt-0.5">
+                    {isAr
+                      ? `يُدار النشاط بتقويم المورد الأساسي (${primaryRes?.nameAr ?? primaryRes?.name}): ${resCal.nameAr}`
+                      : `Driven by primary resource calendar (${primaryRes?.name}): ${resCal.name}`}
+                  </p>
+                );
+              })()}
             </label>
 
             <label className="space-y-1">
