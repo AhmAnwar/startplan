@@ -61,7 +61,7 @@ function injectFragnets(
       fixedCost: 0,
       fixedCostCurrency: baseBundle.project.baseCurrency,
       actualFixedCost: 0,
-      constraintType: 'SNET',
+      constraintType: 'CS_MSOA',
       constraintDate: ev.startDate,
       sortOrder: 9999,
     });

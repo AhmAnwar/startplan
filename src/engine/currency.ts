@@ -133,5 +133,14 @@ export function computeActivityCostSummary(
     remainingCostBase += cost.remainingCostBase;
   }
 
+  // Include non-labor activity Expenses (v4.0) so CPM rollups, EVM, and Cash Flow stay consistent
+  if (activity.expenses && activity.expenses.length > 0) {
+    for (const exp of activity.expenses) {
+      plannedCostBase += Math.max(0, finiteOrZero(exp.budgetedCost));
+      actualCostBase += Math.max(0, finiteOrZero(exp.actualCost));
+      remainingCostBase += Math.max(0, finiteOrZero(exp.remainingCost));
+    }
+  }
+
   return { plannedCostBase, actualCostBase, remainingCostBase };
 }
