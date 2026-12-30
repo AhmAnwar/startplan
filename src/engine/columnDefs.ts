@@ -631,12 +631,16 @@ export interface ColumnFormatContext {
   predsBySucc: Map<string, string[]>;
   succsByPred: Map<string, string[]>;
   resourcesById: Map<string, Resource>;
+  resourcesArray: Resource[];
   assignmentsByActivityId: Map<string, ResourceAssignment[]>;
   stepsByActivityId: Map<string, ActivityStep[]>;
   exchangeRates: ExchangeRate[];
   codeValueById: Map<string, ActivityCodeValue>;
   activityFloatPaths?: Record<string, number>;
   timeDisplayMode?: TimeDisplayMode;
+  costBreakdownCache?: Map<string, ReturnType<typeof computeActivityCostBreakdown>>;
+  unitsCache?: Map<string, { bLab: number; aLab: number; rLab: number; acLab: number; bNLab: number; aNLab: number; rNLab: number; acNLab: number }>;
+  evmCache?: Map<string, { bac: number; pv: number; ev: number; ac: number; sv: number; cv: number; spi: number | null; cpi: number | null; eac: number; etc: number; vac: number; tcpi: number | null }>;
 }
 
 export function buildColumnFormatContext(params: {
@@ -730,6 +734,7 @@ export function buildColumnFormatContext(params: {
     else stepsByActivityId.set(st.activityId, [st]);
   }
 
+  const resourcesArray = params.resources ?? [];
   return {
     locale: params.locale,
     baseCurrency: params.baseCurrency,
@@ -745,13 +750,17 @@ export function buildColumnFormatContext(params: {
     scheduledByActivityId: new Map(Object.entries(params.scheduledActivities)),
     predsBySucc,
     succsByPred,
-    resourcesById: new Map((params.resources ?? []).map((r) => [r.id, r])),
+    resourcesById: new Map(resourcesArray.map((r) => [r.id, r])),
+    resourcesArray,
     assignmentsByActivityId,
     stepsByActivityId,
     exchangeRates: params.exchangeRates ?? [],
     codeValueById: new Map((params.codeValues ?? []).map((v) => [v.id, v])),
     activityFloatPaths: params.activityFloatPaths,
     timeDisplayMode: params.timeDisplayMode,
+    costBreakdownCache: new Map(),
+    unitsCache: new Map(),
+    evmCache: new Map(),
   };
 }
 
@@ -775,22 +784,36 @@ function fmtSignedDays(days: number, locale: Locale): string {
   return `${sign}${rounded}${locale === 'ar' ? 'ي' : 'd'}`;
 }
 
+const INTL_MONEY_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const INTL_UNITS_FMT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
 function fmtMoney(amount: number, currency: string): string {
   const rounded = Math.round(fin(amount));
-  const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(rounded);
-  return `${formatted} ${currency}`;
+  return `${INTL_MONEY_FMT.format(rounded)} ${currency}`;
 }
 
 function fmtSignedMoney(amount: number, currency: string): string {
   const rounded = Math.round(fin(amount));
   const sign = rounded > 0 ? '+' : '';
-  const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(rounded);
-  return `${sign}${formatted} ${currency}`;
+  return `${sign}${INTL_MONEY_FMT.format(rounded)} ${currency}`;
 }
 
 function fmtUnits(u: number): string {
-  const safe = fin(u);
-  return safe.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return INTL_UNITS_FMT.format(fin(u));
+}
+
+function getCachedCostBreakdown(act: Activity, ctx: ColumnFormatContext) {
+  let cached = ctx.costBreakdownCache?.get(act.id);
+  if (cached) return cached;
+  cached = computeActivityCostBreakdown(
+    act,
+    ctx.assignmentsByActivityId.get(act.id) ?? [],
+    ctx.resourcesArray,
+    ctx.baseCurrency,
+    ctx.exchangeRates,
+  );
+  ctx.costBreakdownCache?.set(act.id, cached);
+  return cached;
 }
 
 function fmtRatio(v: number | null): string {
@@ -817,6 +840,8 @@ function computeActivityUnits(actId: string, ctx: ColumnFormatContext): {
   rNLab: number;
   acNLab: number;
 } {
+  const cached = ctx.unitsCache?.get(actId);
+  if (cached) return cached;
   let bLab = 0, aLab = 0, rLab = 0;
   let bNLab = 0, aNLab = 0, rNLab = 0;
   for (const asg of ctx.assignmentsByActivityId.get(actId) ?? []) {
@@ -830,10 +855,12 @@ function computeActivityUnits(actId: string, ctx: ColumnFormatContext): {
       bNLab += p; aNLab += a; rNLab += r;
     }
   }
-  return {
+  const result = {
     bLab, aLab, rLab, acLab: aLab + rLab,
     bNLab, aNLab, rNLab, acNLab: aNLab + rNLab,
   };
+  ctx.unitsCache?.set(actId, result);
+  return result;
 }
 
 function computeActivityEvmNumbers(
@@ -845,6 +872,8 @@ function computeActivityEvmNumbers(
   sv: number; cv: number; spi: number | null; cpi: number | null;
   eac: number; etc: number; vac: number; tcpi: number | null;
 } {
+  const cached = ctx.evmCache?.get(act.id);
+  if (cached) return cached;
   const bl = ctx.baselineByActivityId.get(act.id);
   const bac = fin(bl?.plannedCostBase ?? scheduled?.plannedCostBase ?? 0);
   const ac = fin(scheduled?.actualCostBase ?? 0);
@@ -877,7 +906,9 @@ function computeActivityEvmNumbers(
   const etc = Math.max(0, eac - ac);
   const vac = bac - eac;
   const tcpi = safeDiv(bac - ev, bac - ac);
-  return { bac, pv, ev, ac, sv, cv, spi, cpi, eac, etc, vac, tcpi };
+  const result = { bac, pv, ev, ac, sv, cv, spi, cpi, eac, etc, vac, tcpi };
+  ctx.evmCache?.set(act.id, result);
+  return result;
 }
 
 function collectDescendantActivityIds(wbsId: string, ctx: ColumnFormatContext): string[] {
@@ -1071,13 +1102,7 @@ export function formatActivityCell(
     case 'budgetedEquipmentCost':
     case 'budgetedMaterialCost':
     case 'budgetedExpenseCost': {
-      const bd = computeActivityCostBreakdown(
-        act,
-        ctx.assignmentsByActivityId.get(act.id) ?? [],
-        Array.from(ctx.resourcesById.values()),
-        ctx.baseCurrency,
-        ctx.exchangeRates,
-      );
+      const bd = getCachedCostBreakdown(act, ctx);
       const val =
         colId === 'budgetedLaborCost' ? bd.labor.budgeted
         : colId === 'budgetedEquipmentCost' ? bd.equipment.budgeted
@@ -1359,17 +1384,10 @@ function formatSummaryRollupCell(
     case 'budgetedMaterialCost':
     case 'budgetedExpenseCost': {
       let sum = 0;
-      const resArr = Array.from(ctx.resourcesById.values());
       for (const id of descendantIds) {
         const act = ctx.activitiesById.get(id);
         if (!act) continue;
-        const bd = computeActivityCostBreakdown(
-          act,
-          ctx.assignmentsByActivityId.get(id) ?? [],
-          resArr,
-          ctx.baseCurrency,
-          ctx.exchangeRates,
-        );
+        const bd = getCachedCostBreakdown(act, ctx);
         sum +=
           colId === 'budgetedLaborCost' ? bd.labor.budgeted
           : colId === 'budgetedEquipmentCost' ? bd.equipment.budgeted

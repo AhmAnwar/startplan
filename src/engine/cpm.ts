@@ -323,11 +323,19 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
    */
   const getActCal = (act: Activity): CalendarEngine => {
     if (getActivityP6Type(act) === 'TT_Rsrc') {
+      // 1. Prefer explicit Primary Resource calendar when valid
+      if (act.primaryResourceId) {
+        const explicitPrimary = resourceMap.get(act.primaryResourceId);
+        if (explicitPrimary?.calendarId && calMap.has(explicitPrimary.calendarId)) {
+          return calMap.get(explicitPrimary.calendarId)!;
+        }
+      }
+      // 2. Fallback to first assigned resource's calendar
       const actAsgs = assignmentsByAct.get(act.id);
       if (actAsgs && actAsgs.length > 0) {
-        const primaryRes = resourceMap.get(actAsgs[0]!.resourceId);
-        if (primaryRes?.calendarId && calMap.has(primaryRes.calendarId)) {
-          return calMap.get(primaryRes.calendarId)!;
+        const firstRes = resourceMap.get(actAsgs[0]!.resourceId);
+        if (firstRes?.calendarId && calMap.has(firstRes.calendarId)) {
+          return calMap.get(firstRes.calendarId)!;
         }
       }
     }
