@@ -383,7 +383,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       id: 'hard_constraints',
       index: 5,
       titleEn: 'Hard Constraints',
-      titleAr: 'القيود الزمنية الصارمة (MSO / MFO / Mandatory)',
+      titleAr: 'القيود الزمنية الصارمة والإلزامية',
       descriptionEn: 'Incomplete activities locked by Primary or Secondary hard/mandatory constraints.',
       descriptionAr: 'الأنشطة المقيدة بقيود صارمة أو إلزامية (أساسية أو ثانوية) تمنع الحساب الحر.',
       formulaNote: 'Incomplete tasks with CS_MSO/CS_MEO/CS_MS/CS_MF / Incomplete tasks',

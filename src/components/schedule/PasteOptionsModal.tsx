@@ -133,7 +133,7 @@ export function PasteOptionsModal() {
       key: 'copyConstraints',
       labelEn: 'Copy Constraints',
       labelAr: 'نسخ القيود الزمنية (Constraints)',
-      hintEn: 'Copies SNET / FNLT / MSO / MFO dates',
+      hintEn: 'Copies Primary & Secondary P6 constraint dates',
       hintAr: 'نسخ تواريخ القيود الصارمة والمرنة',
       testId: 'paste-opt-constraints',
     },

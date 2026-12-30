@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
+import { P6_CONSTRAINT_OPTIONS } from '@/utils/constraints';
 import type { ActivityCodeValue } from '@/types/codes';
 import type { Locale, WBSNode, WorkCalendar } from '@/types/domain';
 
@@ -150,18 +151,10 @@ export function getEnumOptionsForField(
     case 'wbsId':
       return buildIndentedWbsOptions(ctx.wbsNodes, isAr);
     case 'constraintType':
-      return [
-        { value: 'NONE', label: '< None > (ASAP)' },
-        { value: 'CS_ALAP', label: 'As Late As Possible' },
-        { value: 'CS_MSO', label: 'Start On (MSO)' },
-        { value: 'CS_MSOA', label: 'Start On or After (SNET)' },
-        { value: 'CS_MSOB', label: 'Start On or Before (SNLT)' },
-        { value: 'CS_MS', label: 'Mandatory Start' },
-        { value: 'CS_MEO', label: 'Finish On (MFO)' },
-        { value: 'CS_MEOA', label: 'Finish On or After (FNET)' },
-        { value: 'CS_MEOB', label: 'Finish On or Before (FNLT)' },
-        { value: 'CS_MF', label: 'Mandatory Finish' },
-      ];
+      return P6_CONSTRAINT_OPTIONS.map((opt) => ({
+        value: opt.id,
+        label: isAr ? opt.labelAr : opt.labelEn,
+      }));
     case 'curveId':
       return RESOURCE_CURVES.map((c) => ({
         value: c.id,

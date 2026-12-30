@@ -40,7 +40,7 @@ import {
   P6_CONSTRAINT_OPTIONS,
   constraintRequiresDate,
   getActivityConstraintPair,
-  getConstraintShortLabel,
+  getConstraintLabel,
   isHardConstraint,
   isMandatoryConstraint,
   normalizeConstraintType,
@@ -1215,7 +1215,7 @@ export function TaskInspectorModal() {
                       {pair.primaryType !== 'NONE' && (
                         <span
                           data-testid="inspector-constraint-badge"
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
                             isMandatoryConstraint(pair.primaryType)
                               ? 'bg-critical/15 text-critical'
                               : isHardConstraint(pair.primaryType) || (scheduled && scheduled.totalFloat < 0)
@@ -1223,14 +1223,18 @@ export function TaskInspectorModal() {
                                 : 'bg-brand-soft text-brand'
                           }`}
                         >
-                          {getConstraintShortLabel(pair.primaryType, locale)}
-                          {pair.primaryDate ? ` · ${pair.primaryDate}` : ''}
+                          {getConstraintLabel(pair.primaryType, locale)}
+                          {pair.primaryDate ? (
+                            <span dir="ltr" className="font-mono font-bold">
+                              {` · ${pair.primaryDate}`}
+                            </span>
+                          ) : null}
                         </span>
                       )}
                       {pair.secondaryType !== 'NONE' && (
                         <span
                           data-testid="inspector-secondary-constraint-badge"
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
                             isMandatoryConstraint(pair.secondaryType)
                               ? 'bg-critical/15 text-critical'
                               : isHardConstraint(pair.secondaryType)
@@ -1238,8 +1242,12 @@ export function TaskInspectorModal() {
                                 : 'bg-brand-soft text-brand'
                           }`}
                         >
-                          {getConstraintShortLabel(pair.secondaryType, locale)}
-                          {pair.secondaryDate ? ` · ${pair.secondaryDate}` : ''}
+                          {getConstraintLabel(pair.secondaryType, locale)}
+                          {pair.secondaryDate ? (
+                            <span dir="ltr" className="font-mono font-bold">
+                              {` · ${pair.secondaryDate}`}
+                            </span>
+                          ) : null}
                         </span>
                       )}
                     </div>
