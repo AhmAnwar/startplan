@@ -118,6 +118,9 @@ function getBucketRange(
   granularity: CashFlowGranularity,
 ): Array<{ periodKey: string; label: string; startEpoch: number; endEpoch: number }> {
   const buckets: Array<{ periodKey: string; label: string; startEpoch: number; endEpoch: number }> = [];
+  if (!Number.isFinite(startEpoch) || !Number.isFinite(endEpoch) || endEpoch < startEpoch) {
+    return buckets;
+  }
 
   if (granularity === 'week') {
     let cur = startEpoch;
@@ -353,10 +356,11 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
 
     const pctRaw =
       evBasis === 'physical' ? act.physicalPercentComplete : act.durationPercentComplete;
-    const pct = Math.min(100, Math.max(0, pctRaw));
+    const pctSafe = Number.isFinite(pctRaw) ? pctRaw : 0;
+    const pct = Math.min(100, Math.max(0, pctSafe));
 
-    const taskEv = taskBac * (pct / 100);
-    const taskAc = sched.actualCostBase;
+    const taskEv = Number.isFinite(taskBac) ? taskBac * (pct / 100) : 0;
+    const taskAc = Number.isFinite(sched.actualCostBase) ? sched.actualCostBase : 0;
 
     // Actual spend window for periodic cash flow distribution
     const acStart = act.actualStart ? parseISODate(act.actualStart) : sched.esEpoch;

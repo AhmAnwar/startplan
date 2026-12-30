@@ -86,6 +86,15 @@ function safeNonNegLag(val: number): number {
   return Math.max(0, Math.round(val));
 }
 
+function safeParseISODate(iso: string | undefined): number | null {
+  if (!iso) return null;
+  try {
+    return parseISODate(iso);
+  } catch {
+    return null;
+  }
+}
+
 function resolveCalendar(
   act: Activity | undefined,
   calMap: Map<string, CalendarEngine>,
@@ -179,10 +188,10 @@ export function buildOOSResolutionPlans(
 
     const hasBothAS = Boolean(pred.actualStart && succ.actualStart);
     const hasBothAF = Boolean(pred.actualFinish && succ.actualFinish);
-    const predAS = pred.actualStart ? parseISODate(pred.actualStart) : null;
-    const succAS = succ.actualStart ? parseISODate(succ.actualStart) : null;
-    const predAF = pred.actualFinish ? parseISODate(pred.actualFinish) : null;
-    const succAF = succ.actualFinish ? parseISODate(succ.actualFinish) : null;
+    const predAS = safeParseISODate(pred.actualStart);
+    const succAS = safeParseISODate(succ.actualStart);
+    const predAF = safeParseISODate(pred.actualFinish);
+    const succAF = safeParseISODate(succ.actualFinish);
 
     const actualStartLag =
       predAS !== null && succAS !== null && succAS >= predAS

@@ -71,19 +71,23 @@ export function filterAndRankActivities(
     }
 
     const codeL = activity.activityCode.toLowerCase();
-    const nameL = activity.name.toLowerCase();
-    const nameArL = activity.nameAr.toLowerCase();
-    const wbsL = wbsName.toLowerCase();
-    const wbsArL = wbsNameAr.toLowerCase();
-    const wbsCodeL = wbsCode.toLowerCase();
-
     let rank = -1;
     if (codeL === q) rank = 0;
     else if (codeL.startsWith(q)) rank = 1;
     else if (codeL.includes(q)) rank = 2;
-    else if (nameL.startsWith(q) || nameArL.startsWith(q)) rank = 3;
-    else if (nameL.includes(q) || nameArL.includes(q)) rank = 4;
-    else if (wbsL.includes(q) || wbsArL.includes(q) || wbsCodeL.includes(q)) rank = 5;
+    else {
+      const nameL = activity.name.toLowerCase();
+      const nameArL = activity.nameAr.toLowerCase();
+      if (nameL.startsWith(q) || nameArL.startsWith(q)) rank = 3;
+      else if (nameL.includes(q) || nameArL.includes(q)) rank = 4;
+      else if (
+        wbsName.toLowerCase().includes(q) ||
+        wbsNameAr.toLowerCase().includes(q) ||
+        wbsCode.toLowerCase().includes(q)
+      ) {
+        rank = 5;
+      }
+    }
 
     if (rank >= 0) {
       matches.push({ activity, wbsName, wbsNameAr, wbsCode, rank });
@@ -92,7 +96,9 @@ export function filterAndRankActivities(
 
   matches.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
-    return a.activity.activityCode.localeCompare(b.activity.activityCode);
+    const ac = a.activity.activityCode;
+    const bc = b.activity.activityCode;
+    return ac < bc ? -1 : ac > bc ? 1 : 0;
   });
 
   const totalCount = matches.length;

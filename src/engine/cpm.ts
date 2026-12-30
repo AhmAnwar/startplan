@@ -840,10 +840,17 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   }
 
   const wbsRollups: Record<string, WBSRollup> = {};
-  const collectDescendantActivities = (wbsId: string): Activity[] => {
+  const collectDescendantActivities = (
+    wbsId: string,
+    visited: Set<string> = new Set(),
+  ): Activity[] => {
+    if (visited.has(wbsId)) return [];
+    visited.add(wbsId);
     const direct = [...(actsByWbs.get(wbsId) ?? [])];
     for (const childId of wbsChildrenMap.get(wbsId) ?? []) {
-      direct.push(...collectDescendantActivities(childId));
+      if (!visited.has(childId)) {
+        direct.push(...collectDescendantActivities(childId, visited));
+      }
     }
     return direct;
   };

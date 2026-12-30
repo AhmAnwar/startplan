@@ -91,9 +91,11 @@ export class CalendarEngine {
       endEpoch: parseISODate(exc.endDate),
       exc,
     }));
-    const hasWeekdayHours = Boolean(calendar.weekdayHours?.some((h) => h > 0));
-    if (!calendar.workingDays.some(Boolean) && !hasWeekdayHours) {
-      throw new Error(`Calendar "${calendar.name}" must have at least one working day per week.`);
+    const hasWeekdayHours = Boolean(calendar.weekdayHours?.some((h) => Number.isFinite(h) && h > 0));
+    const hasPositiveDefaultHours = Number.isFinite(calendar.hoursPerDay) && calendar.hoursPerDay > 0;
+    const hasStandardWorkDay = calendar.workingDays.some(Boolean) && hasPositiveDefaultHours;
+    if (!hasStandardWorkDay && !hasWeekdayHours) {
+      throw new Error(`Calendar "${calendar.name}" must have at least one working day with positive hours per week.`);
     }
     this.buildTable(startOfYearEpoch(minYear), endOfYearEpoch(maxYear));
   }
@@ -178,12 +180,21 @@ export class CalendarEngine {
   }
 
   private ensureWorkIndex(workIdx: number): void {
+    if (!Number.isFinite(workIdx)) {
+      throw new Error(`Invalid working day index: ${String(workIdx)}`);
+    }
     if (workIdx >= 0 && workIdx < this.totalWorkDays) return;
+    if (this.totalWorkDays === 0) {
+      throw new Error(`Calendar "${this.calendar.name}" has zero working days in the searchable date range.`);
+    }
     const currentMinYear = epochDayToYear(this.minEpoch);
     const currentMaxYear = epochDayToYear(this.maxEpoch);
-    const expandYears = Math.max(20, Math.ceil(Math.abs(workIdx) / 200));
-    const nextMinYear = workIdx < 0 ? currentMinYear - expandYears : currentMinYear;
-    const nextMaxYear = workIdx >= this.totalWorkDays ? currentMaxYear + expandYears : currentMaxYear;
+    const expandYears = Math.min(200, Math.max(20, Math.ceil(Math.abs(workIdx) / 200)));
+    const nextMinYear = Math.max(1900, workIdx < 0 ? currentMinYear - expandYears : currentMinYear);
+    const nextMaxYear = Math.min(2200, workIdx >= this.totalWorkDays ? currentMaxYear + expandYears : currentMaxYear);
+    if (nextMinYear === currentMinYear && nextMaxYear === currentMaxYear) {
+      throw new Error(`Working day index out of bounds: ${workIdx}`);
+    }
     this.buildTable(startOfYearEpoch(nextMinYear), endOfYearEpoch(nextMaxYear));
   }
 
@@ -251,6 +262,9 @@ export class CalendarEngine {
    * Respects custom weekends and holidays.
    */
   addWorkingDays(epochDay: number, delta: number): number {
+    if (!Number.isFinite(epochDay) || !Number.isFinite(delta)) {
+      throw new Error(`Invalid addWorkingDays arguments: epochDay=${String(epochDay)}, delta=${String(delta)}`);
+    }
     const startIdx = this.cumWorkBefore(epochDay);
     const targetIdx = startIdx + Math.round(delta);
     // Guarantee table bounds after dynamic rebuild shifts startIdx

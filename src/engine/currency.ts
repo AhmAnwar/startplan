@@ -33,14 +33,19 @@ export function getRateToBase(
   return rate;
 }
 
+function finiteOrZero(n: number | undefined): number {
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+}
+
 export function toBaseCurrency(
   amount: number,
   currencyCode: string,
   baseCurrency: string,
   rateMap: RateLookup,
 ): number {
-  if (amount === 0) return 0;
-  return amount * getRateToBase(currencyCode, baseCurrency, rateMap);
+  const safeAmount = finiteOrZero(amount);
+  if (safeAmount === 0) return 0;
+  return safeAmount * getRateToBase(currencyCode, baseCurrency, rateMap);
 }
 
 export interface AssignmentCostBreakdown {
@@ -60,12 +65,16 @@ export function computeAssignmentCost(
   rateMap: RateLookup,
 ): AssignmentCostBreakdown {
   const currency = (assignment.currencyOverride ?? resource.currency).toUpperCase();
-  const plannedCostOriginal =
-    assignment.plannedCostOverride ?? assignment.plannedUnits * resource.standardRate;
-  const actualCostOriginal =
-    assignment.actualCostOverride ?? assignment.actualUnits * resource.standardRate;
-  const remainingCostOriginal =
-    assignment.remainingCostOverride ?? assignment.remainingUnits * resource.standardRate;
+  const stdRate = finiteOrZero(resource.standardRate);
+  const plannedCostOriginal = finiteOrZero(
+    assignment.plannedCostOverride ?? finiteOrZero(assignment.plannedUnits) * stdRate,
+  );
+  const actualCostOriginal = finiteOrZero(
+    assignment.actualCostOverride ?? finiteOrZero(assignment.actualUnits) * stdRate,
+  );
+  const remainingCostOriginal = finiteOrZero(
+    assignment.remainingCostOverride ?? finiteOrZero(assignment.remainingUnits) * stdRate,
+  );
 
   const rate = getRateToBase(currency, baseCurrency, rateMap);
   return {
@@ -104,7 +113,10 @@ export function computeActivityCostSummary(
     baseCurrency,
     rateMap,
   );
-  const remainingFixedOriginal = Math.max(0, activity.fixedCost - activity.actualFixedCost);
+  const remainingFixedOriginal = Math.max(
+    0,
+    finiteOrZero(activity.fixedCost) - finiteOrZero(activity.actualFixedCost),
+  );
   let remainingCostBase = toBaseCurrency(
     remainingFixedOriginal,
     activity.fixedCostCurrency || baseCurrency,
