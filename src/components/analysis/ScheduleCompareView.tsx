@@ -25,7 +25,7 @@ type FilterChip = 'all' | 'delayed' | 'critical_flip' | 'added_deleted' | 'logic
 
 export function ScheduleCompareView() {
   const { locale, showToast, setActiveView, setInspectorActivityId } = useUIStore();
-  const { project, schedule, activities, getProjectBundle } = useProjectStore();
+  const { project, schedule, activities, projectSummaries, getProjectBundle, getAllProjectRecords } = useProjectStore();
   const isAr = locale === 'ar';
 
   const activityIdByCode = useMemo(() => {
@@ -34,13 +34,33 @@ export function ScheduleCompareView() {
     return map;
   }, [activities]);
 
-  const [sourceMode, setSourceMode] = useState<'baseline' | 'xer'>('baseline');
+  const [sourceMode, setSourceMode] = useState<'baseline' | 'eps' | 'xer'>('baseline');
+  const [epsProjectBId, setEpsProjectBId] = useState<string>('');
+  const [epsProjectBBundle, setEpsProjectBBundle] = useState<{ label: string; bundle: ProjectBundle } | null>(null);
   const [baseXer, setBaseXer] = useState<{ name: string; bundle: ProjectBundle } | null>(null);
   const [updXer, setUpdXer] = useState<{ name: string; bundle: ProjectBundle } | null>(null);
   const [filter, setFilter] = useState<FilterChip>('all');
   const [search, setSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  const siblingProjects = useMemo(
+    () => projectSummaries.filter((p) => p.id !== project?.id),
+    [projectSummaries, project?.id],
+  );
+
+  const handleSelectEpsProjectB = async (targetId: string) => {
+    setEpsProjectBId(targetId);
+    if (!targetId) {
+      setEpsProjectBBundle(null);
+      return;
+    }
+    const recs = await getAllProjectRecords();
+    const rec = recs.find((r) => r.id === targetId);
+    if (rec) {
+      setEpsProjectBBundle({ label: `${rec.code} — ${isAr ? (rec.nameAr || rec.name) : rec.name}`, bundle: rec.snapshot });
+    }
+  };
 
   const report: ScheduleDiffReport | null = useMemo(() => {
     setErrorMsg(null);
@@ -49,6 +69,14 @@ export function ScheduleCompareView() {
         const bundle = getProjectBundle();
         if (!bundle || !project?.activeBaselineId || !schedule?.ok) return null;
         return compareAgainstActiveBaseline(bundle, schedule);
+      }
+      if (sourceMode === 'eps') {
+        const activeBundle = getProjectBundle();
+        if (!activeBundle || !epsProjectBBundle) return null;
+        return compareSchedules(epsProjectBBundle.bundle, activeBundle, {
+          baselineLabel: epsProjectBBundle.label,
+          updateLabel: `${activeBundle.project.code} (Active)`,
+        });
       }
       if (baseXer && updXer) {
         return compareSchedules(baseXer.bundle, updXer.bundle, {
@@ -61,7 +89,7 @@ export function ScheduleCompareView() {
       setErrorMsg(err instanceof Error ? err.message : 'Comparison failed');
       return null;
     }
-  }, [sourceMode, baseXer, updXer, project?.activeBaselineId, schedule, getProjectBundle]);
+  }, [sourceMode, baseXer, updXer, epsProjectBBundle, project?.activeBaselineId, schedule, getProjectBundle]);
 
   const filteredActivities = useMemo(() => {
     if (!report) return [];
@@ -188,6 +216,16 @@ export function ScheduleCompareView() {
             </button>
             <button
               type="button"
+              data-testid="compare-mode-eps"
+              onClick={() => setSourceMode('eps')}
+              className={`h-8 px-2.5 font-medium cursor-pointer whitespace-nowrap ${
+                sourceMode === 'eps' ? 'bg-brand text-white' : 'bg-app-surface text-text-secondary'
+              }`}
+            >
+              {isAr ? 'مقابل مشروع EPS' : 'vs EPS Project'}
+            </button>
+            <button
+              type="button"
               data-testid="compare-mode-xer"
               onClick={() => setSourceMode('xer')}
               className={`h-8 px-2.5 font-medium cursor-pointer whitespace-nowrap ${
@@ -223,6 +261,35 @@ export function ScheduleCompareView() {
           )}
         </div>
       </div>
+
+      {/* EPS Project B Picker */}
+      {sourceMode === 'eps' && (
+        <div className="rounded-xl border border-app-border bg-app-surface p-4 flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-bold text-text-primary">
+            {isAr ? 'اختر مشروع المقارنة (المرجع / Baseline) من EPS:' : 'Select Reference Project (Baseline) from EPS:'}
+          </span>
+          <select
+            value={epsProjectBId}
+            data-testid="compare-eps-select"
+            onChange={(e) => void handleSelectEpsProjectB(e.target.value)}
+            className="h-8 px-2.5 min-w-[260px] rounded-md border border-app-border-strong bg-app-surface-alt"
+          >
+            <option value="">{isAr ? '— اختر مشروعاً —' : '— Select EPS Project —'}</option>
+            {siblingProjects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.code} — {isAr ? (p.nameAr || p.name) : p.name} ({p.activityCount})
+              </option>
+            ))}
+          </select>
+          {siblingProjects.length === 0 && (
+            <span className="text-text-muted">
+              {isAr
+                ? 'لا توجد مشاريع أخرى في EPS بعد — أنشئ أو استورد مشروعاً آخر.'
+                : 'No other EPS projects yet — create or import another project first.'}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Dual XER Uploader */}
       {sourceMode === 'xer' && (
@@ -267,9 +334,13 @@ export function ScheduleCompareView() {
               ? isAr
                 ? 'لا يوجد خط أساس نشط حالياً. فعّل خط أساس أو أنشئ لقطة جديدة للمقارنة.'
                 : 'No active baseline is selected. Set an active baseline or capture a new snapshot to compare.'
-              : isAr
-                ? 'ارفع ملفَّي Primavera P6 (.xer) لعرض تقرير الفروقات والتدقيق.'
-                : 'Upload both Baseline and Update .xer files to generate the audit report.'}
+              : sourceMode === 'eps'
+                ? isAr
+                  ? 'اختر مشروعاً من قائمة EPS أعلاه لمقارنته بالمشروع المفتوح حالياً.'
+                  : 'Select an EPS project above to compare against the currently open project.'
+                : isAr
+                  ? 'ارفع ملفَّي Primavera P6 (.xer) لعرض تقرير الفروقات والتدقيق.'
+                  : 'Upload both Baseline and Update .xer files to generate the audit report.'}
           </div>
           {sourceMode === 'baseline' && (
             <button

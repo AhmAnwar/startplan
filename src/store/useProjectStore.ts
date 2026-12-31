@@ -17,13 +17,19 @@ import {
   deleteActivityCodeTypeRecord,
   deleteActivityCodeValueRecord,
   deleteFinancialPeriodRecord,
+  deleteProjectRecordById,
+  getProjectRecord,
   getSetting,
+  listEpsNodes,
+  listProjectRecords,
   listProjects,
   listPrintPresets,
   listScheduleLayouts,
   loadProjectBundle,
   reopenFinancialPeriodRecord,
   replaceActivityStepsForActivity,
+  replaceAllProjectRecords,
+  replaceEpsNodes,
   replacePrintPresets,
   replaceScheduleLayouts,
   saveActivitiesBulk,
@@ -38,11 +44,21 @@ import {
   saveFinancialPeriodsBulk,
   savePeriodSnapshotRecord,
   saveProjectBundle,
+  saveProjectRecord,
   saveResourcesBulk,
   saveWbsNodesBulk,
   setSetting,
   updateProjectMeta,
 } from '@/db/repository';
+import {
+  DEFAULT_GENERAL_EPS_ID,
+  cloneBundleWithNewProjectId,
+  computeProjectSummary,
+  createDefaultEpsNodes,
+  duplicateProjectRecord,
+} from '@/engine/eps';
+import { CALENDAR_PRESETS } from '@/engine/calendar';
+import type { EpsNode, ProjectRecord, ProjectSummary } from '@/types/eps';
 import { db } from '@/db/database';
 import { computeSchedule, validateNewDependency } from '@/engine/cpm';
 import { moveWbsNodeInList } from '@/engine/wbsOrder';
@@ -90,6 +106,9 @@ interface ProjectState {
   loading: boolean;
   error: string | null;
   projectsList: Project[];
+  epsNodes: EpsNode[];
+  projectSummaries: ProjectSummary[];
+  activeEpsId: string;
   project: Project | null;
   calendars: WorkCalendar[];
   wbsNodes: WBSNode[];
@@ -215,6 +234,24 @@ interface ProjectState {
   applyOOSResolutionBatch: (
     selections: OOSResolutionSelection[],
   ) => Promise<{ appliedCount: number; logEntries: OOSResolutionLogEntry[] }>;
+  // v5.0 Multi-Project EPS Portfolio actions
+  openProject: (projectId: string) => Promise<boolean>;
+  createNewProject: (
+    epsId: string,
+    input: { code: string; name: string; nameAr?: string; startDate: string; baseCurrency?: string },
+  ) => Promise<ProjectRecord>;
+  importBundleAsProject: (
+    bundle: ProjectBundle,
+    epsId: string,
+    replaceActive?: boolean,
+  ) => Promise<ProjectRecord>;
+  duplicateProject: (projectId: string) => Promise<ProjectRecord | null>;
+  moveProject: (projectId: string, targetEpsId: string) => Promise<void>;
+  deleteProject: (projectId: string) => Promise<{ ok: boolean; reason?: string }>;
+  saveEpsNodes: (nodes: EpsNode[]) => Promise<void>;
+  persistActiveProjectRecord: () => Promise<void>;
+  getAllProjectRecords: () => Promise<ProjectRecord[]>;
+  restoreEpsPortfolio: (nodes: EpsNode[], records: ProjectRecord[]) => Promise<void>;
 }
 
 function runCpmFromState(state: {
@@ -266,6 +303,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   loading: true,
   error: null,
   projectsList: [],
+  epsNodes: [],
+  projectSummaries: [],
+  activeEpsId: DEFAULT_GENERAL_EPS_ID,
   project: null,
   calendars: [],
   wbsNodes: [],
@@ -377,10 +417,37 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
 
       const schedule = runCpmFromState(bundle);
+      const finishDate = schedule?.ok ? schedule.projectFinish : bundle.project.startDate;
+
+      // v5.0 Zero-data-loss EPS Auto-Migration on startup
+      let epsNodes = await listEpsNodes();
+      if (epsNodes.length === 0) {
+        epsNodes = createDefaultEpsNodes();
+        await replaceEpsNodes(epsNodes);
+      }
+
+      let records = await listProjectRecords();
+      if (records.length === 0) {
+        const isSample = bundle.project.id === SEED_PROJECT_ID;
+        const summary = computeProjectSummary(bundle, DEFAULT_GENERAL_EPS_ID, finishDate, isSample);
+        const migratedRec: ProjectRecord = { ...summary, snapshot: bundle };
+        await saveProjectRecord(migratedRec);
+        records = [migratedRec];
+      }
+
+      const activeRec = records.find((r) => r.id === bundle.project.id);
+      const summaries: ProjectSummary[] = records.map(({ snapshot: _s, ...sum }) => {
+        void _s;
+        return sum;
+      });
+      const activeEpsId = activeRec?.epsId ?? epsNodes[1]?.id ?? epsNodes[0]?.id ?? DEFAULT_GENERAL_EPS_ID;
 
       set({
         loading: false,
         projectsList: projects,
+        epsNodes,
+        projectSummaries: summaries,
+        activeEpsId,
         project: bundle.project,
         calendars: bundle.calendars,
         wbsNodes: bundle.wbsNodes,
@@ -2108,5 +2175,277 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activitySteps: primary.activitySteps ?? [],
       schedule,
     });
+  },
+
+  /* ===================== v5.0 EPS Portfolio Actions ===================== */
+
+  persistActiveProjectRecord: async () => {
+    const bundle = get().getProjectBundle();
+    if (!bundle) return;
+    const sched = get().schedule;
+    const finishDate = sched?.ok ? sched.projectFinish : bundle.project.startDate;
+    const epsId = get().activeEpsId || DEFAULT_GENERAL_EPS_ID;
+    const existing = get().projectSummaries.find((p) => p.id === bundle.project.id);
+    const summary = computeProjectSummary(bundle, existing?.epsId ?? epsId, finishDate, existing?.isSample);
+    const rec: ProjectRecord = { ...summary, snapshot: bundle };
+    await saveProjectRecord(rec);
+    set((s) => ({
+      projectSummaries: s.projectSummaries.some((p) => p.id === summary.id)
+        ? s.projectSummaries.map((p) => (p.id === summary.id ? summary : p))
+        : [summary, ...s.projectSummaries],
+    }));
+  },
+
+  openProject: async (projectId) => {
+    if (get().project?.id === projectId) return true;
+    // Flush current active project snapshot into projectRecords first (zero data loss!)
+    await get().persistActiveProjectRecord();
+
+    const targetRec = await getProjectRecord(projectId);
+    const bundle = targetRec?.snapshot ?? (await loadProjectBundle(projectId));
+    if (!bundle) return false;
+
+    await saveProjectBundle(bundle);
+    await setSetting(APP_SETTING_KEYS.activeProjectId, bundle.project.id);
+    useHistoryStore.getState().clear();
+    useUIStore.getState().setScheduleDirty(false);
+    const schedule = runCpmFromState(bundle);
+    const finishDate = schedule?.ok ? schedule.projectFinish : bundle.project.startDate;
+    const epsId = targetRec?.epsId ?? DEFAULT_GENERAL_EPS_ID;
+    const summary = computeProjectSummary(bundle, epsId, finishDate, targetRec?.isSample);
+
+    set((s) => ({
+      activeEpsId: epsId,
+      projectSummaries: s.projectSummaries.some((p) => p.id === summary.id)
+        ? s.projectSummaries.map((p) => (p.id === summary.id ? summary : p))
+        : [summary, ...s.projectSummaries],
+      project: bundle.project,
+      calendars: bundle.calendars,
+      wbsNodes: bundle.wbsNodes,
+      activities: bundle.activities,
+      dependencies: bundle.dependencies,
+      resources: bundle.resources,
+      assignments: bundle.assignments,
+      exchangeRates: bundle.exchangeRates,
+      baselines: bundle.baselines,
+      baselineActivities: bundle.baselineActivities,
+      baselineAssignments: bundle.baselineAssignments,
+      delayEvents: bundle.delayEvents ?? [],
+      activityCodeTypes: bundle.activityCodeTypes ?? [],
+      activityCodeValues: bundle.activityCodeValues ?? [],
+      financialPeriods: bundle.financialPeriods ?? [],
+      periodSnapshots: bundle.periodSnapshots ?? [],
+      activitySteps: bundle.activitySteps ?? [],
+      schedule,
+      oosResolutionLog: [],
+    }));
+    return true;
+  },
+
+  createNewProject: async (epsId, input) => {
+    await get().persistActiveProjectRecord();
+    const now = new Date().toISOString();
+    const projectId = `proj-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const calId = `cal-${projectId.slice(-6)}-1`;
+    const rootWbsId = `wbs-${projectId.slice(-6)}-1`;
+    const baseCurrency = input.baseCurrency || 'EGP';
+    const cal: WorkCalendar = {
+      id: calId,
+      projectId,
+      name: 'MENA 6-Day (Fri Off)',
+      nameAr: '6 أيام عمل (الجمعة إجازة)',
+      workingDays: [...CALENDAR_PRESETS.SITE_6DAY_FRI_OFF],
+      hoursPerDay: 8,
+      holidays: [],
+      isDefault: true,
+    };
+    const rootWbs: WBSNode = {
+      id: rootWbsId,
+      projectId,
+      parentId: null,
+      code: '1',
+      name: input.name.trim() || 'Project Root',
+      nameAr: input.nameAr?.trim() || input.name.trim() || 'جذر المشروع',
+      sortOrder: 10,
+      isCollapsed: false,
+    };
+    const proj: Project = {
+      id: projectId,
+      code: input.code.trim() || `PRJ-${get().projectSummaries.length + 1}`,
+      name: input.name.trim() || 'New Project',
+      nameAr: input.nameAr?.trim() || input.name.trim() || 'مشروع جديد',
+      startDate: input.startDate,
+      dataDate: input.startDate,
+      defaultCalendarId: calId,
+      baseCurrency,
+      activeBaselineId: null,
+      eacFormula: 'cpi',
+      evBasis: 'physical',
+      lagCalendarMode: 'predecessor',
+      scheduleLogicMode: 'retained_logic',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const bundle: ProjectBundle = {
+      project: proj,
+      calendars: [cal],
+      wbsNodes: [rootWbs],
+      activities: [],
+      dependencies: [],
+      resources: [],
+      assignments: [],
+      exchangeRates: [{ id: `fx-${projectId.slice(-6)}-1`, projectId, currencyCode: baseCurrency, rateToBase: 1, updatedAt: now }],
+      baselines: [],
+      baselineActivities: [],
+      baselineAssignments: [],
+      delayEvents: [],
+      activityCodeTypes: [],
+      activityCodeValues: [],
+      financialPeriods: [],
+      periodSnapshots: [],
+      activitySteps: [],
+    };
+    const summary = computeProjectSummary(bundle, epsId, proj.startDate);
+    const rec: ProjectRecord = { ...summary, snapshot: bundle };
+    await saveProjectRecord(rec);
+    await saveProjectBundle(bundle);
+    await setSetting(APP_SETTING_KEYS.activeProjectId, proj.id);
+    useHistoryStore.getState().clear();
+    const schedule = runCpmFromState(bundle);
+    set((s) => ({
+      activeEpsId: epsId,
+      projectSummaries: [summary, ...s.projectSummaries],
+      projectsList: [proj, ...s.projectsList],
+      project: proj,
+      calendars: bundle.calendars,
+      wbsNodes: bundle.wbsNodes,
+      activities: [],
+      dependencies: [],
+      resources: [],
+      assignments: [],
+      exchangeRates: bundle.exchangeRates,
+      baselines: [],
+      baselineActivities: [],
+      baselineAssignments: [],
+      delayEvents: [],
+      activityCodeTypes: [],
+      activityCodeValues: [],
+      financialPeriods: [],
+      periodSnapshots: [],
+      activitySteps: [],
+      schedule,
+      oosResolutionLog: [],
+    }));
+    return rec;
+  },
+
+  importBundleAsProject: async (bundle, epsId, replaceActive = false) => {
+    if (replaceActive && get().project) {
+      await get().importBundle(bundle);
+      await get().persistActiveProjectRecord();
+      const sched = get().schedule;
+      const finishDate = sched?.ok ? sched.projectFinish : bundle.project.startDate;
+      const sum = computeProjectSummary(bundle, epsId, finishDate);
+      return { ...sum, snapshot: bundle };
+    }
+    await get().persistActiveProjectRecord();
+    const newId = `proj-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const isolated = cloneBundleWithNewProjectId(bundle, newId);
+    const schedule = runCpmFromState(isolated);
+    const finishDate = schedule?.ok ? schedule.projectFinish : isolated.project.startDate;
+    const summary = computeProjectSummary(isolated, epsId, finishDate);
+    const rec: ProjectRecord = { ...summary, snapshot: isolated };
+    await saveProjectRecord(rec);
+    await saveProjectBundle(isolated);
+    await setSetting(APP_SETTING_KEYS.activeProjectId, isolated.project.id);
+    useHistoryStore.getState().clear();
+    set((s) => ({
+      activeEpsId: epsId,
+      projectSummaries: [summary, ...s.projectSummaries],
+      projectsList: [isolated.project, ...s.projectsList],
+      project: isolated.project,
+      calendars: isolated.calendars,
+      wbsNodes: isolated.wbsNodes,
+      activities: isolated.activities,
+      dependencies: isolated.dependencies,
+      resources: isolated.resources,
+      assignments: isolated.assignments,
+      exchangeRates: isolated.exchangeRates,
+      baselines: isolated.baselines,
+      baselineActivities: isolated.baselineActivities,
+      baselineAssignments: isolated.baselineAssignments,
+      delayEvents: isolated.delayEvents ?? [],
+      activityCodeTypes: isolated.activityCodeTypes ?? [],
+      activityCodeValues: isolated.activityCodeValues ?? [],
+      financialPeriods: isolated.financialPeriods ?? [],
+      periodSnapshots: isolated.periodSnapshots ?? [],
+      activitySteps: isolated.activitySteps ?? [],
+      schedule,
+      oosResolutionLog: [],
+    }));
+    return rec;
+  },
+
+  duplicateProject: async (projectId) => {
+    await get().persistActiveProjectRecord();
+    const src = await getProjectRecord(projectId);
+    if (!src) return null;
+    const existingCodes = get().projectSummaries.map((p) => p.code);
+    const dup = duplicateProjectRecord(src, existingCodes);
+    await saveProjectRecord(dup);
+    const { snapshot: _s, ...sum } = dup;
+    void _s;
+    set((s) => ({ projectSummaries: [sum, ...s.projectSummaries] }));
+    return dup;
+  },
+
+  moveProject: async (projectId, targetEpsId) => {
+    const rec = await getProjectRecord(projectId);
+    if (rec) {
+      await saveProjectRecord({ ...rec, epsId: targetEpsId });
+    }
+    set((s) => ({
+      activeEpsId: s.project?.id === projectId ? targetEpsId : s.activeEpsId,
+      projectSummaries: s.projectSummaries.map((p) =>
+        p.id === projectId ? { ...p, epsId: targetEpsId } : p,
+      ),
+    }));
+  },
+
+  deleteProject: async (projectId) => {
+    const summaries = get().projectSummaries;
+    if (summaries.length <= 1) {
+      return { ok: false, reason: 'Cannot delete the last remaining project.' };
+    }
+    await deleteProjectRecordById(projectId);
+    const remaining = summaries.filter((p) => p.id !== projectId);
+    set({ projectSummaries: remaining });
+    if (get().project?.id === projectId && remaining[0]) {
+      await get().openProject(remaining[0].id);
+    }
+    return { ok: true };
+  },
+
+  saveEpsNodes: async (nodes) => {
+    await replaceEpsNodes(nodes);
+    set({ epsNodes: nodes });
+  },
+
+  getAllProjectRecords: async () => {
+    await get().persistActiveProjectRecord();
+    return listProjectRecords();
+  },
+
+  restoreEpsPortfolio: async (nodes, records) => {
+    await replaceEpsNodes(nodes);
+    await replaceAllProjectRecords(records);
+    const summaries: ProjectSummary[] = records.map(({ snapshot: _s, ...sum }) => {
+      void _s;
+      return sum;
+    });
+    set({ epsNodes: nodes, projectSummaries: summaries });
+    if (records[0]) {
+      await get().openProject(records[0].id);
+    }
   },
 }));

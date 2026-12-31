@@ -17,6 +17,7 @@ import type { ActivityCodeType, ActivityCodeValue, ScheduleLayout } from '@/type
 import type { FinancialPeriod, PeriodPerformanceSnapshot } from '@/types/financialPeriods';
 import type { ActivityStep } from '@/types/steps';
 import type { PrintPreset } from '@/types/print';
+import type { EpsNode, ProjectRecord } from '@/types/eps';
 
 export const APP_SETTING_KEYS = {
   locale: 'ui.locale',
@@ -371,4 +372,40 @@ export async function replaceActivityStepsForActivity(
 export async function saveActivityStepsBulk(steps: ActivityStep[]): Promise<void> {
   if (steps.length === 0) return;
   await db.activitySteps.bulkPut(steps);
+}
+
+/* ===================== v5.0 EPS Portfolio Persistence ===================== */
+
+export async function listEpsNodes(): Promise<EpsNode[]> {
+  return db.epsNodes.orderBy('order').toArray();
+}
+
+export async function replaceEpsNodes(nodes: EpsNode[]): Promise<void> {
+  await db.transaction('rw', [db.epsNodes], async () => {
+    await db.epsNodes.clear();
+    if (nodes.length > 0) await db.epsNodes.bulkPut(nodes);
+  });
+}
+
+export async function listProjectRecords(): Promise<ProjectRecord[]> {
+  return db.projectRecords.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function getProjectRecord(projectId: string): Promise<ProjectRecord | undefined> {
+  return db.projectRecords.get(projectId);
+}
+
+export async function saveProjectRecord(record: ProjectRecord): Promise<void> {
+  await db.projectRecords.put(record);
+}
+
+export async function deleteProjectRecordById(projectId: string): Promise<void> {
+  await db.projectRecords.delete(projectId);
+}
+
+export async function replaceAllProjectRecords(records: ProjectRecord[]): Promise<void> {
+  await db.transaction('rw', [db.projectRecords], async () => {
+    await db.projectRecords.clear();
+    if (records.length > 0) await db.projectRecords.bulkPut(records);
+  });
 }

@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, GitCompareArrows, Plus, Trash2, Upload, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Briefcase, CheckCircle2, ChevronDown, ChevronRight, GitCompareArrows, Plus, Trash2, Upload, X } from 'lucide-react';
 import {
+  buildBaselineFromBundlePreview,
   buildBaselineFromXerPreview,
   type BaselineFromXerPreview,
 } from '@/engine/baselineFromXer';
@@ -17,6 +18,8 @@ export function BaselinesView() {
     baselines,
     baselineActivities,
     schedule,
+    projectSummaries,
+    getAllProjectRecords,
     createBaseline,
     importBaselineSnapshot,
     setActiveBaseline,
@@ -31,6 +34,13 @@ export function BaselinesView() {
   const [xerBlName, setXerBlName] = useState('');
   const [xerSetActive, setXerSetActive] = useState(true);
   const [showUnmatched, setShowUnmatched] = useState(false);
+  const [epsPickerOpen, setEpsPickerOpen] = useState(false);
+  const [selectedEpsProjId, setSelectedEpsProjId] = useState('');
+
+  const siblingProjects = useMemo(
+    () => projectSummaries.filter((p) => p.id !== project?.id),
+    [projectSummaries, project?.id],
+  );
 
   if (!project || !schedule?.ok) return null;
 
@@ -43,6 +53,29 @@ export function BaselinesView() {
       activeActivities: activities,
       activeExchangeRates: exchangeRates,
     });
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    setXerPreview(res.preview);
+    setXerBlName(res.preview.baselineName);
+    setXerSetActive(true);
+    setShowUnmatched(false);
+  };
+
+  const handleAssignFromEps = async () => {
+    if (!selectedEpsProjId) return;
+    const recs = await getAllProjectRecords();
+    const rec = recs.find((r) => r.id === selectedEpsProjId);
+    if (!rec) return;
+    const res = buildBaselineFromBundlePreview({
+      sourceBundle: rec.snapshot,
+      sourceLabel: `${rec.code} — ${isAr ? (rec.nameAr || rec.name) : rec.name}`,
+      activeProject: project,
+      activeActivities: activities,
+      activeExchangeRates: exchangeRates,
+    });
+    setEpsPickerOpen(false);
     if (!res.ok) {
       showToast(res.error, 'error');
       return;
@@ -104,7 +137,27 @@ export function BaselinesView() {
           </p>
         </div>
 
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="assign-baseline-eps-btn"
+            disabled={siblingProjects.length === 0}
+            title={
+              siblingProjects.length === 0
+                ? isAr
+                  ? 'لا توجد مشاريع أخرى في EPS بعد'
+                  : 'No other EPS projects available yet'
+                : undefined
+            }
+            onClick={() => {
+              setSelectedEpsProjId(siblingProjects[0]?.id ?? '');
+              setEpsPickerOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-app-border-strong bg-app-surface hover:border-brand text-text-primary text-xs font-semibold cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Briefcase className="h-4 w-4 text-brand" />
+            <span>{isAr ? 'تعيين من مشروع EPS' : 'Assign from EPS Project'}</span>
+          </button>
           <input
             ref={fileInputRef}
             type="file"
@@ -267,6 +320,58 @@ export function BaselinesView() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Assign from EPS Project Picker Modal */}
+      {epsPickerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setEpsPickerOpen(false)}
+          data-testid="assign-eps-baseline-modal"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-app-border-strong bg-app-surface shadow-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="font-bold text-sm text-text-primary flex items-center gap-2">
+              <Briefcase className="h-4 w-4 text-brand" />
+              <span>{isAr ? 'تعيين خط أساس من مشروع EPS' : 'Assign Baseline from EPS Project'}</span>
+            </div>
+            <p className="text-text-muted">
+              {isAr
+                ? 'اختر مشروعاً من المحفظة لمطابقة أنشطته برمز النشاط (Activity ID) وتحويل التكاليف للعملة الأساسية.'
+                : 'Select a portfolio project to match activities by Activity ID and convert costs to base currency.'}
+            </p>
+            <select
+              value={selectedEpsProjId}
+              onChange={(e) => setSelectedEpsProjId(e.target.value)}
+              className="w-full h-9 px-2.5 rounded-md border border-app-border-strong bg-app-surface-alt"
+            >
+              {siblingProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} — {isAr ? (p.nameAr || p.name) : p.name} ({p.activityCount})
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEpsPickerOpen(false)}
+                className="h-8 px-3.5 rounded-md border border-app-border-strong bg-app-surface-alt font-semibold cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={!selectedEpsProjId}
+                onClick={() => void handleAssignFromEps()}
+                className="h-8 px-4 rounded-md bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer disabled:opacity-40"
+              >
+                {isAr ? 'معاينة المطابقة' : 'Preview Match'}
+              </button>
+            </div>
           </div>
         </div>
       )}

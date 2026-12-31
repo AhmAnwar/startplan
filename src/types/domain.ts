@@ -58,6 +58,7 @@ export type ThemeMode = 'light' | 'dark';
 export type GanttZoom = 'day' | 'week' | 'month' | 'quarter';
 
 export type ActiveView =
+  | 'projects'
   | 'schedule'
   | 'resources'
   | 'leveling'

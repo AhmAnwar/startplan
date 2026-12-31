@@ -1,6 +1,10 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Briefcase,
   CalendarDays,
+  ChevronDown,
   Database,
+  FolderKanban,
   GitBranch,
   HardHat,
   Keyboard,
@@ -9,7 +13,7 @@ import {
   Moon,
   Play,
   Redo2,
-  RotateCcw,
+  Search,
   Sun,
   Undo2,
 } from 'lucide-react';
@@ -26,16 +30,42 @@ export function RibbonBar() {
     toggleTheme,
     showToast,
     setShortcutsOpen,
-    setResetConfirmOpen,
     setScheduleF9Open,
+    setActiveView,
     autoSchedule,
     scheduleDirty,
   } = useUIStore();
-  const { project, baselines, undo, redo } = useProjectStore();
+  const { project, baselines, projectSummaries, openProject, undo, redo } = useProjectStore();
   const pastCount = useHistoryStore((s) => s.past.length);
   const futureCount = useHistoryStore((s) => s.future.length);
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
+
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherQuery, setSwitcherQuery] = useState('');
+  const switcherRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [switcherOpen]);
+
+  const filteredSummaries = useMemo(() => {
+    const q = switcherQuery.trim().toLowerCase();
+    if (!q) return projectSummaries;
+    return projectSummaries.filter(
+      (p) =>
+        p.code.toLowerCase().includes(q) ||
+        p.name.toLowerCase().includes(q) ||
+        (p.nameAr ?? '').toLowerCase().includes(q),
+    );
+  }, [projectSummaries, switcherQuery]);
 
   const activeBaseline = baselines.find((b) => b.id === project?.activeBaselineId);
 
@@ -61,13 +91,100 @@ export function RibbonBar() {
             {t.app.name}
           </span>
           {project && (
-            <span
-              title={project.code}
-              data-testid="ribbon-project-code"
-              className="hidden xl:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 whitespace-nowrap max-w-[148px] truncate"
-            >
-              {project.code}
-            </span>
+            <div ref={switcherRef} className="relative min-w-0 hidden sm:block">
+              <button
+                type="button"
+                title={`${project.code} — ${isAr ? 'تبديل المشروع' : 'Switch project'}`}
+                data-testid="ribbon-project-code"
+                onClick={() => {
+                  setSwitcherQuery('');
+                  setSwitcherOpen((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-brand-soft text-brand border border-brand/20 hover:border-brand/50 whitespace-nowrap max-w-[148px] cursor-pointer transition-colors"
+              >
+                <span className="truncate">{project.code}</span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </button>
+
+              {switcherOpen && (
+                <div
+                  data-testid="ribbon-project-switcher"
+                  className="fixed sm:absolute top-full start-0 mt-1.5 w-72 rounded-xl border border-app-border-strong bg-app-surface shadow-2xl z-50 overflow-hidden text-xs"
+                >
+                  <div className="p-2 border-b border-app-border bg-app-surface-alt">
+                    <label className="relative block">
+                      <Search className="h-3.5 w-3.5 text-text-muted absolute start-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        autoFocus
+                        value={switcherQuery}
+                        onChange={(e) => setSwitcherQuery(e.target.value)}
+                        placeholder={isAr ? 'بحث في المشاريع...' : 'Switch project...'}
+                        className="w-full h-7 ps-7 pe-2 rounded border border-app-border-strong bg-app-surface text-xs focus:outline-none focus:ring-1 focus:ring-brand"
+                      />
+                    </label>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto divide-y divide-app-border/60">
+                    {filteredSummaries.map((p) => {
+                      const isCurr = p.id === project.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSwitcherOpen(false);
+                            if (!isCurr) {
+                              void openProject(p.id).then((ok) => {
+                                if (ok) {
+                                  showToast(
+                                    isAr ? `تم فتح ${p.code}` : `Switched to ${p.code}`,
+                                    'success',
+                                  );
+                                }
+                              });
+                            }
+                          }}
+                          className={`w-full px-3 py-2 flex items-center gap-2 text-start cursor-pointer transition-colors ${
+                            isCurr
+                              ? 'bg-brand-soft text-brand font-semibold'
+                              : 'hover:bg-app-surface-alt text-text-primary'
+                          }`}
+                        >
+                          <Briefcase className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span dir="ltr" className="font-mono font-bold truncate">{p.code}</span>
+                              <span className="text-[10px] font-mono text-text-muted shrink-0">
+                                {p.activityCount}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-text-muted truncate">
+                              {isAr ? (p.nameAr || p.name) : p.name}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                    {filteredSummaries.length === 0 && (
+                      <div className="p-3 text-center text-text-muted text-[11px]">
+                        {isAr ? 'لا توجد مشاريع مطابقة' : 'No matching projects'}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="switcher-open-eps-view"
+                    onClick={() => {
+                      setSwitcherOpen(false);
+                      setActiveView('projects');
+                    }}
+                    className="w-full px-3 py-2 border-t border-app-border bg-app-surface-alt hover:bg-brand hover:text-white flex items-center justify-center gap-1.5 font-semibold text-brand transition-colors cursor-pointer"
+                  >
+                    <FolderKanban className="h-3.5 w-3.5" />
+                    <span>{isAr ? 'إدارة كل المشاريع (EPS)' : 'Open Projects Portfolio (EPS)'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -183,18 +300,6 @@ export function RibbonBar() {
         </button>
 
         <div className="h-5 w-px bg-app-border mx-1 hidden sm:block" />
-
-        {/* Reset Seed */}
-        <button
-          type="button"
-          onClick={() => setResetConfirmOpen(true)}
-          data-testid="ribbon-reset-btn"
-          title={t.ribbon.resetSeed}
-          className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:bg-app-border/50 text-xs font-medium text-text-secondary transition-colors cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t.ribbon.resetSeed}</span>
-        </button>
 
         {/* Language Toggle (RTL / LTR) */}
         <button

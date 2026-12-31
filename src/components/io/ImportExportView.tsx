@@ -7,9 +7,10 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
-  RotateCcw,
+  FolderTree,
   Upload,
 } from 'lucide-react';
+import { DEFAULT_GENERAL_EPS_ID } from '@/engine/eps';
 import { computeEvm } from '@/engine/evm';
 import { exportExcelUint8Array } from '@/engine/exporters/excelExporter';
 import { parseAndValidateJsonBackup } from '@/engine/exporters/jsonBackup';
@@ -22,15 +23,17 @@ import type { ImportDiagnostic } from '@/types/io';
 import { downloadBinaryFile, downloadTextFile } from '@/utils/download';
 
 export function ImportExportView() {
-  const { locale, tcpiBasis, showToast, setActiveView, setResetConfirmOpen, setSpreadsheetImportOpen, setResourceImportModalOpen } = useUIStore();
+  const { locale, tcpiBasis, showToast, setActiveView, setSpreadsheetImportOpen, setResourceImportModalOpen } = useUIStore();
   const {
     project,
     schedule,
     calendars,
     activities,
     baselineActivities,
+    epsNodes,
+    activeEpsId,
     getProjectBundle,
-    importBundle,
+    importBundleAsProject,
     exportBackupJson,
     restoreBackupProjects,
   } = useProjectStore();
@@ -39,6 +42,8 @@ export function ImportExportView() {
   const [diagnostics, setDiagnostics] = useState<ImportDiagnostic[]>([]);
   const [importing, setImporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [targetEpsId, setTargetEpsId] = useState<string>(activeEpsId || DEFAULT_GENERAL_EPS_ID);
+  const [replaceActive, setReplaceActive] = useState(false);
 
   if (!project || !schedule?.ok) return null;
 
@@ -146,12 +151,15 @@ export function ImportExportView() {
     try {
       const text = await file.text();
       const result = format === 'xer' ? parseXer(text) : parseMspXml(text);
-      await importBundle(result.bundle);
+      const resolvedEps = epsNodes.some((n) => n.id === targetEpsId)
+        ? targetEpsId
+        : (epsNodes[0]?.id ?? DEFAULT_GENERAL_EPS_ID);
+      await importBundleAsProject(result.bundle, resolvedEps, replaceActive);
       setDiagnostics(result.diagnostics);
       showToast(
         isAr
-          ? `تم استيراد ${result.bundle.activities.length} نشاطًا بنجاح`
-          : `Imported ${result.bundle.activities.length} activities successfully`,
+          ? `تم استيراد ${result.bundle.activities.length} نشاطًا (${replaceActive ? 'تحديث المشروع المفتوح' : 'مشروع جديد في EPS'})`
+          : `Imported ${result.bundle.activities.length} activities (${replaceActive ? 'replaced active project' : 'new project in EPS'})`,
         'success',
       );
     } catch (err) {
@@ -215,6 +223,43 @@ export function ImportExportView() {
           disabled={exportingPdf}
           onClick={() => void handleExportPdf()}
         />
+      </div>
+
+      {/* EPS Import Target Bar */}
+      <div className="rounded-xl border border-brand/25 bg-brand-soft/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-bold text-text-primary">
+            <FolderTree className="h-4 w-4 text-brand" />
+            <span>{isAr ? 'وجهة استيراد .XER / .XML:' : '.XER / .XML Import Target:'}</span>
+          </span>
+          <select
+            value={targetEpsId}
+            data-testid="io-target-eps-select"
+            onChange={(e) => setTargetEpsId(e.target.value)}
+            disabled={replaceActive}
+            className="h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface text-xs disabled:opacity-50"
+          >
+            {epsNodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.code} — {isAr ? (n.nameAr || n.name) : n.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label className="inline-flex items-center gap-2 cursor-pointer text-text-secondary font-medium">
+          <input
+            type="checkbox"
+            checked={replaceActive}
+            data-testid="io-replace-active-checkbox"
+            onChange={(e) => setReplaceActive(e.target.checked)}
+            className="accent-brand"
+          />
+          <span>
+            {isAr
+              ? 'استبدال المشروع المفتوح حالياً (بدلاً من إنشاء مشروع جديد)'
+              : 'Replace currently open project (instead of creating new)'}
+          </span>
+        </label>
       </div>
 
       {/* Import Section */}
@@ -342,15 +387,6 @@ export function ImportExportView() {
                 className="hidden"
               />
             </label>
-            <button
-              type="button"
-              data-testid="io-reset-btn"
-              onClick={() => setResetConfirmOpen(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md border border-critical/30 text-critical hover:bg-critical-soft text-xs font-semibold cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{isAr ? 'استعادة المشروع النموذجي' : 'Reset to Sample'}</span>
-            </button>
           </div>
         </div>
       </div>

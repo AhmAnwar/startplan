@@ -9,6 +9,7 @@ export const en = {
     phaseLabel: 'Phase',
   },
   nav: {
+    projects: 'Projects (EPS)',
     schedule: 'Schedule & Gantt',
     resources: 'Resources',
     leveling: 'Resource Leveling',
@@ -90,7 +91,7 @@ export const en = {
   daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   status: {
     engineLabel: 'CPM Engine',
-    phase1Badge: 'Production Ready — v4.3.1',
+    phase1Badge: 'Production Ready — v5.0',
     dbName: 'DB: StartPlanDB',
   },
   common: {

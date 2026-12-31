@@ -61,6 +61,13 @@ vi.mock('@/db/repository', () => ({
   replacePrintPresets: vi.fn(async () => undefined),
   replaceScheduleLayouts: vi.fn(async () => undefined),
   updateProjectMeta: vi.fn(async () => undefined),
+  listEpsNodes: vi.fn(async () => []),
+  replaceEpsNodes: vi.fn(async () => undefined),
+  listProjectRecords: vi.fn(async () => []),
+  getProjectRecord: vi.fn(async () => undefined),
+  saveProjectRecord: vi.fn(async () => undefined),
+  deleteProjectRecordById: vi.fn(async () => undefined),
+  replaceAllProjectRecords: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/db/schema', () => ({ db: {} }));

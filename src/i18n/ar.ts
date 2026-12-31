@@ -9,6 +9,7 @@ export const ar = {
     phaseLabel: 'المرحلة',
   },
   nav: {
+    projects: 'المشاريع (EPS)',
     schedule: 'الجدول الزمني وجانت',
     resources: 'الموارد',
     leveling: 'موازنة الموارد',
@@ -90,7 +91,7 @@ export const ar = {
   daysShort: ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
   status: {
     engineLabel: 'محرك المسار الحرج',
-    phase1Badge: 'جاهز للإنتاج — الإصدار 4.3.1',
+    phase1Badge: 'جاهز للإنتاج — الإصدار 5.0',
     dbName: 'قاعدة البيانات: StartPlanDB',
   },
   common: {

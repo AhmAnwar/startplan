@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
+import { ProjectsEpsView } from '@/components/eps/ProjectsEpsView';
 import { ScheduleView } from '@/components/schedule/ScheduleView';
 import { ResourcesView } from '@/components/resources/ResourcesView';
 import { ResourceLevelingView } from '@/components/resources/ResourceLevelingView';
@@ -11,7 +12,6 @@ import { DcmaAuditView } from '@/components/analysis/DcmaAuditView';
 import { TiaView } from '@/components/analysis/TiaView';
 import { CalendarsView } from '@/components/settings/CalendarsView';
 import { ShortcutsModal } from '@/components/common/ShortcutsModal';
-import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ScheduleF9Modal } from '@/components/schedule/ScheduleF9Modal';
 import { TaskInspectorModal } from '@/components/schedule/TaskInspectorModal';
 import { SpreadsheetImportModal } from '@/components/schedule/SpreadsheetImportModal';
@@ -31,9 +31,7 @@ export function App() {
     activeView,
     initialized,
     shortcutsOpen,
-    resetConfirmOpen,
     setShortcutsOpen,
-    setResetConfirmOpen,
     setInspectorActivityId,
     setColumnChooserOpen,
     setPrintModalOpen,
@@ -53,7 +51,7 @@ export function App() {
     showToast,
     initPreferences,
   } = useUIStore();
-  const { loading, error, bootstrap, undo, redo, resetToSeed, moveActivitiesToWbs } = useProjectStore();
+  const { loading, error, bootstrap, undo, redo, moveActivitiesToWbs } = useProjectStore();
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
 
@@ -88,7 +86,6 @@ export function App() {
         setRenumberModalOpen(false);
         setFillDownModalOpen(false);
         setShortcutsOpen(false);
-        setResetConfirmOpen(false);
         return;
       }
 
@@ -187,7 +184,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setResetConfirmOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setResourceImportModalOpen, setUnitsOfMeasureModalOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, toggleSidebarCollapsed, setClipboard]);
+  }, [undo, redo, moveActivitiesToWbs, showToast, isAr, shortcutsOpen, setShortcutsOpen, setInspectorActivityId, setColumnChooserOpen, setPrintModalOpen, setActivityCodesModalOpen, setGroupFilterModalOpen, setScheduleF9Open, setGlobalChangeOpen, setSpreadsheetImportOpen, setResourceImportModalOpen, setUnitsOfMeasureModalOpen, setPasteModalTargetWbsId, setQuickAssignMode, setRenumberModalOpen, setFillDownModalOpen, toggleSidebarCollapsed, setClipboard]);
 
   if (!initialized || loading) {
     return (
@@ -213,6 +210,7 @@ export function App() {
 
   return (
     <AppShell>
+      {activeView === 'projects' && <ProjectsEpsView />}
       {activeView === 'schedule' && <ScheduleView />}
       {activeView === 'resources' && <ResourcesView />}
       {activeView === 'leveling' && <ResourceLevelingView />}
@@ -234,19 +232,6 @@ export function App() {
       <FillDownModal />
       <ScheduleF9Modal />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <ConfirmDialog
-        open={resetConfirmOpen}
-        danger
-        title={t.ribbon.resetSeed}
-        message={t.ribbon.resetConfirm}
-        confirmLabel={t.common.confirm}
-        cancelLabel={t.common.cancel}
-        onCancel={() => setResetConfirmOpen(false)}
-        onConfirm={() => {
-          setResetConfirmOpen(false);
-          void resetToSeed().then(() => showToast(t.app.seedLoaded, 'success'));
-        }}
-      />
     </AppShell>
   );
 }

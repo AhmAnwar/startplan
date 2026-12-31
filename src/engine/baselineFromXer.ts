@@ -15,6 +15,7 @@ import type {
   ExchangeRate,
   Project,
 } from '@/types/domain';
+import type { ProjectBundle } from '@/types/io';
 import { computeSchedule } from './cpm';
 import { createRateMap, getRateToBase } from './currency';
 import { parseXer } from './xerParser';
@@ -48,24 +49,22 @@ export interface BuildBaselineFromXerInput {
   customBaselineName?: string;
 }
 
-export function buildBaselineFromXerPreview(
-  input: BuildBaselineFromXerInput,
-): { ok: true; preview: BaselineFromXerPreview } | { ok: false; error: string } {
-  const { xerText, activeProject, activeActivities, activeExchangeRates } = input;
-  let parsed;
-  try {
-    parsed = parseXer(xerText);
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Failed to parse .xer file.',
-    };
-  }
+export interface BuildBaselineFromBundleInput {
+  sourceBundle: ProjectBundle;
+  sourceLabel?: string;
+  activeProject: Project;
+  activeActivities: Activity[];
+  activeExchangeRates: ExchangeRate[];
+  customBaselineName?: string;
+}
 
-  const xerBundle = parsed.bundle;
+export function buildBaselineFromBundlePreview(
+  input: BuildBaselineFromBundleInput,
+): { ok: true; preview: BaselineFromXerPreview } | { ok: false; error: string } {
+  const { sourceBundle: xerBundle, activeProject, activeActivities, activeExchangeRates } = input;
   const xerSched = computeSchedule(xerBundle);
   if (!xerSched.ok) {
-    return { ok: false, error: `XER schedule has circular logic: ${xerSched.error.message}` };
+    return { ok: false, error: `Source schedule has circular logic: ${xerSched.error.message}` };
   }
 
   const baseCurr = activeProject.baseCurrency.toUpperCase();
@@ -98,11 +97,11 @@ export function buildBaselineFromXerPreview(
 
   const defaultName =
     input.customBaselineName?.trim() ||
-    (input.fileName ? input.fileName.replace(/\.xer$/i, '') : '') ||
+    input.sourceLabel?.trim() ||
     xerBundle.project.name ||
-    `XER Baseline (${xerBundle.project.code})`;
+    `Baseline (${xerBundle.project.code})`;
 
-  const blId = `bl-xer-${Date.now()}`;
+  const blId = `bl-ext-${Date.now()}`;
   const now = new Date().toISOString();
 
   const baseline: Baseline = {
@@ -110,7 +109,7 @@ export function buildBaselineFromXerPreview(
     projectId: activeProject.id,
     name: defaultName,
     nameAr: defaultName,
-    description: `Imported from XER (${xerBundle.project.code}, DD ${xerBundle.project.dataDate})`,
+    description: `Assigned from ${xerBundle.project.code} (DD ${xerBundle.project.dataDate})`,
     dataDate: xerBundle.project.dataDate,
     createdAt: now,
     isActive: false,
@@ -175,4 +174,26 @@ export function buildBaselineFromXerPreview(
       diagnostics,
     },
   };
+}
+
+export function buildBaselineFromXerPreview(
+  input: BuildBaselineFromXerInput,
+): { ok: true; preview: BaselineFromXerPreview } | { ok: false; error: string } {
+  let parsed;
+  try {
+    parsed = parseXer(input.xerText);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to parse .xer file.',
+    };
+  }
+  return buildBaselineFromBundlePreview({
+    sourceBundle: parsed.bundle,
+    sourceLabel: input.fileName ? input.fileName.replace(/\.xer$/i, '') : undefined,
+    activeProject: input.activeProject,
+    activeActivities: input.activeActivities,
+    activeExchangeRates: input.activeExchangeRates,
+    customBaselineName: input.customBaselineName,
+  });
 }

@@ -5,6 +5,7 @@ import {
   Clock4,
   Diff,
   FileDown,
+  FolderKanban,
   GanttChartSquare,
   GitCompareArrows,
   PanelLeftClose,
@@ -23,8 +24,9 @@ import { useUIStore } from '@/store/useUIStore';
 const NAV_ITEMS: Array<{
   id: ActiveView;
   icon: typeof GanttChartSquare;
-  labelKey: 'schedule' | 'resources' | 'leveling' | 'evm' | 'dcma' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
+  labelKey: 'projects' | 'schedule' | 'resources' | 'leveling' | 'evm' | 'dcma' | 'compare' | 'tia' | 'calendars' | 'baselines' | 'io';
 }> = [
+  { id: 'projects', icon: FolderKanban, labelKey: 'projects' },
   { id: 'schedule', icon: GanttChartSquare, labelKey: 'schedule' },
   { id: 'resources', icon: Users, labelKey: 'resources' },
   { id: 'leveling', icon: SlidersHorizontal, labelKey: 'leveling' },
