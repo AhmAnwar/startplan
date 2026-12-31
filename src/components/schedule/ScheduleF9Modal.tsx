@@ -270,7 +270,7 @@ export function ScheduleF9Modal() {
                 defaultTime="08:00"
                 value={newDataDate}
                 onChange={setNewDataDate}
-                className="w-auto min-w-[228px] max-w-[300px]"
+                className="w-auto min-w-[272px] max-w-[340px]"
                 inputClassName="h-8 text-xs px-2.5 bg-app-surface-alt"
               />
               <button

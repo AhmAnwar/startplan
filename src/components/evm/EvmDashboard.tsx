@@ -53,6 +53,7 @@ export function EvmDashboard() {
     activities,
     resources,
     assignments,
+    activitySteps,
     exchangeRates,
     baselines,
     baselineActivities,
@@ -78,11 +79,12 @@ export function EvmDashboard() {
       baselineActivities,
       resources,
       assignments,
+      activitySteps,
       exchangeRates,
       tcpiBasis,
       granularity,
     });
-  }, [project, calendars, activities, schedule, baselineActivities, resources, assignments, exchangeRates, tcpiBasis, granularity]);
+  }, [project, calendars, activities, schedule, baselineActivities, resources, assignments, activitySteps, exchangeRates, tcpiBasis, granularity]);
 
   const closedPeriodsCount = useMemo(
     () => financialPeriods.filter((p) => p.status === 'closed').length,
@@ -261,11 +263,16 @@ export function EvmDashboard() {
 
           <select
             value={project.evBasis}
+            title={
+              isAr
+                ? 'الأساس الافتراضي عند غياب نوع نسبة الإنجاز على النشاط (الأنشطة تستخدم نوعها الخاص: فعلي / مدة / وحدات)'
+                : 'Default EV basis when an activity has no % Complete Type set (activities use their own Physical / Duration / Units type)'
+            }
             onChange={(e) => void updateProjectFields({ evBasis: e.target.value as EVBasis })}
             className="h-8 px-2 rounded-md bg-app-surface border border-app-border text-text-primary"
           >
-            <option value="physical">{isAr ? 'الإنجاز الفعلي %' : 'Physical %'}</option>
-            <option value="duration">{isAr ? 'إنجاز المدة %' : 'Duration %'}</option>
+            <option value="physical">{isAr ? 'الافتراضي: فعلي %' : 'Default: Physical %'}</option>
+            <option value="duration">{isAr ? 'الافتراضي: مدة %' : 'Default: Duration %'}</option>
           </select>
 
           <div className="flex rounded-md border border-app-border overflow-hidden">

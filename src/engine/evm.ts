@@ -37,6 +37,8 @@ import { CalendarEngine, buildCalendarMap } from './calendar';
 import { computeAssignmentCost, createRateMap, toBaseCurrency } from './currency';
 import { formatISODate, parseISODate } from './dateUtils';
 import { distributeUnitsByCurve } from './resourceCurves';
+import { computeActivityPercentCompletes } from '@/utils/activityDetails';
+import type { ActivityStep } from '@/types/steps';
 
 export interface ComputeEvmInput {
   project: Project;
@@ -47,6 +49,8 @@ export interface ComputeEvmInput {
   /** Optional resource/assignment data enabling P6 non-linear resource curve PV distribution */
   resources?: Resource[];
   assignments?: ResourceAssignment[];
+  /** Optional Activity Steps for step-driven Physical % calculation */
+  activitySteps?: ActivityStep[];
   exchangeRates?: ExchangeRate[];
   dataDate?: string;
   evBasis?: EVBasis;
@@ -203,6 +207,7 @@ function prorationFactor(
 export function computeEvm(input: ComputeEvmInput): EvmReport {
   const { project, calendars, activities, schedule, baselineActivities } = input;
   const dataDate = input.dataDate ?? project.dataDate;
+  const hasExplicitEvBasisOverride = input.evBasis !== undefined;
   const evBasis = input.evBasis ?? project.evBasis;
   const eacFormula = input.eacFormula ?? project.eacFormula;
   const tcpiBasis: TcpiBasis = input.tcpiBasis ?? 'bac';
@@ -263,11 +268,19 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
     ? createRateMap(project.baseCurrency, input.exchangeRates ?? [])
     : null;
   const asgsByAct = new Map<string, ResourceAssignment[]>();
-  if (hasCurveData) {
-    for (const asg of input.assignments!) {
+  if (input.assignments?.length) {
+    for (const asg of input.assignments) {
       const list = asgsByAct.get(asg.activityId) ?? [];
       list.push(asg);
       asgsByAct.set(asg.activityId, list);
+    }
+  }
+  const stepsByAct = new Map<string, ActivityStep[]>();
+  if (input.activitySteps?.length) {
+    for (const st of input.activitySteps) {
+      const list = stepsByAct.get(st.activityId) ?? [];
+      list.push(st);
+      stepsByAct.set(st.activityId, list);
     }
   }
 
@@ -354,8 +367,19 @@ export function computeEvm(input: ComputeEvmInput): EvmReport {
     if (blStart < minEpoch) minEpoch = blStart;
     if (blEnd > maxEpoch) maxEpoch = blEnd;
 
-    const pctRaw =
-      evBasis === 'physical' ? act.physicalPercentComplete : act.durationPercentComplete;
+    const pcts = computeActivityPercentCompletes(act, {
+      assignments: asgsByAct.get(act.id),
+      steps: stepsByAct.get(act.id),
+    });
+    const pctRaw = hasExplicitEvBasisOverride
+      ? evBasis === 'physical'
+        ? pcts.physicalPct
+        : pcts.durationPct
+      : act.percentCompleteType
+        ? pcts.activityPct
+        : evBasis === 'physical'
+          ? pcts.physicalPct
+          : pcts.durationPct;
     const pctSafe = Number.isFinite(pctRaw) ? pctRaw : 0;
     const pct = Math.min(100, Math.max(0, pctSafe));
 

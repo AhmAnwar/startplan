@@ -633,7 +633,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (normalizedPatch.physicalPercentComplete !== undefined) {
       const n = Number(normalizedPatch.physicalPercentComplete);
       if (Number.isFinite(n)) {
-        normalizedPatch.physicalPercentComplete = Math.max(0, Math.min(100, Math.round(n)));
+        normalizedPatch.physicalPercentComplete = Math.max(0, Math.min(100, Math.round(n * 100) / 100));
       } else {
         delete normalizedPatch.physicalPercentComplete;
       }
@@ -641,7 +641,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (normalizedPatch.durationPercentComplete !== undefined) {
       const n = Number(normalizedPatch.durationPercentComplete);
       if (Number.isFinite(n)) {
-        normalizedPatch.durationPercentComplete = Math.max(0, Math.min(100, Math.round(n)));
+        normalizedPatch.durationPercentComplete = Math.max(0, Math.min(100, Math.round(n * 100) / 100));
       } else {
         delete normalizedPatch.durationPercentComplete;
       }
@@ -649,13 +649,27 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     const updated: Activity = { ...existing, ...normalizedPatch };
 
-    // Keep remainingDurationDays in sync when durationDays or durationPercentComplete
-    // changes without an explicit remainingDurationDays override (critical for .xer imports
-    // where remainingDurationDays is always populated!).
-    if (!('remainingDurationDays' in normalizedPatch)) {
-      const isCompleted = Boolean(updated.actualFinish);
-      const isInProgress = Boolean(updated.actualStart) && !isCompleted;
-      const nextDur = updated.nodeType === 'milestone' ? 0 : updated.durationDays;
+    // Keep remainingDurationDays and durationPercentComplete in sync strictly with EACH OTHER
+    // (NEVER touching physicalPercentComplete — P6 strict decoupling in Physical mode!).
+    const isCompleted = Boolean(updated.actualFinish);
+    const isInProgress = Boolean(updated.actualStart) && !isCompleted;
+    const nextDur = updated.nodeType === 'milestone' ? 0 : updated.durationDays;
+    if ('remainingDurationDays' in normalizedPatch) {
+      if (isCompleted || updated.nodeType === 'milestone') {
+        updated.remainingDurationDays = 0;
+        if (isCompleted) updated.durationPercentComplete = 100;
+      } else if (!isInProgress) {
+        if (normalizedPatch.durationPercentComplete === undefined) {
+          updated.durationPercentComplete = 0;
+        }
+      } else if (normalizedPatch.durationPercentComplete === undefined) {
+        const rem = Math.max(0, updated.remainingDurationDays ?? nextDur);
+        updated.durationPercentComplete =
+          nextDur > 0
+            ? Math.max(0, Math.min(100, Math.round(((nextDur - rem) / nextDur) * 10000) / 100))
+            : 0;
+      }
+    } else {
       if (isCompleted || updated.nodeType === 'milestone' || nextDur === 0) {
         if (existing.remainingDurationDays !== undefined || updated.nodeType === 'milestone') {
           updated.remainingDurationDays = 0;
@@ -679,7 +693,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           nextDur > 0
             ? Math.max(
                 0,
-                Math.min(100, Math.round((1 - updated.remainingDurationDays / nextDur) * 100)),
+                Math.min(
+                  100,
+                  Math.round(((nextDur - updated.remainingDurationDays) / nextDur) * 10000) / 100,
+                ),
               )
             : 0;
       }

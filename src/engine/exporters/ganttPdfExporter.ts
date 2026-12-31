@@ -570,6 +570,7 @@ export async function generateGanttPdf(input: GenerateGanttPdfInput): Promise<Ui
     locale,
     baseCurrency: project.baseCurrency,
     defaultCalendarId: project.defaultCalendarId,
+    dataDate: project.dataDate,
     calendars,
     wbsNodes,
     activities,

@@ -36,11 +36,14 @@ import {
   getActivityP6Type,
   getActivityTypeShortLabel,
   getDurationTypeShortLabel,
+  getMilestoneEffectiveDate,
+  isMilestoneType,
   isSummaryOrEffortActivity,
 } from '@/utils/activityTypes';
 import {
   computeActivityCostBreakdown,
   computeActivityDurationSummary,
+  computeActivityPercentCompletes,
   normalizePercentCompleteType,
 } from '@/utils/activityDetails';
 
@@ -903,7 +906,11 @@ function computeActivityEvmNumbers(
   const bl = ctx.baselineByActivityId.get(act.id);
   const bac = fin(bl?.plannedCostBase ?? scheduled?.plannedCostBase ?? 0);
   const ac = fin(scheduled?.actualCostBase ?? 0);
-  const pct = Math.min(100, Math.max(0, fin(act.physicalPercentComplete))) / 100;
+  const pcts = computeActivityPercentCompletes(act, {
+    assignments: ctx.assignmentsByActivityId.get(act.id),
+    steps: ctx.stepsByActivityId.get(act.id),
+  });
+  const pct = Math.min(100, Math.max(0, fin(pcts.activityPct))) / 100;
   const ev = bac * pct;
 
   // Approximate linear PV fraction up to dataDate (finite-safe)
@@ -1088,26 +1095,49 @@ export function formatActivityCell(
       return { text: pathNum ? `P${pathNum}` : '—', tone: pathNum === 1 ? 'critical' : pathNum ? 'neutral' : 'muted', numericValue: pathNum };
     }
     case 'status': {
-      if (act.actualFinish || act.physicalPercentComplete >= 100) return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
-      if (act.actualStart || act.physicalPercentComplete > 0) return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
+      const p6T = getActivityP6Type(act);
+      if (isMilestoneType(p6T)) {
+        return getMilestoneEffectiveDate(act)
+          ? { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' }
+          : { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
+      }
+      if (act.actualFinish) return { text: isAr ? 'مكتمل' : 'Completed', tone: 'positive' };
+      if (act.actualStart) return { text: isAr ? 'قيد التنفيذ' : 'In Progress', tone: 'neutral' };
       return { text: isAr ? 'لم يبدأ' : 'Not Started', tone: 'muted' };
     }
     case 'critical':
       return { text: isCrit ? (isAr ? 'نعم' : 'Yes') : isAr ? 'لا' : 'No', tone: isCrit ? 'critical' : 'muted' };
-    case 'physicalPercent':
-      return { text: `${Math.round(fin(act.physicalPercentComplete))}%`, tone: 'neutral', numericValue: fin(act.physicalPercentComplete) };
-    case 'durationPercent':
-      return { text: `${Math.round(fin(act.durationPercentComplete))}%`, tone: 'neutral', numericValue: fin(act.durationPercentComplete) };
+    case 'physicalPercent': {
+      const pcts = computeActivityPercentCompletes(act, {
+        assignments: ctx.assignmentsByActivityId.get(act.id),
+        steps: ctx.stepsByActivityId.get(act.id),
+      });
+      const v = Number(pcts.physicalPct.toFixed(1));
+      return { text: `${v}%`, tone: 'neutral', numericValue: pcts.physicalPct };
+    }
+    case 'durationPercent': {
+      const pcts = computeActivityPercentCompletes(act, {
+        assignments: ctx.assignmentsByActivityId.get(act.id),
+        steps: ctx.stepsByActivityId.get(act.id),
+      });
+      const v = Number(pcts.durationPct.toFixed(1));
+      return { text: `${v}%`, tone: 'neutral', numericValue: pcts.durationPct };
+    }
     case 'performancePercent': {
-      const pct = Math.round(fin(act.physicalPercentComplete));
-      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
+      const pcts = computeActivityPercentCompletes(act, {
+        assignments: ctx.assignmentsByActivityId.get(act.id),
+        steps: ctx.stepsByActivityId.get(act.id),
+      });
+      const v = Number(pcts.activityPct.toFixed(1));
+      return { text: `${v}%`, tone: 'neutral', numericValue: pcts.activityPct };
     }
     case 'unitsPercent': {
-      const u = computeActivityUnits(act.id, ctx);
-      const totB = u.bLab + u.bNLab;
-      const totA = u.aLab + u.aNLab;
-      const pct = totB > 0 ? Math.min(100, Math.round((totA / totB) * 100)) : 0;
-      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
+      const pcts = computeActivityPercentCompletes(act, {
+        assignments: ctx.assignmentsByActivityId.get(act.id),
+        steps: ctx.stepsByActivityId.get(act.id),
+      });
+      const v = Number(pcts.unitsPct.toFixed(1));
+      return { text: `${v}%`, tone: 'neutral', numericValue: pcts.unitsPct };
     }
     case 'priority':
       return { text: String(act.priority ?? 0), tone: (act.priority ?? 0) > 0 ? 'positive' : 'muted', numericValue: act.priority ?? 0 };
@@ -1322,6 +1352,20 @@ function formatSummaryRollupCell(
       return { text: `${Math.round(fin(rollup?.physicalPercentComplete))}%`, tone: 'neutral' };
     case 'durationPercent':
       return { text: `${Math.round(fin(rollup?.durationPercentComplete))}%`, tone: 'neutral' };
+    case 'unitsPercent': {
+      let totA = 0;
+      let totAC = 0;
+      let totB = 0;
+      for (const id of descendantIds) {
+        const u = computeActivityUnits(id, ctx);
+        totA += u.aLab + u.aNLab;
+        totAC += u.acLab + u.acNLab;
+        totB += u.bLab + u.bNLab;
+      }
+      const denom = totAC > 0 ? totAC : totB;
+      const pct = denom > 0 ? Math.min(100, Math.round((totA / denom) * 100)) : 0;
+      return { text: `${pct}%`, tone: 'neutral', numericValue: pct };
+    }
     case 'budgetedCost':
       return { text: fmtMoney(rollup?.plannedCostBase ?? 0, ctx.baseCurrency), tone: 'neutral' };
     case 'actualCost':

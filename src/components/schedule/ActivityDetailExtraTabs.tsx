@@ -24,6 +24,7 @@ import {
   computeActivityDurationSummary,
   computeActivityExpensesSummary,
   computeActivityLaborUnits,
+  computeActivityPercentCompletes,
 } from '@/utils/activityDetails';
 import { getActivityDurationType, getActivityP6Type, isMilestoneType, recalculateDurationUnits } from '@/utils/activityTypes';
 import {
@@ -56,6 +57,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
     calendars,
     resources,
     assignments,
+    activitySteps,
     updateActivity,
   } = useProjectStore();
 
@@ -73,6 +75,18 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
     : Boolean(activity.actualFinish);
 
   const laborUnits = computeActivityLaborUnits(activity.id, assignments, resources);
+  const pcts = computeActivityPercentCompletes(activity, {
+    assignments,
+    steps: activitySteps,
+    strictNotStartedZero: true,
+  });
+  const pctTypeLabel =
+    pcts.type === 'CP_Drtn'
+      ? isAr ? 'المدة' : 'Duration'
+      : pcts.type === 'CP_Units'
+        ? isAr ? 'الوحدات' : 'Units'
+        : isAr ? 'الإنجاز الفعلي' : 'Physical';
+  const fmtPct = (v: number) => `${Number.isInteger(v) ? v : Number(v.toFixed(1))}%`;
   const primResId =
     p6Type === 'TT_Rsrc'
       ? (activity.primaryResourceId ?? assignments.find((a) => a.activityId === activity.id)?.resourceId)
@@ -123,9 +137,9 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
       const start = scheduled?.earlyStart ?? dataDate;
       await updateActivity(activity.id, {
         actualStart: start,
-        durationPercentComplete: Math.max(10, activity.durationPercentComplete || 0),
+        durationPercentComplete: activity.durationPercentComplete || 0,
         remainingDurationDays:
-          isMilestone ? 0 : Math.max(1, activity.remainingDurationDays ?? activity.durationDays),
+          isMilestone ? 0 : Math.max(0, activity.remainingDurationDays ?? activity.durationDays),
       });
     }
   };
@@ -176,7 +190,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
       {/* Row 1: Duration (compact) + Status & Actuals (spacious) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
         {/* Duration Card */}
-        <div className="lg:col-span-4 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2.5">
+        <div className="lg:col-span-4 min-w-0 p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2.5">
           <div className="space-y-2.5 min-w-0">
             <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
               {isAr ? 'المدة (أيام)' : 'Duration (days)'}
@@ -240,7 +254,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
         </div>
 
         {/* Status & Actuals Card */}
-        <div className="lg:col-span-8 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
+        <div className="lg:col-span-8 min-w-0 p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
           <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
             {isAr ? 'الحالة والتواريخ الفعلية' : 'Status & Actuals'}
           </div>
@@ -370,23 +384,175 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
 
             {actualDateError && <p className="text-[10px] text-rose-500">{actualDateError}</p>}
 
+            {/* P6 % Complete Breakdown (decoupled Physical / Duration / Units + Activity % driver) */}
+            <div className="pt-2 border-t border-app-border/60 space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="text-[10.5px] font-bold text-text-secondary uppercase tracking-wide">
+                    {isAr ? 'نسب الإنجاز (% Complete)' : '% Complete'}
+                  </span>
+                  <span
+                    data-testid="status-pct-type-badge"
+                    className="text-[9.5px] px-1.5 py-0.5 rounded bg-brand/15 text-brand font-semibold whitespace-nowrap"
+                  >
+                    {isAr ? `النوع: ${pctTypeLabel}` : `Type: ${pctTypeLabel}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 font-mono text-[10.5px] whitespace-nowrap">
+                  <span className="text-text-muted">{isAr ? 'نسبة النشاط:' : 'Activity %:'}</span>
+                  <span
+                    data-testid="status-activity-pct"
+                    className="px-1.5 py-0.5 rounded bg-brand text-white font-bold tabular-nums"
+                  >
+                    {fmtPct(pcts.activityPct)}
+                  </span>
+                </div>
+              </div>
+
+              <div className={`grid grid-cols-1 gap-2 min-w-0 ${pcts.hasUnits || pcts.type === 'CP_Units' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                {/* Physical % Complete */}
+                <label className="space-y-0.5 min-w-0">
+                  <div className="flex items-center justify-between gap-1 min-w-0">
+                    <span className={`text-[10px] truncate ${pcts.type === 'CP_Phys' ? 'font-bold text-brand' : 'text-text-muted'}`}>
+                      {isAr ? 'الإنجاز الفعلي %' : 'Physical %'}
+                      {pcts.type === 'CP_Phys' ? ' ★' : ''}
+                    </span>
+                    {activity.drivePhysicalFromSteps && pcts.stepsPct !== null && (
+                      <span className="text-[9px] px-1 rounded bg-app-surface border border-app-border text-text-muted shrink-0">
+                        {isAr ? 'خطوات' : 'Steps'}
+                      </span>
+                    )}
+                  </div>
+                  {pcts.isNotStarted || pcts.isCompleted || isMilestone || (activity.drivePhysicalFromSteps && pcts.stepsPct !== null) ? (
+                    <div
+                      data-testid="status-physical-pct"
+                      title={
+                        pcts.isNotStarted
+                          ? isAr ? 'ابدأ النشاط أولاً لتعديل نسبة الإنجاز الفعلي' : 'Mark Started to enter Physical %'
+                          : pcts.isCompleted
+                            ? isAr ? 'مكتمل (100%)' : 'Completed (100%)'
+                            : isAr ? 'تُحسب تلقائياً من الخطوات الموزونة' : 'Auto-derived from weighted Activity Steps'
+                      }
+                      className={`w-full h-7 px-2 flex items-center rounded border font-mono text-[11px] tabular-nums bg-app-surface/70 text-text-secondary ${
+                        pcts.type === 'CP_Phys' ? 'border-brand/60 font-semibold text-text-primary' : 'border-app-border'
+                      }`}
+                    >
+                      {fmtPct(pcts.physicalPct)}
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      data-testid="status-physical-pct"
+                      value={pcts.physicalPct}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const n = raw === '' ? 0 : Number(raw);
+                        if (!Number.isFinite(n)) return;
+                        void updateActivity(activity.id, {
+                          physicalPercentComplete: Math.min(100, Math.max(0, n)),
+                        });
+                      }}
+                      className={`w-full h-7 px-2 rounded border bg-app-surface font-mono text-[11px] tabular-nums focus:outline-none focus:border-brand ${
+                        pcts.type === 'CP_Phys' ? 'border-brand ring-1 ring-brand/25 font-semibold' : 'border-app-border-strong'
+                      }`}
+                    />
+                  )}
+                  {!activity.drivePhysicalFromSteps && pcts.stepsPct !== null && !pcts.isNotStarted && !pcts.isCompleted && (
+                    <button
+                      type="button"
+                      data-testid="apply-steps-pct-btn"
+                      onClick={() =>
+                        void updateActivity(activity.id, { physicalPercentComplete: pcts.stepsPct! })
+                      }
+                      className="text-[9.5px] text-brand hover:underline font-medium cursor-pointer"
+                    >
+                      {isAr ? `تطبيق من الخطوات (${fmtPct(pcts.stepsPct)})` : `Apply from Steps (${fmtPct(pcts.stepsPct)})`}
+                    </button>
+                  )}
+                </label>
+
+                {/* Duration % Complete */}
+                <label className="space-y-0.5 min-w-0">
+                  <div className="flex items-center justify-between gap-1 min-w-0">
+                    <span className={`text-[10px] truncate ${pcts.type === 'CP_Drtn' ? 'font-bold text-brand' : 'text-text-muted'}`}>
+                      {isAr ? 'نسبة المدة %' : 'Duration %'}
+                      {pcts.type === 'CP_Drtn' ? ' ★' : ''}
+                    </span>
+                    {pcts.type !== 'CP_Drtn' && (
+                      <span className="text-[9px] text-text-muted shrink-0" title={isAr ? 'مشتقة من (الأصلية − المتبقية) / الأصلية' : 'Derived from (Original − Remaining) / Original'}>
+                        {isAr ? 'مشتقة' : 'derived'}
+                      </span>
+                    )}
+                  </div>
+                  {pcts.type === 'CP_Drtn' && !pcts.isNotStarted && !pcts.isCompleted && !isMilestone ? (
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      data-testid="status-duration-pct"
+                      value={pcts.durationPct}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const n = raw === '' ? 0 : Number(raw);
+                        if (!Number.isFinite(n)) return;
+                        void updateActivity(activity.id, {
+                          durationPercentComplete: Math.min(100, Math.max(0, n)),
+                        });
+                      }}
+                      className="w-full h-7 px-2 rounded border border-brand ring-1 ring-brand/25 bg-app-surface font-mono text-[11px] font-semibold tabular-nums focus:outline-none focus:border-brand"
+                    />
+                  ) : (
+                    <div
+                      data-testid="status-duration-pct"
+                      title={
+                        isAr
+                          ? 'تُحسب تلقائياً من (المدة الأصلية − المتبقية) ÷ الأصلية — عدّل المدة المتبقية لتغييرها'
+                          : 'Derived from (Original − Remaining) / Original — edit Remaining Duration to adjust'
+                      }
+                      className={`w-full h-7 px-2 flex items-center rounded border font-mono text-[11px] tabular-nums bg-app-surface/70 text-text-secondary ${
+                        pcts.type === 'CP_Drtn' ? 'border-brand/60 font-semibold text-text-primary' : 'border-app-border'
+                      }`}
+                    >
+                      {fmtPct(pcts.durationPct)}
+                    </div>
+                  )}
+                </label>
+
+                {/* Units % Complete (shown when activity has units or Units mode is active) */}
+                {(pcts.hasUnits || pcts.type === 'CP_Units') && (
+                  <label className="space-y-0.5 min-w-0">
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <span className={`text-[10px] truncate ${pcts.type === 'CP_Units' ? 'font-bold text-brand' : 'text-text-muted'}`}>
+                        {isAr ? 'نسبة الوحدات %' : 'Units %'}
+                        {pcts.type === 'CP_Units' ? ' ★' : ''}
+                      </span>
+                      <span className="text-[9px] text-text-muted shrink-0">
+                        {isAr ? 'مشتقة' : 'derived'}
+                      </span>
+                    </div>
+                    <div
+                      data-testid="status-units-pct"
+                      title={
+                        isAr
+                          ? 'تُحسب من الوحدات الفعلية ÷ (الفعلية + المتبقية) — عدّلها من تبويب الموارد'
+                          : 'Derived from Actual Units / (Actual + Remaining) — edit in Resources tab'
+                      }
+                      className={`w-full h-7 px-2 flex items-center rounded border font-mono text-[11px] tabular-nums bg-app-surface/70 text-text-secondary ${
+                        pcts.type === 'CP_Units' ? 'border-brand ring-1 ring-brand/25 font-semibold text-text-primary' : 'border-app-border'
+                      }`}
+                    >
+                      {fmtPct(pcts.unitsPct)}
+                    </div>
+                  </label>
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1.5 border-t border-app-border/60 min-w-0">
-              <label className="space-y-0.5 min-w-0">
-                <span className="text-[10px] text-text-muted">{isAr ? 'نسبة المدة %' : 'Duration %'}</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  disabled={isMilestone}
-                  value={activity.durationPercentComplete}
-                  onChange={(e) =>
-                    void updateActivity(activity.id, {
-                      durationPercentComplete: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                    })
-                  }
-                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-60"
-                />
-              </label>
               <label className="space-y-0.5 min-w-0">
                 <span className="text-[10px] text-text-muted">{isAr ? 'النهاية المتوقعة' : 'Expected Finish'}</span>
                 <DateTimeInput
@@ -411,7 +577,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                   }
                 />
               </label>
-              <label className="space-y-0.5 min-w-0">
+              <label className="space-y-0.5 min-w-0 sm:col-span-2 lg:col-span-1">
                 <span className="text-[10px] text-text-muted">{isAr ? 'استئناف (Resume)' : 'Resume'}</span>
                 <DateTimeInput
                   testId="status-resume-date"
@@ -430,7 +596,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
 
       {/* Row 2: Constraints (P6) (spacious) + Labor Units (compact) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
-        <div className="lg:col-span-8 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
+        <div className="lg:col-span-8 min-w-0 p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
               {isAr ? 'القيود (P6 Constraints)' : 'Constraints (P6)'}
@@ -442,7 +608,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
             )}
           </div>
           <div className="space-y-2 min-w-0">
-            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(230px,auto)] gap-2 items-center min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(274px,auto)] gap-2 items-center min-w-0">
               <select
                 value={primaryType}
                 onChange={(e) => {
@@ -471,7 +637,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(230px,auto)] gap-2 items-center min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(274px,auto)] gap-2 items-center min-w-0">
               <select
                 value={secondaryType}
                 onChange={(e) => {
@@ -506,7 +672,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
         </div>
 
         {/* Labor Units Card */}
-        <div className="lg:col-span-4 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2">
+        <div className="lg:col-span-4 min-w-0 p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2">
           <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
             {isAr ? 'وحدات العمالة (Labor Units)' : 'Labor Units'}
           </div>
@@ -1090,8 +1256,14 @@ export function NotebookTabPanel({ activity, isAr }: SharedTabProps) {
 // 9. SUMMARY TAB (Compact Read-Only Dashboard)
 // ─────────────────────────────────────────────────────────────────────────
 export function SummaryTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
-  const { project, calendars, baselineActivities, resources, assignments, exchangeRates } = useProjectStore();
+  const { project, calendars, baselineActivities, resources, assignments, activitySteps, exchangeRates } = useProjectStore();
   const baseCurrency = project?.baseCurrency ?? 'EGP';
+  const pcts = computeActivityPercentCompletes(activity, {
+    assignments,
+    steps: activitySteps,
+    strictNotStartedZero: true,
+  });
+  const fmtPct = (v: number) => `${Number.isInteger(v) ? v : Number(v.toFixed(1))}%`;
   const p6Type = getActivityP6Type(activity);
   const primResId =
     p6Type === 'TT_Rsrc'
@@ -1169,10 +1341,16 @@ export function SummaryTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
             {durSum.original}d / <b>{durSum.actual}d</b> / {durSum.remaining}d / <b>{durSum.atComplete}d</b>
           </span>
         </div>
-        <div className="pt-1 border-t border-app-border flex items-center justify-between text-[11px] font-mono">
+        <div className="pt-1 border-t border-app-border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
           <span className="text-text-secondary">{isAr ? 'وحدات العمالة (B/A/R)' : 'Labor Units (B/A/R)'}</span>
           <span>
             <b>{laborUnits.budgeted}</b> / {laborUnits.actual} / {laborUnits.remaining}
+          </span>
+        </div>
+        <div className="pt-1 border-t border-app-border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <span className="text-text-secondary">{isAr ? 'الإنجاز (نشاط / فعلي / مدة / وحدات)' : '% (Act / Phys / Dur / Units)'}</span>
+          <span>
+            <b className="text-brand">{fmtPct(pcts.activityPct)}</b> / {fmtPct(pcts.physicalPct)} / {fmtPct(pcts.durationPct)} / {fmtPct(pcts.unitsPct)}
           </span>
         </div>
       </div>

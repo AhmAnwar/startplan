@@ -443,13 +443,15 @@ export function parseXer(content: string): ImportResult {
         : targetHrs > 0
           ? Math.max(0, Math.min(100, Math.round((1 - remainHrs / targetHrs) * 100)))
           : 0;
+    const hasRawPhys = tr['phys_complete_pct'] !== undefined && tr['phys_complete_pct'].trim() !== '';
     const rawPhys = toNum(tr['phys_complete_pct'], 0);
+    const pctType = normalizePercentCompleteType(tr['complete_pct_type']);
     const physicalPct =
       status === 'TK_Complete'
         ? 100
-        : rawPhys > 0
-          ? Math.max(0, Math.min(100, Math.round(rawPhys)))
-          : tr['complete_pct_type'] === 'CP_Drtn'
+        : hasRawPhys
+          ? Math.max(0, Math.min(100, Math.round(rawPhys * 100) / 100))
+          : pctType === 'CP_Drtn'
             ? durationPct
             : 0;
 
@@ -852,11 +854,6 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     const durationType = getActivityDurationType(a);
     const isMile = isMilestoneType(taskType);
     const targetHrs = isMile ? 0 : a.durationDays * hrs;
-    const remainHrs =
-      isMile
-        ? 0
-        : targetHrs * (1 - Math.min(100, Math.max(0, a.durationPercentComplete)) / 100);
-    const sched = schedule?.activities[a.id];
     const isStartMile = taskType === 'TT_Mile';
     const isFinishMile = taskType === 'TT_FinMile';
     const mileCompleted = isStartMile
@@ -864,12 +861,22 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       : isFinishMile
         ? Boolean(a.actualFinish)
         : false;
-    const status =
-      mileCompleted || a.physicalPercentComplete >= 100 || a.durationPercentComplete >= 100
-        ? 'TK_Complete'
-        : a.actualStart
-          ? 'TK_Active'
-          : 'TK_NotStart';
+    const isCompleted = isMile
+      ? mileCompleted
+      : Boolean(a.actualFinish);
+    const remainDays =
+      isMile || isCompleted
+        ? 0
+        : a.remainingDurationDays !== undefined && Number.isFinite(a.remainingDurationDays)
+          ? Math.max(0, a.remainingDurationDays)
+          : Math.max(0, a.durationDays * (1 - Math.min(100, Math.max(0, a.durationPercentComplete)) / 100));
+    const remainHrs = isMile || isCompleted ? 0 : remainDays * hrs;
+    const sched = schedule?.activities[a.id];
+    const status = isCompleted
+      ? 'TK_Complete'
+      : a.actualStart
+        ? 'TK_Active'
+        : 'TK_NotStart';
 
     // Real Primavera P6 .xer leaves act_end_date empty for TT_Mile and act_start_date empty for TT_FinMile.
     const exportActStart = isFinishMile ? '' : formatXerDateTime(a.actualStart, '08:00');

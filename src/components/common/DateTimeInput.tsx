@@ -61,7 +61,10 @@ export function DateTimeInput({
   };
 
   const baseCls =
-    'h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] text-text-primary disabled:opacity-50 focus:outline-none focus:border-brand';
+    'h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] tabular-nums whitespace-nowrap text-text-primary disabled:opacity-50 focus:outline-none focus:border-brand';
+  // Adaptive width so 12h mode ("08:00 AM" + native clock icon + padding) never clips or overlaps.
+  const timeWidthCls =
+    timeDisplayMode === '12h' ? 'min-w-[126px] w-[128px]' : 'min-w-[100px] w-[104px]';
 
   return (
     <div dir="ltr" className={`flex flex-wrap items-center gap-1.5 min-w-0 w-full ${className}`}>
@@ -71,7 +74,7 @@ export function DateTimeInput({
         disabled={disabled}
         value={date}
         onChange={(e) => handleDateChange(e.target.value)}
-        className={`flex-1 min-w-[126px] ${baseCls} ${inputClassName}`}
+        className={`flex-1 min-w-[132px] ${baseCls} ${inputClassName}`}
       />
       {showTime && (
         <input
@@ -81,7 +84,7 @@ export function DateTimeInput({
           disabled={disabled || !date}
           value={date ? displayTime : ''}
           onChange={(e) => handleTimeChange(e.target.value)}
-          className={`w-[94px] shrink-0 ${baseCls} ${inputClassName}`}
+          className={`${timeWidthCls} shrink-0 ${baseCls} ${inputClassName}`}
         />
       )}
       {showClear && date && !disabled && (
