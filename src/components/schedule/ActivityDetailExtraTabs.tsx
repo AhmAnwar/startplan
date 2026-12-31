@@ -72,12 +72,22 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
     ? Boolean(activity.actualFinish)
     : Boolean(activity.actualFinish);
 
-  const durSum = computeActivityDurationSummary(activity);
   const laborUnits = computeActivityLaborUnits(activity.id, assignments, resources);
-  const actCalObj =
-    calendars.find((c) => c.id === (activity.calendarId ?? project?.defaultCalendarId)) ??
-    calendars[0];
+  const primResId =
+    p6Type === 'TT_Rsrc'
+      ? (activity.primaryResourceId ?? assignments.find((a) => a.activityId === activity.id)?.resourceId)
+      : undefined;
+  const primResCalId = primResId ? resources.find((r) => r.id === primResId)?.calendarId : undefined;
+  const resolvedCalId =
+    (primResCalId && calendars.some((c) => c.id === primResCalId) ? primResCalId : undefined) ??
+    activity.calendarId ??
+    project?.defaultCalendarId;
+  const actCalObj = calendars.find((c) => c.id === resolvedCalId) ?? calendars[0];
   const actCalEng = actCalObj ? new CalendarEngine(actCalObj) : undefined;
+  const durSum = computeActivityDurationSummary(activity, {
+    calendarEngine: actCalEng,
+    dataDate,
+  });
   const { primaryType, primaryDate, secondaryType, secondaryDate } =
     getActivityConstraintPair(activity);
   const cstrPairValidation = validateConstraintPair(primaryType, secondaryType);
@@ -1080,8 +1090,24 @@ export function NotebookTabPanel({ activity, isAr }: SharedTabProps) {
 // 9. SUMMARY TAB (Compact Read-Only Dashboard)
 // ─────────────────────────────────────────────────────────────────────────
 export function SummaryTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
-  const { project, baselineActivities, resources, assignments, exchangeRates } = useProjectStore();
+  const { project, calendars, baselineActivities, resources, assignments, exchangeRates } = useProjectStore();
   const baseCurrency = project?.baseCurrency ?? 'EGP';
+  const p6Type = getActivityP6Type(activity);
+  const primResId =
+    p6Type === 'TT_Rsrc'
+      ? (activity.primaryResourceId ?? assignments.find((a) => a.activityId === activity.id)?.resourceId)
+      : undefined;
+  const primResCalId = primResId ? resources.find((r) => r.id === primResId)?.calendarId : undefined;
+  const resolvedCalId =
+    (primResCalId && calendars.some((c) => c.id === primResCalId) ? primResCalId : undefined) ??
+    activity.calendarId ??
+    project?.defaultCalendarId;
+  const actCalObj = calendars.find((c) => c.id === resolvedCalId) ?? calendars[0];
+  const actCalEng = actCalObj ? new CalendarEngine(actCalObj) : undefined;
+  const durSum = computeActivityDurationSummary(activity, {
+    calendarEngine: actCalEng,
+    dataDate: project?.dataDate,
+  });
   const blSnap = project?.activeBaselineId
     ? baselineActivities.find(
         (b) => b.baselineId === project.activeBaselineId && b.activityId === activity.id,
@@ -1136,6 +1162,12 @@ export function SummaryTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
               {isAr ? 'انحراف النهاية' : 'Finish Var'}: {finishVarDays > 0 ? `+${finishVarDays}` : finishVarDays}d
             </span>
           )}
+        </div>
+        <div className="pt-1 border-t border-app-border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <span className="text-text-secondary">{isAr ? 'المدد (أ/ف/م/إكمال)' : 'Dur (O/A/R/AC)'}</span>
+          <span>
+            {durSum.original}d / <b>{durSum.actual}d</b> / {durSum.remaining}d / <b>{durSum.atComplete}d</b>
+          </span>
         </div>
         <div className="pt-1 border-t border-app-border flex items-center justify-between text-[11px] font-mono">
           <span className="text-text-secondary">{isAr ? 'وحدات العمالة (B/A/R)' : 'Labor Units (B/A/R)'}</span>

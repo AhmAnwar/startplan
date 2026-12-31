@@ -18,7 +18,10 @@ import type {
   Resource,
   ResourceAssignment,
 } from '@/types/domain';
+import type { CalendarEngine } from '@/engine/calendar';
 import { computeAssignmentCost, createRateMap } from '@/engine/currency';
+import { extractDateOnly, parseISODate } from '@/engine/dateUtils';
+import { getActivityP6Type, isMilestoneType } from './activityTypes';
 
 export interface ActivityDurationSummary {
   original: number;
@@ -93,29 +96,107 @@ export function normalizePercentCompleteType(raw: string | undefined | null): Pe
   return 'CP_Phys';
 }
 
+export interface ActualDurationOptions {
+  calendarEngine?: CalendarEngine;
+  dataDate?: string;
+}
+
+/**
+ * Single source of truth for Primavera P6 Actual Duration (working days):
+ * - Milestones (`TT_Mile` / `TT_FinMile`): always `0`.
+ * - Completed tasks (`actualFinish` set) with valid `actualStart` & `actualFinish`:
+ *   inclusive working days between `AS` and `AF` on the resolved calendar.
+ * - In-progress tasks (`actualStart` set, no `actualFinish`) with valid `dataDate`:
+ *   elapsed working days from `AS` to `dataDate` (minus any valid `suspendDate..resumeDate` gap).
+ * - Not-started tasks: always `0`.
+ */
+export function computeActualDurationDays(
+  activity: Pick<
+    Activity,
+    | 'nodeType'
+    | 'p6ActivityType'
+    | 'milestoneType'
+    | 'durationDays'
+    | 'durationPercentComplete'
+    | 'actualStart'
+    | 'actualFinish'
+    | 'suspendDate'
+    | 'resumeDate'
+  >,
+  opts: ActualDurationOptions = {},
+): number {
+  const p6Type = getActivityP6Type(activity);
+  if (isMilestoneType(p6Type)) return 0;
+
+  const original = Math.max(0, Math.round(fin(activity.durationDays)));
+  const asIso = extractDateOnly(activity.actualStart);
+  const afIso = extractDateOnly(activity.actualFinish);
+  const ddIso = extractDateOnly(opts.dataDate);
+  const cal = opts.calendarEngine;
+
+  if (afIso) {
+    if (asIso) {
+      if (afIso < asIso) return 0;
+      if (cal) {
+        return Math.max(1, cal.durationFromISODates(asIso, afIso));
+      }
+      return Math.max(1, parseISODate(afIso) - parseISODate(asIso) + 1);
+    }
+    return original;
+  }
+
+  if (!asIso) return 0;
+
+  if (ddIso && cal) {
+    if (ddIso < asIso) return 0;
+    let elapsed = Math.max(0, cal.durationFromISODates(asIso, ddIso));
+    const suspIso = extractDateOnly(activity.suspendDate);
+    const resIso = extractDateOnly(activity.resumeDate);
+    if (suspIso && resIso && resIso > suspIso && suspIso >= asIso && suspIso <= ddIso) {
+      const gapEnd = resIso <= ddIso ? resIso : ddIso;
+      if (gapEnd > suspIso) {
+        const suspendedDays = Math.max(0, cal.durationFromISODates(suspIso, gapEnd) - 1);
+        elapsed = Math.max(0, elapsed - suspendedDays);
+      }
+    }
+    return elapsed;
+  }
+
+  const pct = Math.min(100, Math.max(0, fin(activity.durationPercentComplete)));
+  return Math.max(0, Math.round(original * (pct / 100)));
+}
+
 /** Duration card numbers: Original, Actual, Remaining, At Complete (`Actual + Remaining`). */
 export function computeActivityDurationSummary(
   activity: Pick<
     Activity,
-    'nodeType' | 'durationDays' | 'remainingDurationDays' | 'durationPercentComplete' | 'actualStart' | 'actualFinish'
+    | 'nodeType'
+    | 'p6ActivityType'
+    | 'milestoneType'
+    | 'durationDays'
+    | 'remainingDurationDays'
+    | 'durationPercentComplete'
+    | 'actualStart'
+    | 'actualFinish'
+    | 'suspendDate'
+    | 'resumeDate'
   >,
+  opts: ActualDurationOptions = {},
 ): ActivityDurationSummary {
-  const isMilestone = activity.nodeType === 'milestone';
-  const original = isMilestone ? 0 : Math.max(0, Math.round(fin(activity.durationDays)));
+  const isMilestone = isMilestoneType(getActivityP6Type(activity));
   if (isMilestone) {
     return { original: 0, actual: 0, remaining: 0, atComplete: 0 };
   }
-  if (activity.actualFinish) {
-    return { original, actual: original, remaining: 0, atComplete: original };
+  const original = Math.max(0, Math.round(fin(activity.durationDays)));
+  const actual = computeActualDurationDays(activity, opts);
+  if (extractDateOnly(activity.actualFinish)) {
+    return { original, actual, remaining: 0, atComplete: actual };
   }
   const pct = Math.min(100, Math.max(0, fin(activity.durationPercentComplete)));
   const remaining =
     activity.remainingDurationDays !== undefined
       ? Math.max(0, Math.round(fin(activity.remainingDurationDays)))
       : Math.max(0, Math.round(original * (1 - pct / 100)));
-  const actual = activity.actualStart
-    ? Math.max(0, Math.round(original * (pct / 100)))
-    : 0;
   return {
     original,
     actual,

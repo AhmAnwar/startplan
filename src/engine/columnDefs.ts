@@ -841,7 +841,14 @@ function fmtRatio(v: number | null): string {
 }
 
 function getEngineForActivity(act: Activity, ctx: ColumnFormatContext): CalendarEngine | undefined {
-  const calId = act.calendarId ?? ctx.defaultCalendarId;
+  let calId = act.calendarId ?? ctx.defaultCalendarId;
+  if (getActivityP6Type(act) === 'TT_Rsrc') {
+    const primResId = act.primaryResourceId ?? ctx.assignmentsByActivityId.get(act.id)?.[0]?.resourceId;
+    const primRes = primResId ? ctx.resourcesById.get(primResId) : undefined;
+    if (primRes?.calendarId && ctx.calendarEnginesById.has(primRes.calendarId)) {
+      calId = primRes.calendarId;
+    }
+  }
   return (
     ctx.calendarEnginesById.get(calId) ??
     ctx.calendarEnginesById.get(ctx.defaultCalendarId) ??
@@ -1008,15 +1015,15 @@ export function formatActivityCell(
       return { text: fmtDays(displayDur, ctx.locale), tone: isDerived ? 'muted' : 'neutral', numericValue: displayDur };
     }
     case 'actualDuration': {
-      const d = computeActivityDurationSummary(act);
+      const d = computeActivityDurationSummary(act, { calendarEngine: eng, dataDate: ctx.dataDate });
       return { text: fmtDays(d.actual, ctx.locale), tone: 'neutral', numericValue: d.actual };
     }
     case 'remainingDuration': {
-      const d = computeActivityDurationSummary(act);
+      const d = computeActivityDurationSummary(act, { calendarEngine: eng, dataDate: ctx.dataDate });
       return { text: fmtDays(d.remaining, ctx.locale), tone: 'neutral', numericValue: d.remaining };
     }
     case 'atCompleteDuration': {
-      const d = computeActivityDurationSummary(act);
+      const d = computeActivityDurationSummary(act, { calendarEngine: eng, dataDate: ctx.dataDate });
       return { text: fmtDays(d.atComplete, ctx.locale), tone: 'neutral', numericValue: d.atComplete };
     }
     case 'durationVariance': {

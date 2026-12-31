@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CALENDAR_PRESETS } from '@/engine/calendar';
+import { CALENDAR_PRESETS, CalendarEngine } from '@/engine/calendar';
 import { parseAndValidateJsonBackup, serializeJsonBackup } from '@/engine/exporters/jsonBackup';
 import { exportXer, parseXer } from '@/engine/xerParser';
 import {
+  computeActualDurationDays,
   computeActivityCostBreakdown,
   computeActivityDurationSummary,
   computeActivityExpensesSummary,
@@ -200,5 +201,67 @@ describe('StartPlan v4.0 — Primavera P6 Activity Details Helpers & Round-Trips
     expect(restored.expenses![0]!.name).toBe('Crane Permit');
     expect(restored.notebookEntries).toHaveLength(1);
     expect(restored.notebookEntries![0]!.topic).toBe('delay_claim');
+  });
+
+  it('v5.4.2 regression: computes Actual Duration from AS/AF/DataDate on resolved calendar (not Original Duration)', () => {
+    const cal6d = new CalendarEngine(CAL); // Fri off
+    const cal7d = new CalendarEngine({
+      ...CAL,
+      id: 'cal-7d',
+      workingDays: [...CALENDAR_PRESETS.CONTINUOUS_7DAY],
+    });
+
+    // Reproduces Screenshot 2026-12-31 111521.jpg:
+    // RML.CON.Z1.WA.CVL.291: OD = 1, RD = 0, AS = 2026-11-06 08:30 (Fri), AF = 2026-11-16 16:30 (Mon)
+    const completed = makeAct({
+      durationDays: 1,
+      remainingDurationDays: 0,
+      durationPercentComplete: 100,
+      physicalPercentComplete: 100,
+      actualStart: '2026-11-06 08:30',
+      actualFinish: '2026-11-16 16:30',
+    });
+
+    const d7 = computeActivityDurationSummary(completed, { calendarEngine: cal7d, dataDate: '2026-12-20' });
+    expect(d7).toEqual({ original: 1, actual: 11, remaining: 0, atComplete: 11 });
+
+    const d6 = computeActivityDurationSummary(completed, { calendarEngine: cal6d, dataDate: '2026-12-20' });
+    expect(d6).toEqual({ original: 1, actual: 9, remaining: 0, atComplete: 9 });
+
+    // In-progress task: AS = 2026-11-06, DD = 2026-11-12 (7d: 7 days; 6d Fri off: 6 days), RD = 4
+    const inProg = makeAct({
+      durationDays: 5,
+      remainingDurationDays: 4,
+      durationPercentComplete: 20,
+      actualStart: '2026-11-06',
+      actualFinish: undefined,
+    });
+    const ip7 = computeActivityDurationSummary(inProg, { calendarEngine: cal7d, dataDate: '2026-11-12' });
+    expect(ip7.actual).toBe(7);
+    expect(ip7.atComplete).toBe(11);
+
+    const ip6 = computeActivityDurationSummary(inProg, { calendarEngine: cal6d, dataDate: '2026-11-12' });
+    expect(ip6.actual).toBe(6);
+    expect(ip6.atComplete).toBe(10);
+
+    // Milestones & Not Started always 0
+    expect(
+      computeActualDurationDays(
+        makeAct({ p6ActivityType: 'TT_Mile', nodeType: 'milestone', milestoneType: 'start', actualStart: '2026-11-06' }),
+        { calendarEngine: cal7d, dataDate: '2026-11-12' },
+      ),
+    ).toBe(0);
+    expect(
+      computeActualDurationDays(
+        makeAct({ p6ActivityType: 'TT_FinMile', nodeType: 'milestone', milestoneType: 'finish', actualFinish: '2026-11-12' }),
+        { calendarEngine: cal7d, dataDate: '2026-11-20' },
+      ),
+    ).toBe(0);
+    expect(
+      computeActualDurationDays(
+        makeAct({ actualStart: undefined, actualFinish: undefined }),
+        { calendarEngine: cal7d, dataDate: '2026-11-20' },
+      ),
+    ).toBe(0);
   });
 });
