@@ -546,6 +546,72 @@ export function importEpsPortfolioJson(
   if (!Array.isArray(obj['epsNodes']) || !Array.isArray(obj['projectRecords'])) {
     return { ok: false, error: 'Missing epsNodes or projectRecords arrays.' };
   }
+  if (obj['epsNodes'].length === 0) {
+    return { ok: false, error: 'EPS portfolio must contain at least one EPS node.' };
+  }
+
+  const seenEpsIds = new Set<string>();
+  for (let i = 0; i < obj['epsNodes'].length; i++) {
+    const raw = obj['epsNodes'][i];
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, error: `Invalid EPS node at index ${i}.` };
+    }
+    const n = raw as Record<string, unknown>;
+    if (
+      typeof n['id'] !== 'string' ||
+      !n['id'].trim() ||
+      typeof n['code'] !== 'string' ||
+      typeof n['name'] !== 'string' ||
+      !(n['parentId'] === null || typeof n['parentId'] === 'string') ||
+      typeof n['order'] !== 'number' ||
+      !Number.isFinite(n['order'])
+    ) {
+      return { ok: false, error: `Malformed EPS node at index ${i} (requires id, code, name, parentId, finite order).` };
+    }
+    if (seenEpsIds.has(n['id'])) {
+      return { ok: false, error: `Duplicate EPS node id "${n['id']}".` };
+    }
+    seenEpsIds.add(n['id']);
+  }
+
+  const seenProjIds = new Set<string>();
+  for (let i = 0; i < obj['projectRecords'].length; i++) {
+    const raw = obj['projectRecords'][i];
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, error: `Invalid project record at index ${i}.` };
+    }
+    const p = raw as Record<string, unknown>;
+    const snap = p['snapshot'];
+    if (
+      typeof p['id'] !== 'string' ||
+      !p['id'].trim() ||
+      typeof p['epsId'] !== 'string' ||
+      typeof p['code'] !== 'string' ||
+      typeof p['name'] !== 'string' ||
+      !snap ||
+      typeof snap !== 'object'
+    ) {
+      return { ok: false, error: `Malformed project record at index ${i} (missing metadata or snapshot).` };
+    }
+    const s = snap as Record<string, unknown>;
+    const proj = s['project'];
+    if (
+      !proj ||
+      typeof proj !== 'object' ||
+      typeof (proj as Record<string, unknown>)['id'] !== 'string' ||
+      !Array.isArray(s['activities']) ||
+      !Array.isArray(s['wbsNodes']) ||
+      !Array.isArray(s['calendars']) ||
+      !Array.isArray(s['dependencies'])
+    ) {
+      return { ok: false, error: `Malformed snapshot inside project record "${String(p['id'])}".` };
+    }
+    if (seenProjIds.has(p['id'])) {
+      return { ok: false, error: `Duplicate project record id "${p['id']}".` };
+    }
+    seenProjIds.add(p['id']);
+  }
+
   return {
     ok: true,
     portfolio: {

@@ -58,7 +58,8 @@ export function formatDateWithTime(
 ): string {
   if (!isoDate) return '—';
   const parts = splitDateTime(isoDate);
-  const datePart = parts.date || isoDate;
+  if (!parts.date) return isoDate;
+  const datePart = parts.date;
   if (mode === 'hidden') return datePart;
 
   if (parts.time) {
