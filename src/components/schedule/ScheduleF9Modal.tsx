@@ -264,12 +264,13 @@ export function ScheduleF9Modal() {
             <label className="block font-bold text-text-primary">
               {isAr ? 'تاريخ البيانات الجديد (New Data Date)' : 'New Data Date'}
             </label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <DateTimeInput
                 testId="f9-data-date-input"
                 defaultTime="08:00"
                 value={newDataDate}
                 onChange={setNewDataDate}
+                className="w-auto min-w-[228px] max-w-[300px]"
                 inputClassName="h-8 text-xs px-2.5 bg-app-surface-alt"
               />
               <button

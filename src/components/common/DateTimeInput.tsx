@@ -64,14 +64,14 @@ export function DateTimeInput({
     'h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] text-text-primary disabled:opacity-50 focus:outline-none focus:border-brand';
 
   return (
-    <div dir="ltr" className={`flex items-center gap-1 min-w-0 ${className}`}>
+    <div dir="ltr" className={`flex flex-wrap items-center gap-1.5 min-w-0 w-full ${className}`}>
       <input
         type="date"
         data-testid={testId}
         disabled={disabled}
         value={date}
         onChange={(e) => handleDateChange(e.target.value)}
-        className={`flex-1 min-w-[104px] ${baseCls} ${inputClassName}`}
+        className={`flex-1 min-w-[126px] ${baseCls} ${inputClassName}`}
       />
       {showTime && (
         <input
@@ -81,7 +81,7 @@ export function DateTimeInput({
           disabled={disabled || !date}
           value={date ? displayTime : ''}
           onChange={(e) => handleTimeChange(e.target.value)}
-          className={`w-[78px] shrink-0 ${baseCls} ${inputClassName}`}
+          className={`w-[94px] shrink-0 ${baseCls} ${inputClassName}`}
         />
       )}
       {showClear && date && !disabled && (

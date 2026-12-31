@@ -27,7 +27,7 @@ export function TaskInspectorModal() {
       onClick={() => setInspectorActivityId(null)}
     >
       <div
-        className="w-full max-w-4xl h-[86vh] max-h-[760px] rounded-xl border border-app-border-strong bg-app-surface shadow-2xl flex flex-col overflow-hidden"
+        className="w-[min(96vw,1080px)] h-[86vh] max-h-[760px] rounded-xl border border-app-border-strong bg-app-surface shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Fixed Non-Scrolling Modal Header */}

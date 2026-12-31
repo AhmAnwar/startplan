@@ -162,363 +162,381 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-      {/* Duration Card */}
-      <div className="p-3 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2">
-        <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
-          {isAr ? 'المدة (أيام)' : 'Duration (days)'}
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-text-muted">{isAr ? 'الأصلية' : 'Original'}</span>
-            <input
-              type="number"
-              min={0}
-              disabled={isMilestone}
-              value={durSum.original}
-              onChange={(e) => {
-                const dur = Math.max(0, Math.round(Number(e.target.value) || 0));
-                void updateActivity(activity.id, {
-                  durationDays: dur,
-                  ...(!activity.actualStart && !activity.actualFinish
-                    ? { remainingDurationDays: dur }
-                    : {}),
-                });
-              }}
-              className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono"
-            />
-          </label>
-          <div className="space-y-0.5">
-            <span className="text-[10px] text-text-muted">{isAr ? 'الفعلية' : 'Actual'}</span>
-            <div className="h-7 px-2 flex items-center rounded border border-app-border bg-app-surface/70 font-mono text-text-secondary">
-              {durSum.actual}
+    <div className="space-y-3 text-xs min-w-0">
+      {/* Row 1: Duration (compact) + Status & Actuals (spacious) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
+        {/* Duration Card */}
+        <div className="lg:col-span-4 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2.5">
+          <div className="space-y-2.5 min-w-0">
+            <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
+              {isAr ? 'المدة (أيام)' : 'Duration (days)'}
+            </div>
+            <div className="grid grid-cols-2 gap-2 min-w-0">
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'الأصلية' : 'Original'}</span>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={isMilestone}
+                  value={durSum.original}
+                  onChange={(e) => {
+                    const dur = Math.max(0, Math.round(Number(e.target.value) || 0));
+                    void updateActivity(activity.id, {
+                      durationDays: dur,
+                      ...(!activity.actualStart && !activity.actualFinish
+                        ? { remainingDurationDays: dur }
+                        : {}),
+                    });
+                  }}
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono disabled:opacity-60"
+                />
+              </label>
+              <div className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'الفعلية' : 'Actual'}</span>
+                <div className="h-7 px-2 flex items-center rounded border border-app-border bg-app-surface/70 font-mono text-text-secondary">
+                  {durSum.actual}
+                </div>
+              </div>
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'المتبقية' : 'Remaining'}</span>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={isMilestone || isFinished}
+                  value={durSum.remaining}
+                  onChange={(e) => {
+                    const rem = Math.max(0, Math.round(Number(e.target.value) || 0));
+                    void updateActivity(activity.id, { remainingDurationDays: rem });
+                  }}
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono disabled:opacity-60"
+                />
+              </label>
+              <div className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'عند الإكمال' : 'At Complete'}</span>
+                <div className="h-7 px-2 flex items-center rounded border border-app-border bg-app-surface/70 font-mono font-bold text-text-primary">
+                  {durSum.atComplete}
+                </div>
+              </div>
             </div>
           </div>
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-text-muted">{isAr ? 'المتبقية' : 'Remaining'}</span>
-            <input
-              type="number"
-              min={0}
-              disabled={isMilestone || isFinished}
-              value={durSum.remaining}
-              onChange={(e) => {
-                const rem = Math.max(0, Math.round(Number(e.target.value) || 0));
-                void updateActivity(activity.id, { remainingDurationDays: rem });
-              }}
-              className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono disabled:opacity-60"
-            />
-          </label>
-          <div className="space-y-0.5">
-            <span className="text-[10px] text-text-muted">{isAr ? 'عند الإكمال' : 'At Complete'}</span>
-            <div className="h-7 px-2 flex items-center rounded border border-app-border bg-app-surface/70 font-mono font-bold text-text-primary">
-              {durSum.atComplete}
-            </div>
-          </div>
-        </div>
-        {scheduled && (
-          <div className="pt-1.5 border-t border-app-border flex items-center justify-between text-[11px] font-mono">
-            <span className={scheduled.totalFloat < 0 ? 'text-rose-500 font-bold' : 'text-text-secondary'}>
-              TF: {scheduled.totalFloat}d
-            </span>
-            <span className="text-text-secondary">FF: {scheduled.freeFloat}d</span>
-          </div>
-        )}
-      </div>
-
-      {/* Status Card */}
-      <div className="p-3 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2">
-        <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
-          {isAr ? 'الحالة والتواريخ الفعلية' : 'Status & Actuals'}
-        </div>
-        <div className="space-y-1.5">
-          {!isFinishMile ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={isStarted}
-                data-testid="status-started-checkbox"
-                onChange={(e) => void handleToggleStarted(e.target.checked)}
-                className="rounded border-app-border-strong"
-              />
-              <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'بدأ' : 'Started'}</span>
-              <DateTimeInput
-                testId={isStartMile ? 'milestone-actual-start' : 'status-actual-start'}
-                defaultTime="08:00"
-                disabled={!isStarted}
-                value={activity.actualStart ?? ''}
-                onChange={(rawVal) => {
-                  const nextAS = rawVal || undefined;
-                  if (isStartMile) {
-                    setActualDateError(null);
-                    void updateActivity(activity.id, nextAS
-                      ? {
-                          actualStart: nextAS,
-                          actualFinish: undefined,
-                          durationPercentComplete: 100,
-                          physicalPercentComplete: 100,
-                          remainingDurationDays: 0,
-                        }
-                      : {
-                          actualStart: undefined,
-                          actualFinish: undefined,
-                          durationPercentComplete: 0,
-                          physicalPercentComplete: 0,
-                          remainingDurationDays: 0,
-                        });
-                    return;
-                  }
-                  if (
-                    nextAS &&
-                    activity.actualFinish &&
-                    extractDateOnly(activity.actualFinish) < extractDateOnly(nextAS)
-                  ) {
-                    setActualDateError(isAr ? 'البداية الفعلية بعد النهاية!' : 'AS cannot be after AF');
-                    return;
-                  }
-                  setActualDateError(null);
-                  void updateActivity(activity.id, { actualStart: nextAS });
-                }}
-                className="flex-1 min-w-0"
-              />
-            </div>
-          ) : (
-            <div className="px-2 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
-              {isAr
-                ? 'يكتمل معلم النهاية فور إدخال النهاية الفعلية (لا يتطلب بداية فعلية).'
-                : 'Finish Milestone completes upon Actual Finish.'}
+          {scheduled && (
+            <div className="pt-2 border-t border-app-border flex items-center justify-between text-[11px] font-mono">
+              <span className={scheduled.totalFloat < 0 ? 'text-rose-500 font-bold' : 'text-text-secondary'}>
+                TF: {scheduled.totalFloat}d
+              </span>
+              <span className="text-text-secondary">FF: {scheduled.freeFloat}d</span>
             </div>
           )}
+        </div>
 
-          {!isStartMile ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={isFinished}
-                data-testid="status-finished-checkbox"
-                onChange={(e) => void handleToggleFinished(e.target.checked)}
-                className="rounded border-app-border-strong"
-              />
-              <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'انتهى' : 'Finished'}</span>
-              <DateTimeInput
-                testId={isFinishMile ? 'milestone-actual-finish' : 'status-actual-finish'}
-                defaultTime="16:00"
-                disabled={!isFinished}
-                value={activity.actualFinish ?? ''}
-                onChange={(rawVal) => {
-                  const nextAF = rawVal || undefined;
-                  if (isFinishMile) {
+        {/* Status & Actuals Card */}
+        <div className="lg:col-span-8 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
+          <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
+            {isAr ? 'الحالة والتواريخ الفعلية' : 'Status & Actuals'}
+          </div>
+          <div className="space-y-2 min-w-0">
+            {!isFinishMile ? (
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                <label className="flex items-center gap-2 shrink-0 w-24 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isStarted}
+                    data-testid="status-started-checkbox"
+                    onChange={(e) => void handleToggleStarted(e.target.checked)}
+                    className="rounded border-app-border-strong"
+                  />
+                  <span className="text-[11px] font-medium text-text-secondary">{isAr ? 'بدأ' : 'Started'}</span>
+                </label>
+                <DateTimeInput
+                  testId={isStartMile ? 'milestone-actual-start' : 'status-actual-start'}
+                  defaultTime="08:00"
+                  disabled={!isStarted}
+                  value={activity.actualStart ?? ''}
+                  onChange={(rawVal) => {
+                    const nextAS = rawVal || undefined;
+                    if (isStartMile) {
+                      setActualDateError(null);
+                      void updateActivity(activity.id, nextAS
+                        ? {
+                            actualStart: nextAS,
+                            actualFinish: undefined,
+                            durationPercentComplete: 100,
+                            physicalPercentComplete: 100,
+                            remainingDurationDays: 0,
+                          }
+                        : {
+                            actualStart: undefined,
+                            actualFinish: undefined,
+                            durationPercentComplete: 0,
+                            physicalPercentComplete: 0,
+                            remainingDurationDays: 0,
+                          });
+                      return;
+                    }
+                    if (
+                      nextAS &&
+                      activity.actualFinish &&
+                      extractDateOnly(activity.actualFinish) < extractDateOnly(nextAS)
+                    ) {
+                      setActualDateError(isAr ? 'البداية الفعلية بعد النهاية!' : 'AS cannot be after AF');
+                      return;
+                    }
                     setActualDateError(null);
-                    void updateActivity(activity.id, nextAF
-                      ? {
-                          actualStart: undefined,
-                          actualFinish: nextAF,
-                          durationPercentComplete: 100,
-                          physicalPercentComplete: 100,
-                          remainingDurationDays: 0,
-                        }
-                      : {
-                          actualStart: undefined,
-                          actualFinish: undefined,
-                          durationPercentComplete: 0,
-                          physicalPercentComplete: 0,
-                          remainingDurationDays: 0,
-                        });
-                    return;
-                  }
-                  if (
-                    nextAF &&
-                    activity.actualStart &&
-                    extractDateOnly(nextAF) < extractDateOnly(activity.actualStart)
-                  ) {
-                    setActualDateError(isAr ? 'النهاية الفعلية قبل البداية!' : 'AF cannot be before AS');
-                    return;
-                  }
-                  setActualDateError(null);
-                  void updateActivity(activity.id, {
-                    actualFinish: nextAF,
-                    ...(nextAF ? { remainingDurationDays: 0, durationPercentComplete: 100, physicalPercentComplete: 100 } : {}),
-                  });
-                }}
-                className="flex-1 min-w-0"
-              />
-            </div>
-          ) : (
-            <div className="px-2 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
-              {isAr
-                ? 'يكتمل معلم البداية فور إدخال البداية الفعلية (لا يتطلب نهاية فعلية).'
-                : 'Start Milestone completes upon Actual Start.'}
-            </div>
-          )}
+                    void updateActivity(activity.id, { actualStart: nextAS });
+                  }}
+                  className="flex-1 min-w-0"
+                />
+              </div>
+            ) : (
+              <div className="px-2.5 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
+                {isAr
+                  ? 'يكتمل معلم النهاية فور إدخال النهاية الفعلية (لا يتطلب بداية فعلية).'
+                  : 'Finish Milestone completes upon Actual Finish.'}
+              </div>
+            )}
 
-          {actualDateError && <p className="text-[10px] text-rose-500">{actualDateError}</p>}
-          <div className="grid grid-cols-2 gap-1.5 pt-1">
-            <label className="space-y-0.5">
-              <span className="text-[10px] text-text-muted">{isAr ? 'نسبة المدة %' : 'Duration %'}</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                disabled={isMilestone}
-                value={activity.durationPercentComplete}
-                onChange={(e) =>
-                  void updateActivity(activity.id, {
-                    durationPercentComplete: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                  })
-                }
-                className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-60"
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[10px] text-text-muted">{isAr ? 'النهاية المتوقعة' : 'Expected Finish'}</span>
-              <DateTimeInput
-                testId="status-expected-finish"
-                defaultTime="16:00"
-                showClear
-                value={activity.expectedFinish ?? ''}
-                onChange={(val) =>
-                  void updateActivity(activity.id, { expectedFinish: val || undefined })
-                }
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[10px] text-text-muted">{isAr ? 'تعليق (Suspend)' : 'Suspend'}</span>
-              <DateTimeInput
-                testId="status-suspend-date"
-                defaultTime="16:00"
-                showClear
-                value={activity.suspendDate ?? ''}
-                onChange={(val) =>
-                  void updateActivity(activity.id, { suspendDate: val || undefined })
-                }
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[10px] text-text-muted">{isAr ? 'استئناف (Resume)' : 'Resume'}</span>
-              <DateTimeInput
-                testId="status-resume-date"
-                defaultTime="08:00"
-                showClear
-                value={activity.resumeDate ?? ''}
-                onChange={(val) =>
-                  void updateActivity(activity.id, { resumeDate: val || undefined })
-                }
-              />
-            </label>
+            {!isStartMile ? (
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                <label className="flex items-center gap-2 shrink-0 w-24 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isFinished}
+                    data-testid="status-finished-checkbox"
+                    onChange={(e) => void handleToggleFinished(e.target.checked)}
+                    className="rounded border-app-border-strong"
+                  />
+                  <span className="text-[11px] font-medium text-text-secondary">{isAr ? 'انتهى' : 'Finished'}</span>
+                </label>
+                <DateTimeInput
+                  testId={isFinishMile ? 'milestone-actual-finish' : 'status-actual-finish'}
+                  defaultTime="16:00"
+                  disabled={!isFinished}
+                  value={activity.actualFinish ?? ''}
+                  onChange={(rawVal) => {
+                    const nextAF = rawVal || undefined;
+                    if (isFinishMile) {
+                      setActualDateError(null);
+                      void updateActivity(activity.id, nextAF
+                        ? {
+                            actualStart: undefined,
+                            actualFinish: nextAF,
+                            durationPercentComplete: 100,
+                            physicalPercentComplete: 100,
+                            remainingDurationDays: 0,
+                          }
+                        : {
+                            actualStart: undefined,
+                            actualFinish: undefined,
+                            durationPercentComplete: 0,
+                            physicalPercentComplete: 0,
+                            remainingDurationDays: 0,
+                          });
+                      return;
+                    }
+                    if (
+                      nextAF &&
+                      activity.actualStart &&
+                      extractDateOnly(nextAF) < extractDateOnly(activity.actualStart)
+                    ) {
+                      setActualDateError(isAr ? 'النهاية الفعلية قبل البداية!' : 'AF cannot be before AS');
+                      return;
+                    }
+                    setActualDateError(null);
+                    void updateActivity(activity.id, {
+                      actualFinish: nextAF,
+                      ...(nextAF ? { remainingDurationDays: 0, durationPercentComplete: 100, physicalPercentComplete: 100 } : {}),
+                    });
+                  }}
+                  className="flex-1 min-w-0"
+                />
+              </div>
+            ) : (
+              <div className="px-2.5 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
+                {isAr
+                  ? 'يكتمل معلم البداية فور إدخال البداية الفعلية (لا يتطلب نهاية فعلية).'
+                  : 'Start Milestone completes upon Actual Start.'}
+              </div>
+            )}
+
+            {actualDateError && <p className="text-[10px] text-rose-500">{actualDateError}</p>}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1.5 border-t border-app-border/60 min-w-0">
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'نسبة المدة %' : 'Duration %'}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  disabled={isMilestone}
+                  value={activity.durationPercentComplete}
+                  onChange={(e) =>
+                    void updateActivity(activity.id, {
+                      durationPercentComplete: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    })
+                  }
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-60"
+                />
+              </label>
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'النهاية المتوقعة' : 'Expected Finish'}</span>
+                <DateTimeInput
+                  testId="status-expected-finish"
+                  defaultTime="16:00"
+                  showClear
+                  value={activity.expectedFinish ?? ''}
+                  onChange={(val) =>
+                    void updateActivity(activity.id, { expectedFinish: val || undefined })
+                  }
+                />
+              </label>
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'تعليق (Suspend)' : 'Suspend'}</span>
+                <DateTimeInput
+                  testId="status-suspend-date"
+                  defaultTime="16:00"
+                  showClear
+                  value={activity.suspendDate ?? ''}
+                  onChange={(val) =>
+                    void updateActivity(activity.id, { suspendDate: val || undefined })
+                  }
+                />
+              </label>
+              <label className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-text-muted">{isAr ? 'استئناف (Resume)' : 'Resume'}</span>
+                <DateTimeInput
+                  testId="status-resume-date"
+                  defaultTime="08:00"
+                  showClear
+                  value={activity.resumeDate ?? ''}
+                  onChange={(val) =>
+                    void updateActivity(activity.id, { resumeDate: val || undefined })
+                  }
+                />
+              </label>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Constraints + Labor Units Column */}
-      <div className="space-y-2.5">
-        <div className="p-3 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2">
-          <div className="flex items-center justify-between">
+      {/* Row 2: Constraints (P6) (spacious) + Labor Units (compact) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
+        <div className="lg:col-span-8 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
-              {isAr ? 'القيود (P6)' : 'Constraints (P6)'}
+              {isAr ? 'القيود (P6 Constraints)' : 'Constraints (P6)'}
             </span>
             {hasHard && (
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-bold">
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-bold shrink-0">
                 {hasMandatory ? 'MANDATORY' : 'HARD'}
               </span>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              value={primaryType}
-              onChange={(e) => {
-                const next = normalizeConstraintType(e.target.value) as ConstraintType;
-                void updateActivity(activity.id, {
-                  constraintType: next,
-                  constraintDate: constraintRequiresDate(next) ? primaryDate ?? scheduled?.earlyStart : undefined,
-                });
-              }}
-              className="h-7 px-1.5 rounded border border-app-border-strong bg-app-surface text-[11px]"
-            >
-              {P6_CONSTRAINT_OPTIONS.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {isAr ? o.labelAr : o.labelEn}
-                </option>
-              ))}
-            </select>
-            <DateTimeInput
-              testId="status-primary-cstr-date"
-              defaultTime={primaryType.startsWith('CS_ME') || primaryType === 'CS_MF' ? '16:00' : '08:00'}
-              disabled={!constraintRequiresDate(primaryType)}
-              value={constraintRequiresDate(primaryType) ? (primaryDate ?? '') : ''}
-              onChange={(val) =>
-                void updateActivity(activity.id, { constraintDate: val || undefined })
-              }
-            />
-            <select
-              value={secondaryType}
-              onChange={(e) => {
-                const next = normalizeConstraintType(e.target.value);
-                void updateActivity(activity.id, {
-                  secondaryConstraintType: next === 'NONE' ? undefined : next,
-                  secondaryConstraintDate: constraintRequiresDate(next)
-                    ? (secondaryDate ?? scheduled?.earlyFinish)
-                    : undefined,
-                });
-              }}
-              className="h-7 px-1.5 rounded border border-app-border-strong bg-app-surface text-[11px]"
-            >
-              {P6_CONSTRAINT_OPTIONS.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {isAr ? o.labelAr : o.labelEn}
-                </option>
-              ))}
-            </select>
-            <DateTimeInput
-              testId="status-secondary-cstr-date"
-              defaultTime={secondaryType.startsWith('CS_ME') || secondaryType === 'CS_MF' ? '16:00' : '08:00'}
-              disabled={!constraintRequiresDate(secondaryType)}
-              value={constraintRequiresDate(secondaryType) ? (secondaryDate ?? '') : ''}
-              onChange={(val) =>
-                void updateActivity(activity.id, { secondaryConstraintDate: val || undefined })
-              }
-            />
+          <div className="space-y-2 min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(230px,auto)] gap-2 items-center min-w-0">
+              <select
+                value={primaryType}
+                onChange={(e) => {
+                  const next = normalizeConstraintType(e.target.value) as ConstraintType;
+                  void updateActivity(activity.id, {
+                    constraintType: next,
+                    constraintDate: constraintRequiresDate(next) ? primaryDate ?? scheduled?.earlyStart : undefined,
+                  });
+                }}
+                className="w-full min-w-0 h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+              >
+                {P6_CONSTRAINT_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {isAr ? o.labelAr : o.labelEn}
+                  </option>
+                ))}
+              </select>
+              <DateTimeInput
+                testId="status-primary-cstr-date"
+                defaultTime={primaryType.startsWith('CS_ME') || primaryType === 'CS_MF' ? '16:00' : '08:00'}
+                disabled={!constraintRequiresDate(primaryType)}
+                value={constraintRequiresDate(primaryType) ? (primaryDate ?? '') : ''}
+                onChange={(val) =>
+                  void updateActivity(activity.id, { constraintDate: val || undefined })
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(230px,auto)] gap-2 items-center min-w-0">
+              <select
+                value={secondaryType}
+                onChange={(e) => {
+                  const next = normalizeConstraintType(e.target.value);
+                  void updateActivity(activity.id, {
+                    secondaryConstraintType: next === 'NONE' ? undefined : next,
+                    secondaryConstraintDate: constraintRequiresDate(next)
+                      ? (secondaryDate ?? scheduled?.earlyFinish)
+                      : undefined,
+                  });
+                }}
+                className="w-full min-w-0 h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+              >
+                {P6_CONSTRAINT_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {isAr ? o.labelAr : o.labelEn}
+                  </option>
+                ))}
+              </select>
+              <DateTimeInput
+                testId="status-secondary-cstr-date"
+                defaultTime={secondaryType.startsWith('CS_ME') || secondaryType === 'CS_MF' ? '16:00' : '08:00'}
+                disabled={!constraintRequiresDate(secondaryType)}
+                value={constraintRequiresDate(secondaryType) ? (secondaryDate ?? '') : ''}
+                onChange={(val) =>
+                  void updateActivity(activity.id, { secondaryConstraintDate: val || undefined })
+                }
+              />
+            </div>
           </div>
           {cstrPairWarning && <p className="text-[10px] text-amber-600">{cstrPairWarning}</p>}
         </div>
 
         {/* Labor Units Card */}
-        <div className="p-2.5 rounded-lg border border-app-border bg-app-surface-alt/50">
-          <div className="text-[10px] font-bold text-text-secondary uppercase tracking-wide mb-1.5">
+        <div className="lg:col-span-4 min-w-0 overflow-hidden p-3.5 rounded-lg border border-app-border bg-app-surface-alt/50 flex flex-col justify-between gap-2">
+          <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wide">
             {isAr ? 'وحدات العمالة (Labor Units)' : 'Labor Units'}
           </div>
           <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
-            <div>
-              <div className="text-[9px] text-text-muted">{isAr ? 'مخطط' : 'Budget'}</div>
-              <div className="text-[11px] font-bold">{laborUnits.budgeted}</div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-text-muted truncate">{isAr ? 'مخطط' : 'Budget'}</div>
+              <div className="text-xs font-bold">{laborUnits.budgeted}</div>
             </div>
-            <div>
-              <div className="text-[9px] text-text-muted">{isAr ? 'فعلي' : 'Actual'}</div>
-              <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">{laborUnits.actual}</div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-text-muted truncate">{isAr ? 'فعلي' : 'Actual'}</div>
+              <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{laborUnits.actual}</div>
             </div>
-            <div>
-              <div className="text-[9px] text-text-muted">{isAr ? 'متبقي' : 'Remain'}</div>
-              <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400">{laborUnits.remaining}</div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-text-muted truncate">{isAr ? 'متبقي' : 'Remain'}</div>
+              <div className="text-xs font-bold text-amber-600 dark:text-amber-400">{laborUnits.remaining}</div>
             </div>
-            <div>
-              <div className="text-[9px] text-text-muted">{isAr ? 'إكمال' : 'At Comp'}</div>
-              <div className="text-[11px] font-bold">{laborUnits.atComplete}</div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-text-muted truncate">{isAr ? 'إكمال' : 'At Comp'}</div>
+              <div className="text-xs font-bold">{laborUnits.atComplete}</div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Scheduled ES/EF/LS/LF quick bar */}
+      {/* Row 3: Separated ES / EF / LS / LF Summary Bar */}
       {scheduled && (
-        <div className="md:col-span-3 px-3 py-1.5 rounded border border-app-border bg-app-surface-alt/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-          <span>
+        <div
+          data-testid="status-dates-footer"
+          className="px-3.5 py-2.5 rounded-lg border border-app-border bg-app-surface-alt/30 flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 text-[11px] font-mono min-w-0"
+        >
+          <span className="whitespace-nowrap">
             ES: <b>{formatDateWithTime(scheduled.earlyStart, 'start', timeDisplayMode, actCalEng)}</b>
           </span>
-          <span>
+          <span className="whitespace-nowrap">
             EF: <b>{formatDateWithTime(scheduled.earlyFinish, 'finish', timeDisplayMode, actCalEng)}</b>
           </span>
-          <span>
+          <span className="whitespace-nowrap">
             LS: <b>{formatDateWithTime(scheduled.lateStart, 'start', timeDisplayMode, actCalEng)}</b>
           </span>
-          <span>
+          <span className="whitespace-nowrap">
             LF: <b>{formatDateWithTime(scheduled.lateFinish, 'finish', timeDisplayMode, actCalEng)}</b>
           </span>
         </div>
