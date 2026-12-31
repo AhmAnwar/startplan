@@ -4,14 +4,19 @@ import {
   CalendarX2,
   ClipboardList,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
   Flame,
   Link2Off,
   Lock,
   Milestone,
+  Unlink,
 } from 'lucide-react';
 import { buildP6ScheduleLog, type P6LogOffender } from '@/engine/p6ScheduleLog';
+import { exportP6LogExcel, exportP6LogPdf } from '@/engine/exporters/p6ScheduleLogExporter';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import { downloadBinaryFile } from '@/utils/download';
 
 type LogSectionId =
   | 'oos'
@@ -20,15 +25,17 @@ type LogSectionId =
   | 'mileLinks'
   | 'futureActuals'
   | 'unsatCstr'
+  | 'unsatRels'
   | 'critical';
 
 export function P6ScheduleLogTab() {
-  const { locale, setActiveView, setSelectedActivityId, setInspectorActivityId } = useUIStore();
+  const { locale, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } = useUIStore();
   const { project, activities, dependencies, schedule, getProjectBundle } = useProjectStore();
   const isAr = locale === 'ar';
 
   const [selectedSection, setSelectedSection] = useState<LogSectionId>('oos');
   const [openEndsMode, setOpenEndsMode] = useState<'all' | 'incomplete'>('all');
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const log = useMemo(() => {
     if (!project || !schedule?.ok) return null;
@@ -129,6 +136,17 @@ export function P6ScheduleLogTab() {
       items: log.unsatisfiedConstraints,
     },
     {
+      id: 'unsatRels',
+      labelEn: 'Unsatisfied Relationships',
+      labelAr: 'علاقات غير متحققة',
+      count: log.unsatisfiedRelationships.length,
+      subNoteEn: 'Incomplete links with negative slack',
+      subNoteAr: 'علاقات غير مكتملة بفارق زمني سالب',
+      tone: log.unsatisfiedRelationships.length > 0 ? 'critical' : 'positive',
+      icon: Unlink,
+      items: log.unsatisfiedRelationships,
+    },
+    {
       id: 'critical',
       labelEn: 'Critical Activities (TF ≤ 0)',
       labelAr: 'الأنشطة الحرجة (TF ≤ 0)',
@@ -152,8 +170,51 @@ export function P6ScheduleLogTab() {
           ? 'text-positive bg-positive-soft border-positive/30'
           : 'text-text-secondary bg-app-surface-alt border-app-border';
 
+  const handleExportExcel = () => {
+    const bytes = exportP6LogExcel(log, project.code, locale);
+    downloadBinaryFile(
+      `${project.code}-P6-F9-Log-${log.dataDate}.xlsx`,
+      bytes,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    showToast(isAr ? 'تم تصدير سجل P6 F9 إلى Excel' : 'Exported P6 F9 Log to Excel', 'success');
+  };
+
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const bytes = await exportP6LogPdf(log, project.code, locale);
+      downloadBinaryFile(`${project.code}-P6-F9-Log-${log.dataDate}.pdf`, bytes, 'application/pdf');
+      showToast(isAr ? 'تم تصدير سجل P6 F9 إلى PDF' : 'Exported P6 F9 Log to PDF', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'PDF export failed', 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-4" data-testid="p6-schedule-log-panel">
+      {/* Statistics Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div className="rounded-lg border border-app-border bg-app-surface px-3 py-2 flex items-center justify-between">
+          <span className="text-text-muted">{isAr ? 'المشاريع' : 'Projects'}</span>
+          <span className="font-mono font-bold text-text-primary">{log.statistics.projects}</span>
+        </div>
+        <div className="rounded-lg border border-app-border bg-app-surface px-3 py-2 flex items-center justify-between">
+          <span className="text-text-muted">{isAr ? 'الأنشطة' : 'Activities'}</span>
+          <span className="font-mono font-bold text-text-primary">{log.statistics.totalActivities}</span>
+        </div>
+        <div className="rounded-lg border border-app-border bg-app-surface px-3 py-2 flex items-center justify-between">
+          <span className="text-text-muted">{isAr ? 'العلاقات' : 'Relationships'}</span>
+          <span className="font-mono font-bold text-text-primary">{log.statistics.totalRelationships}</span>
+        </div>
+        <div className="rounded-lg border border-app-border bg-app-surface px-3 py-2 flex items-center justify-between">
+          <span className="text-text-muted">{isAr ? 'أنشطة مقيدة' : 'Constrained'}</span>
+          <span className="font-mono font-bold text-text-primary">{log.statistics.constrainedActivities}</span>
+        </div>
+      </div>
+
       {/* Info Banner distinguishing P6 F9 vs DCMA */}
       <div className="rounded-xl border border-brand/25 bg-brand-soft/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-start gap-2 min-w-0">
@@ -171,26 +232,47 @@ export function P6ScheduleLogTab() {
             </div>
           </div>
         </div>
-        <div className="inline-flex items-center rounded-md border border-app-border bg-app-surface overflow-hidden h-7 text-[11px] shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center rounded-md border border-app-border bg-app-surface overflow-hidden h-7 text-[11px]">
+            <button
+              type="button"
+              data-testid="f9log-openends-all"
+              onClick={() => setOpenEndsMode('all')}
+              className={`h-full px-2.5 font-semibold cursor-pointer ${
+                openEndsMode === 'all' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              {isAr ? 'الكل (P6)' : 'All (P6)'}
+            </button>
+            <button
+              type="button"
+              data-testid="f9log-openends-incomplete"
+              onClick={() => setOpenEndsMode('incomplete')}
+              className={`h-full px-2.5 font-semibold cursor-pointer ${
+                openEndsMode === 'incomplete' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
+              }`}
+            >
+              {isAr ? 'غير مكتمل فقط' : 'Incomplete Only'}
+            </button>
+          </div>
           <button
             type="button"
-            data-testid="f9log-openends-all"
-            onClick={() => setOpenEndsMode('all')}
-            className={`h-full px-2.5 font-semibold cursor-pointer ${
-              openEndsMode === 'all' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
-            }`}
+            data-testid="f9log-export-excel"
+            onClick={handleExportExcel}
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold text-[11px] cursor-pointer"
           >
-            {isAr ? 'الكل (P6)' : 'All (P6)'}
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Excel</span>
           </button>
           <button
             type="button"
-            data-testid="f9log-openends-incomplete"
-            onClick={() => setOpenEndsMode('incomplete')}
-            className={`h-full px-2.5 font-semibold cursor-pointer ${
-              openEndsMode === 'incomplete' ? 'bg-brand text-white' : 'text-text-secondary hover:bg-app-surface-alt'
-            }`}
+            disabled={exportingPdf}
+            data-testid="f9log-export-pdf"
+            onClick={() => void handleExportPdf()}
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold text-[11px] cursor-pointer"
           >
-            {isAr ? 'غير مكتمل فقط' : 'Incomplete Only'}
+            <FileText className="h-3.5 w-3.5" />
+            <span>{exportingPdf ? '...' : 'PDF'}</span>
           </button>
         </div>
       </div>

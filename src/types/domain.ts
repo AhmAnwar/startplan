@@ -47,9 +47,24 @@ export type EACFormula = 'cpi' | 'atypical' | 'combined';
 
 export type EVBasis = 'physical' | 'duration';
 
-export type LagCalendarMode = 'predecessor' | 'successor' | 'project';
+export type LagCalendarMode = 'predecessor' | 'successor' | '24h' | 'project';
 
 export type ScheduleLogicMode = 'retained_logic' | 'progress_override' | 'actual_dates';
+
+export interface P6ScheduleOptions {
+  /** Use Expected Finish Dates on in-progress activities (default true) */
+  useExpectedFinish: boolean;
+  /** Make open-ended incomplete activities critical (default false) */
+  openEndCritical: boolean;
+  /** Calculate start-to-start lag from Early Start vs Actual Start (default 'early_start') */
+  ssLagFrom: 'early_start' | 'actual_start';
+  /** Define critical activities as Total Float <= threshold vs Longest Path (default 'total_float') */
+  criticalDefinition: 'total_float' | 'longest_path';
+  /** Float threshold (working days) when criticalDefinition === 'total_float' (default 0) */
+  criticalFloatThreshold: number;
+  /** Total Float computation formula (default 'finish_float') */
+  totalFloatType: 'finish_float' | 'start_float' | 'most_critical';
+}
 
 export type Locale = 'en' | 'ar';
 
@@ -122,6 +137,8 @@ export interface Project {
   lagCalendarMode: LagCalendarMode;
   /** P6 progress calculation mode (defaults to 'retained_logic') */
   scheduleLogicMode?: ScheduleLogicMode;
+  /** Full Primavera P6 F9 Schedule Options (persisted per-project & synced with SCHEDOPTIONS in .xer) */
+  scheduleOptions?: P6ScheduleOptions;
   createdAt: string;
   updatedAt: string;
 }

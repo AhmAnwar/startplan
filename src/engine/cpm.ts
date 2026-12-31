@@ -168,6 +168,17 @@ function toIntLag(val: unknown): number {
   return Number.isFinite(n) ? Math.round(n) : 0;
 }
 
+const CAL_24H_ENGINE = new CalendarEngine({
+  id: '__24h_lag__',
+  projectId: '__sys__',
+  name: '24 Hour Calendar',
+  nameAr: 'تقويم 24 ساعة',
+  workingDays: [true, true, true, true, true, true, true],
+  hoursPerDay: 24,
+  holidays: [],
+  isDefault: false,
+});
+
 function resolveLagCalendar(
   mode: LagCalendarMode,
   predCal: CalendarEngine,
@@ -176,6 +187,7 @@ function resolveLagCalendar(
 ): CalendarEngine {
   if (mode === 'predecessor') return predCal;
   if (mode === 'successor') return succCal;
+  if (mode === '24h') return CAL_24H_ENGINE;
   return projCal;
 }
 
@@ -192,11 +204,19 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     resources,
     assignments,
     exchangeRates,
-    criticalFloatThreshold = 0,
+    criticalFloatThreshold,
   } = input;
 
-  // 1. Cycle detection is performed on core (non-LOE) tasks below; skip global check here
-  void criticalFloatThreshold;
+  const schedOpts = {
+    useExpectedFinish: project.scheduleOptions?.useExpectedFinish ?? true,
+    openEndCritical: project.scheduleOptions?.openEndCritical ?? false,
+    ssLagFrom: project.scheduleOptions?.ssLagFrom ?? 'early_start',
+    criticalDefinition: project.scheduleOptions?.criticalDefinition ?? 'total_float',
+    criticalFloatThreshold:
+      criticalFloatThreshold ?? project.scheduleOptions?.criticalFloatThreshold ?? 0,
+    totalFloatType: project.scheduleOptions?.totalFloatType ?? 'finish_float',
+  };
+  const effectiveFloatThreshold = schedOpts.criticalFloatThreshold;
 
   const calMap = buildCalendarMap(calendars);
   const projectCal = calMap.get(project.defaultCalendarId) ?? calMap.values().next().value;
@@ -426,13 +446,22 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         let requiredES = es;
         switch (edge.type) {
           case 'FS': {
-            const raw = lagCal.addWorkingDays(uEF, lag);
+            // Anchor FS lag to end of predecessor's last working day (e.g. Fri morning after Thu finish)
+            // so 24h / 7-day curing lags properly consume the predecessor's weekend!
+            const uIsMile = isMilestoneType(getActivityP6Type(u));
+            const uDur = uIsMile ? 0 : Math.max(0, Math.round(u.durationDays));
+            const uFinOrigin = uDur > 0 && uEF > uES ? uCal.snapBackward(uEF - 1) + 1 : uEF;
+            const raw = lagCal.addWorkingDays(uFinOrigin, lag);
             requiredES = vCal.snapForward(raw);
             if (!u.actualFinish) hasUnsatisfiedPred = true;
             break;
           }
           case 'SS': {
-            const raw = lagCal.addWorkingDays(uES, lag);
+            const ssBase =
+              schedOpts.ssLagFrom === 'actual_start' && u.actualStart
+                ? uCal.snapForward(parseISODate(u.actualStart))
+                : uES;
+            const raw = lagCal.addWorkingDays(ssBase, lag);
             requiredES = vCal.snapForward(raw);
             if (!u.actualStart) hasUnsatisfiedPred = true;
             break;
@@ -464,7 +493,12 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       const remDur = computeRemainingDur(v, dur);
       // Remaining work begins on the next working day after inclusive Data Date
       // (consistent with evm.ts treating Data Date as end-of-day cutoff).
-      const remFloor = vCal.snapForward(ddEpoch + 1);
+      let remFloor = vCal.snapForward(ddEpoch + 1);
+      // Respect active Suspend..Resume gap when resumeDate extends past Data Date
+      if (v.resumeDate) {
+        const resEpoch = vCal.snapForward(parseISODate(v.resumeDate));
+        if (resEpoch > remFloor) remFloor = resEpoch;
+      }
 
       let ef: number;
       if (logicMode === 'progress_override') {
@@ -473,6 +507,11 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         const remStart = hasUnsatisfiedPred && maxPredReq > remFloor ? maxPredReq : remFloor;
         ef = vCal.addWorkingDays(remStart, remDur);
         if (hasUnsatisfiedPred && maxPredReq > remFloor) waitingOnPredMap.set(id, true);
+      }
+
+      // P6 Option: Use Expected Finish Dates on in-progress activities
+      if (schedOpts.useExpectedFinish && v.expectedFinish) {
+        ef = Math.max(actualStartEpoch, toFinishEpoch(v.expectedFinish));
       }
 
       // Apply finish-floor / mandatory-finish constraints to remaining work on in-progress tasks
@@ -544,7 +583,10 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       continue;
     }
 
-    let lf = uCal.snapBoundary(projectFinishEpoch);
+    let lf =
+      schedOpts.openEndCritical && !uIsCompleted && (outgoing.get(id) ?? []).length === 0
+        ? efMap.get(id)!
+        : uCal.snapBoundary(projectFinishEpoch);
 
     const { primaryType, primaryDate, secondaryType, secondaryDate } = getActivityConstraintPair(u);
     const orderedDatedConstraints = [
@@ -666,7 +708,14 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     const ls = lsMap.get(act.id)!;
     const lf = lfMap.get(act.id)!;
 
-    const totalFloat = uCal.workingDaysDelta(ef, lf);
+    const finishFloat = uCal.workingDaysDelta(ef, lf);
+    const startFloat = uCal.workingDaysDelta(es, ls);
+    const totalFloat =
+      schedOpts.totalFloatType === 'start_float'
+        ? startFloat
+        : schedOpts.totalFloatType === 'most_critical'
+          ? Math.min(startFloat, finishFloat)
+          : finishFloat;
 
     const outs = outgoing.get(act.id) ?? [];
     let freeFloat = uCal.workingDaysDelta(ef, projectFinishEpoch);
@@ -683,7 +732,10 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
         let slack: number;
         switch (edge.type) {
           case 'FS': {
-            const target = lagCal.addWorkingDays(ef, lag);
+            const uIsMile = isMilestoneType(getActivityP6Type(act));
+            const uDur = uIsMile ? 0 : Math.max(0, Math.round(act.durationDays));
+            const uFinOrigin = uDur > 0 && ef > es ? uCal.snapBackward(ef - 1) + 1 : ef;
+            const target = lagCal.addWorkingDays(uFinOrigin, lag);
             slack = uCal.workingDaysDelta(target, vES);
             break;
           }
@@ -738,7 +790,10 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       if (!Number.isFinite(freeFloat)) freeFloat = 0;
     }
 
-    const isCritical = totalFloat <= criticalFloatThreshold;
+    const isCritical =
+      schedOpts.criticalDefinition === 'total_float'
+        ? totalFloat <= effectiveFloatThreshold
+        : false;
     if (isCritical) criticalActivityIds.push(act.id);
 
     const costs = computeActivityCostSummary(
@@ -780,6 +835,40 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
       actualCostBase: costs.actualCostBase,
       remainingCostBase: costs.remainingCostBase,
     };
+  }
+
+  // 5a. Longest Path criticality pass (when schedOpts.criticalDefinition === 'longest_path')
+  if (schedOpts.criticalDefinition === 'longest_path') {
+    const longestSet = new Set<string>();
+    const queue: string[] = [];
+    for (const act of coreActivities) {
+      const s = scheduledActivities[act.id];
+      if (!s) continue;
+      if (s.efEpoch >= projectFinishEpoch && !act.actualFinish) {
+        longestSet.add(act.id);
+        queue.push(act.id);
+      }
+    }
+    while (queue.length > 0) {
+      const curId = queue.shift()!;
+      for (const edge of incoming.get(curId) ?? []) {
+        const depRes = scheduledDependencies[edge.id];
+        if (!depRes?.isDriving) continue;
+        const predAct = actMap.get(edge.predecessorId);
+        if (!predAct || predAct.actualFinish) continue;
+        if (!longestSet.has(edge.predecessorId)) {
+          longestSet.add(edge.predecessorId);
+          queue.push(edge.predecessorId);
+        }
+      }
+    }
+    for (const act of coreActivities) {
+      const s = scheduledActivities[act.id];
+      if (!s) continue;
+      const crit = longestSet.has(act.id);
+      s.isCritical = crit;
+      if (crit) criticalActivityIds.push(act.id);
+    }
   }
 
   // 5b. Compute Primavera P6 TT_LOE (Level of Effort) spans AFTER main CPM pass.

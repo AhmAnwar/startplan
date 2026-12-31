@@ -33,6 +33,15 @@ export interface P6LogOffender {
 
 export interface P6ScheduleLogReport {
   dataDate: string;
+  statistics: {
+    projects: number;
+    totalActivities: number;
+    notStarted: number;
+    inProgress: number;
+    completed: number;
+    totalRelationships: number;
+    constrainedActivities: number;
+  };
   statusCounts: {
     total: number;
     notStarted: number;
@@ -54,6 +63,7 @@ export interface P6ScheduleLogReport {
   invalidMilestoneLinks: P6LogOffender[];
   actualDatesAfterDataDate: P6LogOffender[];
   unsatisfiedConstraints: P6LogOffender[];
+  unsatisfiedRelationships: P6LogOffender[];
   criticalActivities: P6LogOffender[];
 }
 
@@ -105,7 +115,9 @@ export function buildP6ScheduleLog(
   const invalidMilestoneLinks: P6LogOffender[] = [];
   const actualDatesAfterDataDate: P6LogOffender[] = [];
   const unsatisfiedConstraints: P6LogOffender[] = [];
+  const unsatisfiedRelationships: P6LogOffender[] = [];
   const criticalActivities: P6LogOffender[] = [];
+  let constrainedActivities = 0;
 
   for (const act of activities) {
     const p6Type = getActivityP6Type(act);
@@ -154,7 +166,7 @@ export function buildP6ScheduleLog(
       const reasonsAr: string[] = [];
       if (p6Type === 'TT_Mile') {
         for (const p of preds) {
-          if (p.type === 'FF' || p.type === 'FS') {
+          if (p.type === 'FF' || p.type === 'FS' || p.type === 'SF') {
             const predCode = actById.get(p.predecessorId)?.activityCode ?? p.predecessorId;
             reasonsEn.push(`Start Milestone has ${p.type} predecessor (${predCode})`);
             reasonsAr.push(`معلم بداية مرتبط بعلاقة ${p.type} من سابق (${predCode})`);
@@ -221,6 +233,12 @@ export function buildP6ScheduleLog(
       });
     }
 
+    // Count constrained activities
+    const cPair = getActivityConstraintPair(act);
+    if (cPair.primaryType !== 'NONE' || cPair.secondaryType !== 'NONE') {
+      constrainedActivities++;
+    }
+
     // 4. Unsatisfied constraints (incomplete activities whose schedule dates violate Primary/Secondary constraint or negative float from hard/finish-before constraint)
     if (st !== 'completed' && sched) {
       const pair = getActivityConstraintPair(act);
@@ -267,8 +285,33 @@ export function buildP6ScheduleLog(
       }
     }
 
-    // 5. Critical Activities (TF <= 0, incomplete)
-    if (st !== 'completed' && sched && sched.totalFloat <= 0) {
+    // 4b. Unsatisfied relationships (incomplete activity whose scheduled dates violate a predecessor link slack < 0)
+    if (st !== 'completed' && schedule.ok) {
+      const unsatEn: string[] = [];
+      const unsatAr: string[] = [];
+      for (const p of preds) {
+        const depRes = schedule.dependencies[p.id];
+        if (depRes && depRes.slackDays < 0) {
+          const predCode = actById.get(p.predecessorId)?.activityCode ?? p.predecessorId;
+          unsatEn.push(`${predCode} -> ${act.activityCode} (${p.type}, slack=${depRes.slackDays}d)`);
+          unsatAr.push(`${predCode} -> ${act.activityCode} (${p.type}، فرق=${depRes.slackDays}ي)`);
+        }
+      }
+      if (unsatEn.length > 0) {
+        unsatisfiedRelationships.push({
+          activityId: act.id,
+          activityCode: act.activityCode,
+          name: act.name,
+          nameAr: act.nameAr,
+          status: st,
+          reasonEn: unsatEn.join('; '),
+          reasonAr: unsatAr.join('؛ '),
+        });
+      }
+    }
+
+    // 5. Critical Activities (isCritical honoring TF <= threshold or Longest Path)
+    if (st !== 'completed' && sched && sched.isCritical) {
       criticalActivities.push({
         activityId: act.id,
         activityCode: act.activityCode,
@@ -310,6 +353,15 @@ export function buildP6ScheduleLog(
 
   return {
     dataDate: dataDateIso,
+    statistics: {
+      projects: 1,
+      totalActivities: activities.length,
+      notStarted,
+      inProgress,
+      completed,
+      totalRelationships: validDeps.length,
+      constrainedActivities,
+    },
     statusCounts: {
       total: activities.length,
       notStarted,
@@ -326,6 +378,7 @@ export function buildP6ScheduleLog(
     invalidMilestoneLinks,
     actualDatesAfterDataDate,
     unsatisfiedConstraints,
+    unsatisfiedRelationships,
     criticalActivities,
   };
 }

@@ -17,7 +17,7 @@ import { detectOutOfSequence, summarizeOosCounts } from '@/engine/outOfSequence'
 import { buildP6ScheduleLog } from '@/engine/p6ScheduleLog';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
-import type { ScheduleLogicMode } from '@/types/domain';
+import type { LagCalendarMode, P6ScheduleOptions, ScheduleLogicMode } from '@/types/domain';
 import type { ScheduleComputation } from '@/types/schedule';
 
 interface ScheduleLogMetrics {
@@ -79,11 +79,21 @@ export function ScheduleF9Modal() {
     getProjectBundle,
     rescheduleF9,
     recalculateSchedule,
+    updateProjectFields,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
   const [newDataDate, setNewDataDate] = useState('');
   const [logicMode, setLogicMode] = useState<ScheduleLogicMode>('retained_logic');
+  const [lagCalMode, setLagCalMode] = useState<LagCalendarMode>('predecessor');
+  const [p6Opts, setP6Opts] = useState<P6ScheduleOptions>({
+    useExpectedFinish: true,
+    openEndCritical: false,
+    ssLagFrom: 'early_start',
+    criticalDefinition: 'total_float',
+    criticalFloatThreshold: 0,
+    totalFloatType: 'finish_float',
+  });
   const [log, setLog] = useState<ScheduleLogResult | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -91,6 +101,15 @@ export function ScheduleF9Modal() {
     if (scheduleF9Open && project) {
       setNewDataDate(project.dataDate);
       setLogicMode(project.scheduleLogicMode ?? 'retained_logic');
+      setLagCalMode(project.lagCalendarMode ?? 'predecessor');
+      setP6Opts({
+        useExpectedFinish: project.scheduleOptions?.useExpectedFinish ?? true,
+        openEndCritical: project.scheduleOptions?.openEndCritical ?? false,
+        ssLagFrom: project.scheduleOptions?.ssLagFrom ?? 'early_start',
+        criticalDefinition: project.scheduleOptions?.criticalDefinition ?? 'total_float',
+        criticalFloatThreshold: project.scheduleOptions?.criticalFloatThreshold ?? 0,
+        totalFloatType: project.scheduleOptions?.totalFloatType ?? 'finish_float',
+      });
       setLog(null);
     }
   }, [scheduleF9Open, project?.id]);
@@ -186,6 +205,10 @@ export function ScheduleF9Modal() {
         project.dataDate,
         project.scheduleLogicMode ?? 'retained_logic',
       );
+      await updateProjectFields({
+        lagCalendarMode: lagCalMode,
+        scheduleOptions: p6Opts,
+      });
       const nextSchedule = await rescheduleF9(newDataDate, logicMode);
       const updatedBundle = getProjectBundle();
       const after = computeMetrics(nextSchedule, newDataDate, logicMode, updatedBundle);
@@ -390,6 +413,115 @@ export function ScheduleF9Modal() {
               <span className="text-positive">
                 {isAr ? `مكتمل: ${counts.completed}` : `Completed: ${counts.completed}`}
               </span>
+            </div>
+          </div>
+
+          {/* Primavera P6 F9 Schedule Options */}
+          <div className="rounded-lg border border-app-border bg-app-surface-alt/60 p-3 space-y-2.5" data-testid="f9-p6-options-panel">
+            <div className="text-xs font-bold text-text-primary">
+              {isAr ? 'خيارات جدولة Primavera P6 (Schedule Options)' : 'Primavera P6 Schedule Options'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="f9-opt-expected-finish"
+                  checked={p6Opts.useExpectedFinish}
+                  onChange={(e) => setP6Opts((o) => ({ ...o, useExpectedFinish: e.target.checked }))}
+                  className="accent-blue-600"
+                />
+                <span>{isAr ? 'استخدام تواريخ النهاية المتوقعة' : 'Use Expected Finish Dates'}</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="f9-opt-open-end-crit"
+                  checked={p6Opts.openEndCritical}
+                  onChange={(e) => setP6Opts((o) => ({ ...o, openEndCritical: e.target.checked }))}
+                  className="accent-blue-600"
+                />
+                <span>{isAr ? 'جعل الأنشطة مفتوحة النهاية حرجة' : 'Make open-ended activities critical'}</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[10.5px] font-semibold text-text-secondary">
+                  {isAr ? 'حساب فارق SS من' : 'Calculate SS lag from'}
+                </span>
+                <select
+                  data-testid="f9-opt-ss-lag"
+                  value={p6Opts.ssLagFrom}
+                  onChange={(e) =>
+                    setP6Opts((o) => ({ ...o, ssLagFrom: e.target.value as P6ScheduleOptions['ssLagFrom'] }))
+                  }
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+                >
+                  <option value="early_start">{isAr ? 'البداية المبكرة (Early Start)' : 'Early Start'}</option>
+                  <option value="actual_start">{isAr ? 'البداية الفعلية (Actual Start)' : 'Actual Start'}</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10.5px] font-semibold text-text-secondary">
+                  {isAr ? 'حساب السماح الكلي كـ' : 'Compute Total Float as'}
+                </span>
+                <select
+                  data-testid="f9-opt-float-type"
+                  value={p6Opts.totalFloatType}
+                  onChange={(e) =>
+                    setP6Opts((o) => ({ ...o, totalFloatType: e.target.value as P6ScheduleOptions['totalFloatType'] }))
+                  }
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+                >
+                  <option value="finish_float">{isAr ? 'سماح النهاية (Finish Float)' : 'Finish Float (LF − EF)'}</option>
+                  <option value="start_float">{isAr ? 'سماح البداية (Start Float)' : 'Start Float (LS − ES)'}</option>
+                  <option value="most_critical">{isAr ? 'الأكثر حرجاً (Most Critical)' : 'Most Critical'}</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10.5px] font-semibold text-text-secondary">
+                  {isAr ? 'تعريف الأنشطة الحرجة' : 'Define critical activities as'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    data-testid="f9-opt-crit-def"
+                    value={p6Opts.criticalDefinition}
+                    onChange={(e) =>
+                      setP6Opts((o) => ({ ...o, criticalDefinition: e.target.value as P6ScheduleOptions['criticalDefinition'] }))
+                    }
+                    className="flex-1 min-w-0 h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+                  >
+                    <option value="total_float">{isAr ? 'السماح الكلي ≤' : 'Total Float ≤'}</option>
+                    <option value="longest_path">{isAr ? 'أطول مسار (Longest Path)' : 'Longest Path'}</option>
+                  </select>
+                  {p6Opts.criticalDefinition === 'total_float' && (
+                    <input
+                      type="number"
+                      data-testid="f9-opt-crit-threshold"
+                      value={p6Opts.criticalFloatThreshold}
+                      onChange={(e) =>
+                        setP6Opts((o) => ({ ...o, criticalFloatThreshold: Number(e.target.value) || 0 }))
+                      }
+                      className="w-14 h-7 px-1.5 text-center rounded border border-app-border-strong bg-app-surface font-mono text-[11px]"
+                    />
+                  )}
+                </div>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10.5px] font-semibold text-text-secondary">
+                  {isAr ? 'تقويم فارق العلاقات (Lag)' : 'Lag Calendar'}
+                </span>
+                <select
+                  data-testid="f9-opt-lag-cal"
+                  value={lagCalMode}
+                  onChange={(e) => setLagCalMode(e.target.value as LagCalendarMode)}
+                  className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface text-[11px]"
+                >
+                  <option value="predecessor">{isAr ? 'تقويم السابق' : 'Predecessor Activity Calendar'}</option>
+                  <option value="successor">{isAr ? 'تقويم اللاحق' : 'Successor Activity Calendar'}</option>
+                  <option value="24h">{isAr ? 'تقويم 24 ساعة' : '24 Hour Calendar'}</option>
+                  <option value="project">{isAr ? 'تقويم المشروع الافتراضي' : 'Project Default Calendar'}</option>
+                </select>
+              </label>
             </div>
           </div>
 

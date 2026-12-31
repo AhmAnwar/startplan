@@ -614,6 +614,40 @@ export function parseXer(content: string): ImportResult {
   const rootWbs = wbsNodes.find((w) => w.parentId === null);
   const projectName = rootWbs?.name || projRow['proj_short_name']?.trim() || 'Imported P6 Project';
 
+  const schedOptRow = tables.get('SCHEDOPTIONS')?.rows[0];
+  const parsedLagMode =
+    schedOptRow?.['sched_calendar_on_relationship_lag'] === 'rcal_Successor'
+      ? 'successor'
+      : schedOptRow?.['sched_calendar_on_relationship_lag'] === 'rcal_24Hour'
+        ? '24h'
+        : schedOptRow?.['sched_calendar_on_relationship_lag'] === 'rcal_ProjDefault'
+          ? 'project'
+          : 'predecessor';
+  const parsedLogicMode =
+    schedOptRow?.['sched_progress_override'] === 'Y'
+      ? 'progress_override'
+      : 'retained_logic';
+  const parsedFloatType =
+    schedOptRow?.['sched_float_type'] === 'FT_Start' || schedOptRow?.['sched_float_type'] === 'FT_SF'
+      ? 'start_float'
+      : schedOptRow?.['sched_float_type'] === 'FT_SS' || schedOptRow?.['sched_float_type'] === 'FT_MostCrit'
+        ? 'most_critical'
+        : 'finish_float';
+  const parsedScheduleOptions = schedOptRow
+    ? {
+        useExpectedFinish: schedOptRow['sched_use_expect_end_flag'] !== 'N',
+        openEndCritical: schedOptRow['sched_open_critical_flag'] === 'Y',
+        ssLagFrom: (schedOptRow['sched_lag_early_start_flag'] === 'N' ? 'actual_start' : 'early_start') as
+          | 'early_start'
+          | 'actual_start',
+        criticalDefinition: (schedOptRow['sched_use_project_end_date_for_float'] === 'N'
+          ? 'longest_path'
+          : 'total_float') as 'total_float' | 'longest_path',
+        criticalFloatThreshold: 0,
+        totalFloatType: parsedFloatType as 'finish_float' | 'start_float' | 'most_critical',
+      }
+    : undefined;
+
   const project: Project = {
     id: projectId,
     code: projRow['proj_short_name']?.trim() || 'P6-IMP',
@@ -626,7 +660,9 @@ export function parseXer(content: string): ImportResult {
     activeBaselineId: null,
     eacFormula: 'cpi',
     evBasis: projRow['def_complete_pct_type'] === 'CP_Drtn' ? 'duration' : 'physical',
-    lagCalendarMode: 'predecessor',
+    lagCalendarMode: parsedLagMode,
+    scheduleLogicMode: parsedLogicMode,
+    ...(parsedScheduleOptions ? { scheduleOptions: parsedScheduleOptions } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -1423,8 +1459,23 @@ export function exportXer(
     calRows,
   );
 
-  // 6. SCHEDOPTIONS (after CALENDAR per real P6 order)
+  // 6. SCHEDOPTIONS (after CALENDAR per real P6 order, synced with project.scheduleOptions)
   const isProgOverride = project.scheduleLogicMode === 'progress_override';
+  const so = project.scheduleOptions;
+  const xerLagCal =
+    project.lagCalendarMode === 'successor'
+      ? 'rcal_Successor'
+      : project.lagCalendarMode === '24h'
+        ? 'rcal_24Hour'
+        : project.lagCalendarMode === 'project'
+          ? 'rcal_ProjDefault'
+          : 'rcal_Predecessor';
+  const xerFloatType =
+    so?.totalFloatType === 'start_float'
+      ? 'FT_Start'
+      : so?.totalFloatType === 'most_critical'
+        ? 'FT_MostCrit'
+        : 'FT_FF';
   pushTable(
     'SCHEDOPTIONS',
     [
@@ -1459,13 +1510,13 @@ export function exportXer(
         '1',
         projNumId,
         'SD_Both',
-        'N',
-        'Y',
+        so?.openEndCritical ? 'Y' : 'N',
+        so?.ssLagFrom === 'actual_start' ? 'N' : 'Y',
         isProgOverride ? 'N' : 'Y',
         'N',
-        'FT_FF',
-        'rcal_Predecessor',
-        'Y',
+        xerFloatType,
+        xerLagCal,
+        so?.useExpectedFinish === false ? 'N' : 'Y',
         isProgOverride ? 'Y' : 'N',
         '0',
         'N',
@@ -1474,7 +1525,7 @@ export function exportXer(
         'N',
         'Y',
         'Y',
-        'Y',
+        so?.criticalDefinition === 'longest_path' ? 'N' : 'Y',
         'N',
         'Y',
         '10',
