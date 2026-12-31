@@ -16,6 +16,7 @@ import type {
 } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
 import type { ScheduleResult } from '@/types/schedule';
+import { getActivityP6Type, getMilestoneEffectiveDate, isMilestoneType } from '@/utils/activityTypes';
 import { CalendarEngine } from './calendar';
 import { computeSchedule } from './cpm';
 import { parseISODate } from './dateUtils';
@@ -78,9 +79,27 @@ export interface LogicModeComparisonReport {
 }
 
 function getStatus(act: Activity): ActivityProgressStatus {
+  const p6Type = getActivityP6Type(act);
+  if (isMilestoneType(p6Type)) {
+    return getMilestoneEffectiveDate(act) || act.physicalPercentComplete >= 100
+      ? 'completed'
+      : 'not_started';
+  }
   if (act.actualFinish || act.physicalPercentComplete >= 100) return 'completed';
   if (act.actualStart || act.physicalPercentComplete > 0) return 'in_progress';
   return 'not_started';
+}
+
+function getEffectiveStart(act: Activity): string | undefined {
+  return isMilestoneType(getActivityP6Type(act))
+    ? getMilestoneEffectiveDate(act)
+    : act.actualStart;
+}
+
+function getEffectiveFinish(act: Activity): string | undefined {
+  return isMilestoneType(getActivityP6Type(act))
+    ? getMilestoneEffectiveDate(act)
+    : act.actualFinish;
 }
 
 /**
@@ -113,19 +132,24 @@ export function detectOutOfSequence(
     let reasonAr = '';
     let overlapDays = 0;
 
+    const pActualStart = getEffectiveStart(pred);
+    const pActualFinish = getEffectiveFinish(pred);
+    const sActualStart = getEffectiveStart(succ);
+    const sActualFinish = getEffectiveFinish(succ);
+
     if (dep.type === 'FS') {
       if (pStatus !== 'completed') {
         violated = true;
-        const sActual = succ.actualStart ? parseISODate(succ.actualStart) : ddEpoch;
+        const sActual = sActualStart ? parseISODate(sActualStart) : ddEpoch;
         overlapDays = Math.max(0, calendarEngine.workingDaysDelta(sActual, ddEpoch));
-        reasonEn = `FS violation: Successor started (${succ.actualStart ?? 'in progress'}) while Predecessor is ${pStatus.replace('_', ' ')}`;
-        reasonAr = `تعارض FS: بدأ النشاط اللاحق (${succ.actualStart ?? 'قيد التنفيذ'}) قبل اكتمال النشاط السابق`;
-      } else if (pred.actualFinish && succ.actualStart) {
-        const pFin = parseISODate(pred.actualFinish);
-        const sStart = parseISODate(succ.actualStart);
+        reasonEn = `FS violation: Successor started (${sActualStart ?? 'in progress'}) while Predecessor is ${pStatus.replace('_', ' ')}`;
+        reasonAr = `تعارض FS: بدأ النشاط اللاحق (${sActualStart ?? 'قيد التنفيذ'}) قبل اكتمال النشاط السابق`;
+      } else if (pActualFinish && sActualStart) {
+        const pFin = parseISODate(pActualFinish);
+        const sStart = parseISODate(sActualStart);
         // Zero-duration milestones occupy no working day (CPM pins EF = snapForward(AF)),
         // so an FS successor starting on the same date as a milestone AF is NOT out-of-sequence.
-        const isMilestonePred = pred.nodeType === 'milestone' || pred.durationDays === 0;
+        const isMilestonePred = isMilestoneType(getActivityP6Type(pred)) || pred.durationDays === 0;
         const isFsOverlap = isMilestonePred ? sStart < pFin : sStart <= pFin;
         if (isFsOverlap) {
           violated = true;
@@ -134,62 +158,62 @@ export function detectOutOfSequence(
             calendarEngine.workingDaysDelta(sStart, isMilestonePred ? pFin : pFin + 1),
           );
           reasonEn = isMilestonePred
-            ? `FS overlap: Successor started ${succ.actualStart} before Milestone ${pred.actualFinish}`
-            : `FS overlap: Successor started ${succ.actualStart} on/before Predecessor finish ${pred.actualFinish}`;
+            ? `FS overlap: Successor started ${sActualStart} before Milestone ${pActualFinish}`
+            : `FS overlap: Successor started ${sActualStart} on/before Predecessor finish ${pActualFinish}`;
           reasonAr = isMilestonePred
-            ? `تداخل FS: بدأ اللاحق ${succ.actualStart} قبل تاريخ المعلم ${pred.actualFinish}`
-            : `تداخل FS: بدأ اللاحق ${succ.actualStart} قبل/مع نهاية السابق ${pred.actualFinish}`;
+            ? `تداخل FS: بدأ اللاحق ${sActualStart} قبل تاريخ المعلم ${pActualFinish}`
+            : `تداخل FS: بدأ اللاحق ${sActualStart} قبل/مع نهاية السابق ${pActualFinish}`;
         }
       }
     } else if (dep.type === 'SS') {
       if (pStatus === 'not_started') {
         violated = true;
-        const sActual = succ.actualStart ? parseISODate(succ.actualStart) : ddEpoch;
+        const sActual = sActualStart ? parseISODate(sActualStart) : ddEpoch;
         overlapDays = Math.max(0, calendarEngine.workingDaysDelta(sActual, ddEpoch));
         reasonEn = `SS violation: Successor started before Predecessor started`;
         reasonAr = `تعارض SS: بدأ اللاحق قبل بدء السابق`;
-      } else if (pred.actualStart && succ.actualStart) {
-        const pReq = calendarEngine.addWorkingDays(parseISODate(pred.actualStart), lag);
-        const sStart = parseISODate(succ.actualStart);
+      } else if (pActualStart && sActualStart) {
+        const pReq = calendarEngine.addWorkingDays(parseISODate(pActualStart), lag);
+        const sStart = parseISODate(sActualStart);
         if (sStart < pReq) {
           violated = true;
           overlapDays = Math.max(1, calendarEngine.workingDaysDelta(sStart, pReq));
-          reasonEn = `SS violation: Successor started ${succ.actualStart} before Predecessor actual start + ${lag}d`;
-          reasonAr = `تعارض SS: بدأ اللاحق ${succ.actualStart} قبل بداية السابق الفعلية + ${lag}ي`;
+          reasonEn = `SS violation: Successor started ${sActualStart} before Predecessor actual start + ${lag}d`;
+          reasonAr = `تعارض SS: بدأ اللاحق ${sActualStart} قبل بداية السابق الفعلية + ${lag}ي`;
         }
       }
     } else if (dep.type === 'FF') {
       if (sStatus === 'completed' && pStatus !== 'completed') {
         violated = true;
-        const sFin = succ.actualFinish ? parseISODate(succ.actualFinish) : ddEpoch;
+        const sFin = sActualFinish ? parseISODate(sActualFinish) : ddEpoch;
         overlapDays = Math.max(0, calendarEngine.workingDaysDelta(sFin, ddEpoch));
-        reasonEn = `FF violation: Successor finished (${succ.actualFinish ?? '100%'}) while Predecessor is ${pStatus.replace('_', ' ')}`;
-        reasonAr = `تعارض FF: اكتمل اللاحق (${succ.actualFinish ?? '100%'}) قبل اكتمال السابق`;
-      } else if (pred.actualFinish && succ.actualFinish) {
-        const pReq = calendarEngine.addWorkingDays(parseISODate(pred.actualFinish), lag);
-        const sFin = parseISODate(succ.actualFinish);
+        reasonEn = `FF violation: Successor finished (${sActualFinish ?? '100%'}) while Predecessor is ${pStatus.replace('_', ' ')}`;
+        reasonAr = `تعارض FF: اكتمل اللاحق (${sActualFinish ?? '100%'}) قبل اكتمال السابق`;
+      } else if (pActualFinish && sActualFinish) {
+        const pReq = calendarEngine.addWorkingDays(parseISODate(pActualFinish), lag);
+        const sFin = parseISODate(sActualFinish);
         if (sFin < pReq) {
           violated = true;
           overlapDays = Math.max(1, calendarEngine.workingDaysDelta(sFin, pReq));
-          reasonEn = `FF violation: Successor finished ${succ.actualFinish} before Predecessor finish + ${lag}d`;
-          reasonAr = `تعارض FF: انتهى اللاحق ${succ.actualFinish} قبل نهاية السابق + ${lag}ي`;
+          reasonEn = `FF violation: Successor finished ${sActualFinish} before Predecessor finish + ${lag}d`;
+          reasonAr = `تعارض FF: انتهى اللاحق ${sActualFinish} قبل نهاية السابق + ${lag}ي`;
         }
       }
     } else if (dep.type === 'SF') {
       if (sStatus === 'completed' && pStatus === 'not_started') {
         violated = true;
-        const sFin = succ.actualFinish ? parseISODate(succ.actualFinish) : ddEpoch;
+        const sFin = sActualFinish ? parseISODate(sActualFinish) : ddEpoch;
         overlapDays = Math.max(0, calendarEngine.workingDaysDelta(sFin, ddEpoch));
         reasonEn = `SF violation: Successor finished before Predecessor started`;
         reasonAr = `تعارض SF: اكتمل اللاحق قبل بدء السابق`;
-      } else if (pred.actualStart && succ.actualFinish) {
-        const pReq = calendarEngine.addWorkingDays(parseISODate(pred.actualStart), lag);
-        const sFin = parseISODate(succ.actualFinish);
+      } else if (pActualStart && sActualFinish) {
+        const pReq = calendarEngine.addWorkingDays(parseISODate(pActualStart), lag);
+        const sFin = parseISODate(sActualFinish);
         if (sFin < pReq) {
           violated = true;
           overlapDays = Math.max(1, calendarEngine.workingDaysDelta(sFin, pReq));
-          reasonEn = `SF violation: Successor finished ${succ.actualFinish} before Predecessor start + ${lag}d`;
-          reasonAr = `تعارض SF: انتهى اللاحق ${succ.actualFinish} قبل بداية السابق + ${lag}ي`;
+          reasonEn = `SF violation: Successor finished ${sActualFinish} before Predecessor start + ${lag}d`;
+          reasonAr = `تعارض SF: انتهى اللاحق ${sActualFinish} قبل بداية السابق + ${lag}ي`;
         }
       }
     }

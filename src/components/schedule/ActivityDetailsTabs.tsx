@@ -53,6 +53,7 @@ import {
   getActivityDurationType,
   getActivityP6Type,
   isSummaryOrEffortActivity,
+  suggestDefaultLinkType,
   type P6ActivityType,
   type P6DurationType,
 } from '@/utils/activityTypes';
@@ -828,6 +829,7 @@ export function ActivityDetailsTabs({
                   onChange={(id) => {
                     setNewPredId(id);
                     setCycleError(null);
+                    if (id) setNewType(suggestDefaultLinkType(actMap.get(id), activity));
                   }}
                   className="flex-1 min-w-[200px]"
                 />
@@ -879,6 +881,7 @@ export function ActivityDetailsTabs({
                   onChange={(id) => {
                     setNewSuccId(id);
                     setSuccCycleError(null);
+                    if (id) setNewSuccType(suggestDefaultLinkType(activity, actMap.get(id)));
                   }}
                   className="flex-1 min-w-[200px]"
                 />

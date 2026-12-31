@@ -24,7 +24,7 @@ import {
   computeActivityExpensesSummary,
   computeActivityLaborUnits,
 } from '@/utils/activityDetails';
-import { getActivityDurationType, recalculateDurationUnits } from '@/utils/activityTypes';
+import { getActivityDurationType, getActivityP6Type, isMilestoneType, recalculateDurationUnits } from '@/utils/activityTypes';
 import {
   P6_CONSTRAINT_OPTIONS,
   constraintRequiresDate,
@@ -60,9 +60,16 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
 
   const [actualDateError, setActualDateError] = useState<string | null>(null);
   const dataDate = project?.dataDate ?? '';
-  const isMilestone = activity.nodeType === 'milestone' || activity.durationDays === 0;
-  const isStarted = Boolean(activity.actualStart) || Boolean(activity.actualFinish);
-  const isFinished = Boolean(activity.actualFinish);
+  const p6Type = getActivityP6Type(activity);
+  const isStartMile = p6Type === 'TT_Mile';
+  const isFinishMile = p6Type === 'TT_FinMile';
+  const isMilestone = isMilestoneType(p6Type);
+  const isStarted = isStartMile
+    ? Boolean(activity.actualStart)
+    : Boolean(activity.actualStart) || Boolean(activity.actualFinish);
+  const isFinished = isFinishMile
+    ? Boolean(activity.actualFinish)
+    : Boolean(activity.actualFinish);
 
   const durSum = computeActivityDurationSummary(activity);
   const laborUnits = computeActivityLaborUnits(activity.id, assignments, resources);
@@ -90,7 +97,16 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
         actualFinish: undefined,
         durationPercentComplete: 0,
         physicalPercentComplete: 0,
-        remainingDurationDays: activity.durationDays,
+        remainingDurationDays: isMilestone ? 0 : activity.durationDays,
+      });
+    } else if (isStartMile) {
+      const start = scheduled?.earlyStart ?? dataDate;
+      await updateActivity(activity.id, {
+        actualStart: start,
+        actualFinish: undefined,
+        durationPercentComplete: 100,
+        physicalPercentComplete: 100,
+        remainingDurationDays: 0,
       });
     } else {
       const start = scheduled?.earlyStart ?? dataDate;
@@ -106,11 +122,30 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
   const handleToggleFinished = async (checked: boolean) => {
     setActualDateError(null);
     if (!checked) {
+      if (isFinishMile) {
+        await updateActivity(activity.id, {
+          actualStart: undefined,
+          actualFinish: undefined,
+          durationPercentComplete: 0,
+          physicalPercentComplete: 0,
+          remainingDurationDays: 0,
+        });
+      } else {
+        await updateActivity(activity.id, {
+          actualFinish: undefined,
+          durationPercentComplete: activity.durationPercentComplete >= 100 ? 50 : activity.durationPercentComplete,
+          physicalPercentComplete: activity.physicalPercentComplete >= 100 ? 50 : activity.physicalPercentComplete,
+          remainingDurationDays: isMilestone ? 0 : Math.max(1, Math.round(activity.durationDays * 0.5)),
+        });
+      }
+    } else if (isFinishMile) {
+      const finish = scheduled?.earlyFinish ?? dataDate;
       await updateActivity(activity.id, {
-        actualFinish: undefined,
-        durationPercentComplete: activity.durationPercentComplete >= 100 ? 50 : activity.durationPercentComplete,
-        physicalPercentComplete: activity.physicalPercentComplete >= 100 ? 50 : activity.physicalPercentComplete,
-        remainingDurationDays: isMilestone ? 0 : Math.max(1, Math.round(activity.durationDays * 0.5)),
+        actualStart: undefined,
+        actualFinish: finish,
+        durationPercentComplete: 100,
+        physicalPercentComplete: 100,
+        remainingDurationDays: 0,
       });
     } else {
       const start = activity.actualStart ?? scheduled?.earlyStart ?? dataDate;
@@ -195,57 +230,117 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
           {isAr ? 'الحالة والتواريخ الفعلية' : 'Status & Actuals'}
         </div>
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={isStarted}
-              onChange={(e) => void handleToggleStarted(e.target.checked)}
-              className="rounded border-app-border-strong"
-            />
-            <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'بدأ' : 'Started'}</span>
-            <input
-              type="date"
-              disabled={!isStarted}
-              value={activity.actualStart ?? ''}
-              onChange={(e) => {
-                const nextAS = e.target.value || undefined;
-                if (nextAS && activity.actualFinish && activity.actualFinish < nextAS) {
-                  setActualDateError(isAr ? 'البداية الفعلية بعد النهاية!' : 'AS cannot be after AF');
-                  return;
-                }
-                setActualDateError(null);
-                void updateActivity(activity.id, { actualStart: nextAS });
-              }}
-              className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={isFinished}
-              onChange={(e) => void handleToggleFinished(e.target.checked)}
-              className="rounded border-app-border-strong"
-            />
-            <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'انتهى' : 'Finished'}</span>
-            <input
-              type="date"
-              disabled={!isFinished}
-              value={activity.actualFinish ?? ''}
-              onChange={(e) => {
-                const nextAF = e.target.value || undefined;
-                if (nextAF && activity.actualStart && nextAF < activity.actualStart) {
-                  setActualDateError(isAr ? 'النهاية الفعلية قبل البداية!' : 'AF cannot be before AS');
-                  return;
-                }
-                setActualDateError(null);
-                void updateActivity(activity.id, {
-                  actualFinish: nextAF,
-                  ...(nextAF ? { remainingDurationDays: 0, durationPercentComplete: 100, physicalPercentComplete: 100 } : {}),
-                });
-              }}
-              className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
-            />
-          </div>
+          {!isFinishMile ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={isStarted}
+                data-testid="status-started-checkbox"
+                onChange={(e) => void handleToggleStarted(e.target.checked)}
+                className="rounded border-app-border-strong"
+              />
+              <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'بدأ' : 'Started'}</span>
+              <input
+                type="date"
+                data-testid={isStartMile ? 'milestone-actual-start' : 'status-actual-start'}
+                disabled={!isStarted}
+                value={activity.actualStart ?? ''}
+                onChange={(e) => {
+                  const nextAS = e.target.value || undefined;
+                  if (isStartMile) {
+                    setActualDateError(null);
+                    void updateActivity(activity.id, nextAS
+                      ? {
+                          actualStart: nextAS,
+                          actualFinish: undefined,
+                          durationPercentComplete: 100,
+                          physicalPercentComplete: 100,
+                          remainingDurationDays: 0,
+                        }
+                      : {
+                          actualStart: undefined,
+                          actualFinish: undefined,
+                          durationPercentComplete: 0,
+                          physicalPercentComplete: 0,
+                          remainingDurationDays: 0,
+                        });
+                    return;
+                  }
+                  if (nextAS && activity.actualFinish && activity.actualFinish < nextAS) {
+                    setActualDateError(isAr ? 'البداية الفعلية بعد النهاية!' : 'AS cannot be after AF');
+                    return;
+                  }
+                  setActualDateError(null);
+                  void updateActivity(activity.id, { actualStart: nextAS });
+                }}
+                className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
+              />
+            </div>
+          ) : (
+            <div className="px-2 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
+              {isAr
+                ? 'يكتمل معلم النهاية فور إدخال النهاية الفعلية (لا يتطلب بداية فعلية).'
+                : 'Finish Milestone completes upon Actual Finish.'}
+            </div>
+          )}
+
+          {!isStartMile ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={isFinished}
+                data-testid="status-finished-checkbox"
+                onChange={(e) => void handleToggleFinished(e.target.checked)}
+                className="rounded border-app-border-strong"
+              />
+              <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'انتهى' : 'Finished'}</span>
+              <input
+                type="date"
+                data-testid={isFinishMile ? 'milestone-actual-finish' : 'status-actual-finish'}
+                disabled={!isFinished}
+                value={activity.actualFinish ?? ''}
+                onChange={(e) => {
+                  const nextAF = e.target.value || undefined;
+                  if (isFinishMile) {
+                    setActualDateError(null);
+                    void updateActivity(activity.id, nextAF
+                      ? {
+                          actualStart: undefined,
+                          actualFinish: nextAF,
+                          durationPercentComplete: 100,
+                          physicalPercentComplete: 100,
+                          remainingDurationDays: 0,
+                        }
+                      : {
+                          actualStart: undefined,
+                          actualFinish: undefined,
+                          durationPercentComplete: 0,
+                          physicalPercentComplete: 0,
+                          remainingDurationDays: 0,
+                        });
+                    return;
+                  }
+                  if (nextAF && activity.actualStart && nextAF < activity.actualStart) {
+                    setActualDateError(isAr ? 'النهاية الفعلية قبل البداية!' : 'AF cannot be before AS');
+                    return;
+                  }
+                  setActualDateError(null);
+                  void updateActivity(activity.id, {
+                    actualFinish: nextAF,
+                    ...(nextAF ? { remainingDurationDays: 0, durationPercentComplete: 100, physicalPercentComplete: 100 } : {}),
+                  });
+                }}
+                className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
+              />
+            </div>
+          ) : (
+            <div className="px-2 py-1.5 rounded border border-dashed border-app-border bg-app-surface/60 text-[10.5px] text-text-muted">
+              {isAr
+                ? 'يكتمل معلم البداية فور إدخال البداية الفعلية (لا يتطلب نهاية فعلية).'
+                : 'Start Milestone completes upon Actual Start.'}
+            </div>
+          )}
+
           {actualDateError && <p className="text-[10px] text-rose-500">{actualDateError}</p>}
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             <label className="space-y-0.5">
@@ -254,13 +349,14 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                 type="number"
                 min={0}
                 max={100}
+                disabled={isMilestone}
                 value={activity.durationPercentComplete}
                 onChange={(e) =>
                   void updateActivity(activity.id, {
                     durationPercentComplete: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
                   })
                 }
-                className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-[11px]"
+                className="w-full h-7 px-2 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-60"
               />
             </label>
             <label className="space-y-0.5">

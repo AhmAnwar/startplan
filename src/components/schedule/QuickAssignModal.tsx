@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { GitFork, Link2, Tags, Users, X } from 'lucide-react';
 import { SearchableActivityPicker } from '@/components/common/SearchableActivityPicker';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
+import { suggestDefaultLinkType } from '@/utils/activityTypes';
 import type { DependencyType, ResourceCurveId } from '@/types/domain';
 
 export function QuickAssignModal() {
@@ -52,6 +53,18 @@ export function QuickAssignModal() {
     return activities.filter((a) => !selSet.has(a.id));
   }, [activities, selectedActivityIds]);
   const effectiveLinkedId = linkedActivityId || linkCandidates[0]?.id || '';
+
+  useEffect(() => {
+    if (quickAssignMode !== 'predecessors' && quickAssignMode !== 'successors') return;
+    if (selectedActs.length === 0 || !effectiveLinkedId) return;
+    const other = activities.find((a) => a.id === effectiveLinkedId);
+    const refAct = selectedActs[0];
+    const suggested =
+      quickAssignMode === 'predecessors'
+        ? suggestDefaultLinkType(other, refAct)
+        : suggestDefaultLinkType(refAct, other);
+    setLinkType(suggested);
+  }, [quickAssignMode, effectiveLinkedId, selectedActs, activities]);
 
   if (!quickAssignMode || selectedActs.length === 0) return null;
 

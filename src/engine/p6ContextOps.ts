@@ -5,6 +5,7 @@
  */
 
 import { validateNewDependency } from '@/engine/cpm';
+import { suggestDefaultLinkType } from '@/utils/activityTypes';
 import { constraintRequiresDate } from '@/utils/constraints';
 import type { Activity, Dependency } from '@/types/domain';
 
@@ -135,6 +136,7 @@ export function linkActivitiesSequentially(
     nextDependencies.map((d) => `${d.predecessorId}->${d.successorId}`),
   );
 
+  const actMap = new Map(activities.map((a) => [a.id, a]));
   let addedCount = 0;
   let skippedCount = 0;
   let cycleSkipped = 0;
@@ -165,7 +167,7 @@ export function linkActivitiesSequentially(
       projectId,
       predecessorId: predId,
       successorId: succId,
-      type: 'FS',
+      type: suggestDefaultLinkType(actMap.get(predId), actMap.get(succId)),
       lagDays: 0,
     });
     addedCount++;

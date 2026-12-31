@@ -841,12 +841,23 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         ? 0
         : targetHrs * (1 - Math.min(100, Math.max(0, a.durationPercentComplete)) / 100);
     const sched = schedule?.activities[a.id];
+    const isStartMile = taskType === 'TT_Mile';
+    const isFinishMile = taskType === 'TT_FinMile';
+    const mileCompleted = isStartMile
+      ? Boolean(a.actualStart)
+      : isFinishMile
+        ? Boolean(a.actualFinish)
+        : false;
     const status =
-      a.physicalPercentComplete >= 100 || a.durationPercentComplete >= 100
+      mileCompleted || a.physicalPercentComplete >= 100 || a.durationPercentComplete >= 100
         ? 'TK_Complete'
         : a.actualStart
           ? 'TK_Active'
           : 'TK_NotStart';
+
+    // Real Primavera P6 .xer leaves act_end_date empty for TT_Mile and act_start_date empty for TT_FinMile.
+    const exportActStart = isFinishMile ? '' : a.actualStart ? `${a.actualStart} 08:00` : '';
+    const exportActEnd = isStartMile ? '' : a.actualFinish ? `${a.actualFinish} 16:00` : '';
 
     return [
       actIdToNum.get(a.id)!,
@@ -863,8 +874,8 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       String(remainHrs),
       sched ? `${sched.earlyStart} 08:00` : '',
       sched ? `${sched.earlyFinish} 16:00` : '',
-      a.actualStart ? `${a.actualStart} 08:00` : '',
-      a.actualFinish ? `${a.actualFinish} 16:00` : '',
+      exportActStart,
+      exportActEnd,
       toP6Constraint(a.constraintType),
       constraintRequiresDate(a.constraintType) && a.constraintDate ? `${a.constraintDate} 08:00` : '',
       toP6Constraint(a.secondaryConstraintType),

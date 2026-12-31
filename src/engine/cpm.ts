@@ -41,6 +41,7 @@ import {
 } from '@/utils/constraints';
 import {
   getActivityP6Type,
+  getMilestoneEffectiveDate,
   isMilestoneType,
   isSummaryOrEffortActivity,
 } from '@/utils/activityTypes';
@@ -362,19 +363,33 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
   for (const id of topoOrder) {
     const v = actMap.get(id)!;
     const vCal = getActCal(v);
-    const dur = isMilestoneType(getActivityP6Type(v)) ? 0 : Math.max(0, Math.round(v.durationDays));
-    const isCompleted = Boolean(v.actualFinish);
-    const isInProgress = Boolean(v.actualStart) && !isCompleted;
+    const vP6Type = getActivityP6Type(v);
+    const vIsMile = isMilestoneType(vP6Type);
+    const dur = vIsMile ? 0 : Math.max(0, Math.round(v.durationDays));
+    const mileEffectiveDate = vIsMile ? getMilestoneEffectiveDate(v) : undefined;
+    const isCompleted = vIsMile ? Boolean(mileEffectiveDate) : Boolean(v.actualFinish);
+    const isInProgress = !vIsMile && Boolean(v.actualStart) && !isCompleted;
 
     // All 3 P6 modes honor recorded actual dates on completed activities
     // so completed work is never re-forecasted from Data Date or shifted by predecessors.
-    if (isCompleted && v.actualFinish) {
-      const afDisplay = parseISODate(v.actualFinish);
-      const asDisplay = v.actualStart ? parseISODate(v.actualStart) : afDisplay;
-      const esPinned = vCal.snapForward(asDisplay);
-      const efPinned = dur > 0 ? vCal.snapForward(afDisplay + 1) : vCal.snapForward(afDisplay);
-      esMap.set(id, esPinned);
-      efMap.set(id, Math.max(esPinned, efPinned));
+    if (isCompleted) {
+      const afDisplay = parseISODate(vIsMile ? mileEffectiveDate! : v.actualFinish!);
+      if (vIsMile && vP6Type === 'TT_FinMile') {
+        // Half-open finish milestone sits at the end of `actualFinish`, so internal boundary is `afDisplay + 1`
+        const boundary = vCal.snapForward(afDisplay + 1);
+        esMap.set(id, boundary);
+        efMap.set(id, boundary);
+      } else {
+        const asDisplay = vIsMile
+          ? afDisplay
+          : v.actualStart
+            ? parseISODate(v.actualStart)
+            : afDisplay;
+        const esPinned = vCal.snapForward(asDisplay);
+        const efPinned = dur > 0 ? vCal.snapForward(afDisplay + 1) : vCal.snapForward(afDisplay);
+        esMap.set(id, esPinned);
+        efMap.set(id, Math.max(esPinned, efPinned));
+      }
       continue;
     }
 
@@ -517,10 +532,13 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
     const id = topoOrder[i]!;
     const u = actMap.get(id)!;
     const uCal = getActCal(u);
-    const dur = u.nodeType === 'milestone' ? 0 : Math.max(0, Math.round(u.durationDays));
+    const uP6Type = getActivityP6Type(u);
+    const uIsMile = isMilestoneType(uP6Type);
+    const dur = uIsMile ? 0 : Math.max(0, Math.round(u.durationDays));
+    const uIsCompleted = uIsMile ? Boolean(getMilestoneEffectiveDate(u)) : Boolean(u.actualFinish);
 
     // Actual Dates mode: hard-pin actualized activities in backward pass so recorded actuals never drift
-    if (logicMode === 'actual_dates' && u.actualFinish) {
+    if (logicMode === 'actual_dates' && uIsCompleted) {
       lsMap.set(id, esMap.get(id)!);
       lfMap.set(id, efMap.get(id)!);
       continue;
@@ -686,12 +704,16 @@ export function computeSchedule(input: ComputeScheduleInput): ScheduleComputatio
           }
         }
 
-        const vCompleted = Boolean(v.actualFinish);
-        const vInProgress = Boolean(v.actualStart) && !vCompleted;
+        const vIsMile = isMilestoneType(getActivityP6Type(v));
+        const uIsMile = isMilestoneType(getActivityP6Type(act));
+        const vCompleted = vIsMile ? Boolean(getMilestoneEffectiveDate(v)) : Boolean(v.actualFinish);
+        const vInProgress = !vIsMile && Boolean(v.actualStart) && !vCompleted;
         const uSatisfied =
-          edge.type === 'FS' || edge.type === 'FF'
-            ? Boolean(act.actualFinish)
-            : Boolean(act.actualStart);
+          uIsMile
+            ? Boolean(getMilestoneEffectiveDate(act))
+            : edge.type === 'FS' || edge.type === 'FF'
+              ? Boolean(act.actualFinish)
+              : Boolean(act.actualStart);
 
         let isDriving = false;
         if (vCompleted) {

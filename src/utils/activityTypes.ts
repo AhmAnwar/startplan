@@ -5,7 +5,7 @@
  * Pure TypeScript — zero React / Dexie / DOM imports.
  */
 
-import type { Activity, Locale, MilestoneType, NodeType } from '@/types/domain';
+import type { Activity, DependencyType, Locale, MilestoneType, NodeType } from '@/types/domain';
 
 export type P6ActivityType =
   | 'TT_Task'
@@ -347,5 +347,124 @@ export function recalculateDurationUnits(
     durationDays: Number(dur.toFixed(4)),
     units: Number(units.toFixed(4)),
     unitsPerDay: Number(rate.toFixed(4)),
+  };
+}
+
+/**
+ * Primavera P6 smart default link type when linking two activities:
+ * - Start Milestone (`TT_Mile`) involved → `'SS'`
+ * - Finish Milestone (`TT_FinMile`) involved → `'FF'`
+ * - Otherwise → `'FS'`
+ */
+export function suggestDefaultLinkType(
+  predTask: Pick<Activity, 'p6ActivityType' | 'nodeType' | 'milestoneType'> | undefined | null,
+  succTask: Pick<Activity, 'p6ActivityType' | 'nodeType' | 'milestoneType'> | undefined | null,
+): DependencyType {
+  const predType = predTask ? getActivityP6Type(predTask) : 'TT_Task';
+  const succType = succTask ? getActivityP6Type(succTask) : 'TT_Task';
+  if (predType === 'TT_Mile' || succType === 'TT_Mile') return 'SS';
+  if (predType === 'TT_FinMile' || succType === 'TT_FinMile') return 'FF';
+  return 'FS';
+}
+
+export interface NormalizedMilestoneActuals {
+  status: 'not_started' | 'in_progress' | 'completed';
+  actualStart: string | undefined;
+  actualFinish: string | undefined;
+  physicalPercentComplete: number;
+  durationPercentComplete: number;
+  remainingDurationDays: number;
+}
+
+/**
+ * Returns the effective single actual date for a P6 milestone:
+ * - `TT_Mile` → `actualStart` (falling back to `actualFinish` if legacy imported)
+ * - `TT_FinMile` → `actualFinish` (falling back to `actualStart` if legacy imported)
+ */
+export function getMilestoneEffectiveDate(
+  task: Pick<Activity, 'p6ActivityType' | 'nodeType' | 'milestoneType' | 'actualStart' | 'actualFinish'>,
+): string | undefined {
+  const p6Type = getActivityP6Type(task);
+  if (p6Type === 'TT_Mile') return task.actualStart ?? task.actualFinish;
+  if (p6Type === 'TT_FinMile') return task.actualFinish ?? task.actualStart;
+  return undefined;
+}
+
+/**
+ * Enforces Primavera P6 milestone actuals semantics:
+ * - `TT_Mile` completes immediately when `actualStart` is set (`actualFinish` stays optional/`undefined`)
+ * - `TT_FinMile` completes immediately when `actualFinish` is set (`actualStart` stays optional/`undefined`)
+ * - Milestones are strictly `'not_started'` (0%) or `'completed'` (100%) — never `'in_progress'`.
+ */
+export function normalizeMilestoneActuals(
+  task: Pick<
+    Activity,
+    | 'p6ActivityType'
+    | 'nodeType'
+    | 'milestoneType'
+    | 'actualStart'
+    | 'actualFinish'
+    | 'durationDays'
+    | 'remainingDurationDays'
+    | 'physicalPercentComplete'
+    | 'durationPercentComplete'
+  >,
+): NormalizedMilestoneActuals {
+  const p6Type = getActivityP6Type(task);
+  if (p6Type === 'TT_Mile') {
+    const date = task.actualStart || undefined;
+    if (date) {
+      return {
+        status: 'completed',
+        actualStart: date,
+        actualFinish: undefined,
+        physicalPercentComplete: 100,
+        durationPercentComplete: 100,
+        remainingDurationDays: 0,
+      };
+    }
+    return {
+      status: 'not_started',
+      actualStart: undefined,
+      actualFinish: undefined,
+      physicalPercentComplete: 0,
+      durationPercentComplete: 0,
+      remainingDurationDays: 0,
+    };
+  }
+  if (p6Type === 'TT_FinMile') {
+    const date = task.actualFinish || undefined;
+    if (date) {
+      return {
+        status: 'completed',
+        actualStart: undefined,
+        actualFinish: date,
+        physicalPercentComplete: 100,
+        durationPercentComplete: 100,
+        remainingDurationDays: 0,
+      };
+    }
+    return {
+      status: 'not_started',
+      actualStart: undefined,
+      actualFinish: undefined,
+      physicalPercentComplete: 0,
+      durationPercentComplete: 0,
+      remainingDurationDays: 0,
+    };
+  }
+  const status =
+    task.actualFinish || task.physicalPercentComplete >= 100
+      ? 'completed'
+      : task.actualStart || task.physicalPercentComplete > 0
+        ? 'in_progress'
+        : 'not_started';
+  return {
+    status,
+    actualStart: task.actualStart,
+    actualFinish: task.actualFinish,
+    physicalPercentComplete: task.physicalPercentComplete,
+    durationPercentComplete: task.durationPercentComplete,
+    remainingDurationDays: task.remainingDurationDays ?? task.durationDays,
   };
 }

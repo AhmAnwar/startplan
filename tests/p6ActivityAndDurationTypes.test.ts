@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { CALENDAR_PRESETS } from '@/engine/calendar';
 import { computeSchedule } from '@/engine/cpm';
 import { DEFAULT_DCMA_THRESHOLDS, runDcmaAudit } from '@/engine/dcmaAudit';
+import { detectOutOfSequence } from '@/engine/outOfSequence';
+import { CALENDAR_PRESETS as CAL_P, CalendarEngine } from '@/engine/calendar';
 import { exportXer, parseXer } from '@/engine/xerParser';
 import {
   P6_ACTIVITY_TYPES,
@@ -12,7 +14,9 @@ import {
   isMilestoneType,
   normalizeActivityType,
   normalizeDurationType,
+  normalizeMilestoneActuals,
   recalculateDurationUnits,
+  suggestDefaultLinkType,
 } from '@/utils/activityTypes';
 import type {
   Activity,
@@ -369,5 +373,117 @@ describe('Primavera P6 Activity Types (6), Duration Types (4) & Calendar Overrid
     expect(getActivityP6Type(byCode.get('P6-LOE')!)).toBe('TT_LOE');
     expect(getActivityP6Type(byCode.get('P6-WBS')!)).toBe('TT_WBS');
     expect(getActivityDurationType(byCode.get('P6-WBS')!)).toBe('DT_FixedQty');
+  });
+
+  it('v5.2: enforces P6 Start/Finish Milestone single actual dates, smart SS/FF links, CPM/OOS & XER round-trip', () => {
+    const startMile = makeAct('ms', 'MS', 'w-1', {
+      p6ActivityType: 'TT_Mile',
+      nodeType: 'milestone',
+      milestoneType: 'start',
+      durationDays: 0,
+      actualStart: '2026-01-04',
+      actualFinish: undefined,
+      physicalPercentComplete: 100,
+      durationPercentComplete: 100,
+      remainingDurationDays: 0,
+    });
+    const finishMile = makeAct('mf', 'MF', 'w-1', {
+      p6ActivityType: 'TT_FinMile',
+      nodeType: 'milestone',
+      milestoneType: 'finish',
+      durationDays: 0,
+      actualStart: undefined,
+      actualFinish: '2026-01-12',
+      physicalPercentComplete: 100,
+      durationPercentComplete: 100,
+      remainingDurationDays: 0,
+    });
+    const taskA = makeAct('ta', 'TA', 'w-1', {
+      p6ActivityType: 'TT_Task',
+      durationDays: 6,
+      actualStart: '2026-01-04',
+      actualFinish: '2026-01-11',
+      physicalPercentComplete: 100,
+      durationPercentComplete: 100,
+      remainingDurationDays: 0,
+    });
+    const taskB = makeAct('tb', 'TB', 'w-1', { p6ActivityType: 'TT_Task', durationDays: 5 });
+
+    // 1. Smart default link types
+    expect(suggestDefaultLinkType(startMile, taskA)).toBe('SS');
+    expect(suggestDefaultLinkType(taskA, startMile)).toBe('SS');
+    expect(suggestDefaultLinkType(taskA, finishMile)).toBe('FF');
+    expect(suggestDefaultLinkType(finishMile, taskB)).toBe('FF');
+    expect(suggestDefaultLinkType(taskA, taskB)).toBe('FS');
+
+    // 2. normalizeMilestoneActuals enforces single-date completion & revert on clear
+    const smDone = normalizeMilestoneActuals({ ...startMile, actualFinish: '2026-01-05', physicalPercentComplete: 0 });
+    expect(smDone.status).toBe('completed');
+    expect(smDone.actualStart).toBe('2026-01-04');
+    expect(smDone.actualFinish).toBeUndefined();
+    expect(smDone.physicalPercentComplete).toBe(100);
+
+    const smClear = normalizeMilestoneActuals({ ...startMile, actualStart: undefined });
+    expect(smClear.status).toBe('not_started');
+    expect(smClear.physicalPercentComplete).toBe(0);
+
+    const fmDone = normalizeMilestoneActuals({ ...finishMile, actualStart: '2026-01-05', physicalPercentComplete: 0 });
+    expect(fmDone.status).toBe('completed');
+    expect(fmDone.actualFinish).toBe('2026-01-12');
+    expect(fmDone.actualStart).toBeUndefined();
+    expect(fmDone.physicalPercentComplete).toBe(100);
+
+    const fmClear = normalizeMilestoneActuals({ ...finishMile, actualFinish: undefined });
+    expect(fmClear.status).toBe('not_started');
+    expect(fmClear.physicalPercentComplete).toBe(0);
+
+    // 3. CPM pins TT_Mile at actualStart only and TT_FinMile at actualFinish only (even with Data Date later)
+    const calendars = makeCalendars();
+    const deps: Dependency[] = [
+      { id: 'd1', projectId: PROJECT_ID, predecessorId: 'ms', successorId: 'ta', type: 'SS', lagDays: 0 },
+      { id: 'd2', projectId: PROJECT_ID, predecessorId: 'ta', successorId: 'mf', type: 'FF', lagDays: 0 },
+    ];
+    const bundle: ProjectBundle = {
+      project: makeProject({ dataDate: '2026-01-20' }),
+      calendars,
+      wbsNodes: ROOT_WBS,
+      activities: [startMile, taskA, finishMile],
+      dependencies: deps,
+      resources: [],
+      assignments: [],
+      exchangeRates: [],
+      baselines: [],
+      baselineActivities: [],
+      baselineAssignments: [],
+    };
+    const sched = computeSchedule(bundle);
+    expect(sched.ok).toBe(true);
+    if (!sched.ok) return;
+    expect(sched.activities['ms']!.earlyStart).toBe('2026-01-04');
+    expect(sched.activities['ms']!.earlyFinish).toBe('2026-01-04');
+    expect(sched.activities['mf']!.earlyStart).toBe('2026-01-12');
+    expect(sched.activities['mf']!.earlyFinish).toBe('2026-01-12');
+
+    // 4. OOS detector triggers ZERO false warnings for single-date completed milestones
+    const calEng = new CalendarEngine({
+      id: 'cal-6d',
+      projectId: PROJECT_ID,
+      name: '6-Day',
+      nameAr: '6 أيام',
+      workingDays: [...CAL_P.SITE_6DAY_FRI_OFF],
+      hoursPerDay: 8,
+      holidays: [],
+      isDefault: true,
+    });
+    expect(detectOutOfSequence([startMile, taskA, finishMile], deps, calEng, '2026-01-20')).toEqual([]);
+
+    // 5. XER exports empty act_end_date for TT_Mile and empty act_start_date for TT_FinMile
+    const xer = exportXer(bundle, sched);
+    const parsed = parseXer(xer);
+    const byCode = new Map(parsed.bundle.activities.map((a) => [a.activityCode, a]));
+    expect(byCode.get('MS')!.actualStart).toBe('2026-01-04');
+    expect(byCode.get('MS')!.actualFinish).toBeUndefined();
+    expect(byCode.get('MF')!.actualStart).toBeUndefined();
+    expect(byCode.get('MF')!.actualFinish).toBe('2026-01-12');
   });
 });
