@@ -14,8 +14,7 @@ import {
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
-import { CalendarEngine } from '@/engine/calendar';
-import { detectOutOfSequence } from '@/engine/outOfSequence';
+import { buildP6ScheduleLog, countP6HealthIssues } from '@/engine/p6ScheduleLog';
 import type { ActiveView } from '@/types/domain';
 import { getDictionary } from '@/i18n';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -49,23 +48,17 @@ interface FloatingTooltipState {
 export function SidebarNav() {
   const { locale, activeView, setActiveView, sidebarCollapsed, toggleSidebarCollapsed } =
     useUIStore();
-  const { project, calendars, activities, dependencies, schedule } = useProjectStore();
+  const { project, calendars, activities, dependencies, schedule, getProjectBundle } = useProjectStore();
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
   const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
 
-  const oosCount = useMemo(() => {
+  const healthIssueCount = useMemo(() => {
     if (!project || !schedule?.ok) return 0;
-    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
-    if (!cal) return 0;
-    return detectOutOfSequence(
-      activities,
-      dependencies,
-      new CalendarEngine(cal),
-      project.dataDate,
-      new Set(schedule.criticalActivityIds),
-    ).length;
-  }, [project, calendars, activities, dependencies, schedule]);
+    const bundle = getProjectBundle();
+    if (!bundle) return 0;
+    return countP6HealthIssues(buildP6ScheduleLog(bundle, schedule));
+  }, [project, calendars, activities, dependencies, schedule, getProjectBundle]);
 
   const showFloatingTooltip = (el: HTMLElement, label: string) => {
     if (!sidebarCollapsed) return;
@@ -105,9 +98,11 @@ export function SidebarNav() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
-          const showOosBadge = item.id === 'dcma' && oosCount > 0;
-          const tooltipText = showOosBadge
-            ? `${t.nav[item.labelKey]} · OOS: ${oosCount}`
+          const showHealthBadge = item.id === 'dcma' && healthIssueCount > 0;
+          const tooltipText = showHealthBadge
+            ? isAr
+              ? `${t.nav[item.labelKey]} · ${healthIssueCount} مشكلة`
+              : `${t.nav[item.labelKey]} · ${healthIssueCount} issue${healthIssueCount === 1 ? '' : 's'}`
             : t.nav[item.labelKey];
 
           return (
@@ -122,10 +117,10 @@ export function SidebarNav() {
               data-testid={`nav-${item.id}`}
               aria-label={tooltipText}
               title={
-                !sidebarCollapsed && showOosBadge
+                !sidebarCollapsed && showHealthBadge
                   ? isAr
-                    ? `${t.nav[item.labelKey]} — ${oosCount} تعارض تسلسل (OOS)`
-                    : `${t.nav[item.labelKey]} — ${oosCount} Out-of-Sequence links`
+                    ? `${t.nav[item.labelKey]} — ${healthIssueCount} مشكلة قابلة للإصلاح (P6 F9)`
+                    : `${t.nav[item.labelKey]} — ${healthIssueCount} actionable P6 F9 issue${healthIssueCount === 1 ? '' : 's'}`
                   : undefined
               }
               className={`relative w-full flex items-center ${
@@ -145,7 +140,7 @@ export function SidebarNav() {
                 {!sidebarCollapsed && (
                   <span className="truncate">{t.nav[item.labelKey]}</span>
                 )}
-                {sidebarCollapsed && showOosBadge && (
+                {sidebarCollapsed && showHealthBadge && (
                   <span
                     data-testid="sidebar-oos-dot"
                     className={`absolute -top-1 -end-1.5 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ${
@@ -155,7 +150,7 @@ export function SidebarNav() {
                 )}
               </span>
 
-              {!sidebarCollapsed && showOosBadge && (
+              {!sidebarCollapsed && showHealthBadge && (
                 <span
                   dir="ltr"
                   data-testid="sidebar-oos-badge"
@@ -165,7 +160,7 @@ export function SidebarNav() {
                       : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
                   }`}
                 >
-                  {oosCount}
+                  {healthIssueCount}
                 </span>
               )}
             </button>

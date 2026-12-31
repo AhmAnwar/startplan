@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CALENDAR_PRESETS, CalendarEngine } from '@/engine/calendar';
 import { computeSchedule } from '@/engine/cpm';
 import { detectOutOfSequence, summarizeOosCounts } from '@/engine/outOfSequence';
-import { buildP6ScheduleLog } from '@/engine/p6ScheduleLog';
+import { buildP6ScheduleLog, countP6HealthIssues } from '@/engine/p6ScheduleLog';
 import type { Activity, Dependency, Project, WBSNode, WorkCalendar } from '@/types/domain';
 import type { ProjectBundle } from '@/types/io';
 
@@ -154,5 +154,14 @@ describe('StartPlan v5.7 — Primavera P6 F9 Schedule Log & Active vs Historical
     expect(log.actualDatesAfterDataDate.map((x) => x.activityCode)).toEqual(['T1']);
     expect(log.unsatisfiedConstraints.some((x) => x.activityCode === 'T2')).toBe(true);
     expect(log.criticalActivities.length).toBeGreaterThan(0);
+
+    // Single-truth v5.8 actionable badge count: excludes historical OOS and open ends
+    expect(countP6HealthIssues(log)).toBe(
+      log.outOfSequence.activeActivities +
+        log.invalidMilestoneLinks.length +
+        log.actualDatesAfterDataDate.length +
+        log.unsatisfiedConstraints.length +
+        log.unsatisfiedRelationships.length,
+    );
   });
 });

@@ -382,3 +382,17 @@ export function buildP6ScheduleLog(
     criticalActivities,
   };
 }
+
+/**
+ * Single authoritative actionable issue count shared identically by the Sidebar badge,
+ * Schedule Health tab header, and F9 Schedule Log summary.
+ */
+export function countP6HealthIssues(log: P6ScheduleLogReport): number {
+  return (
+    log.outOfSequence.activeActivities +
+    log.invalidMilestoneLinks.length +
+    log.actualDatesAfterDataDate.length +
+    log.unsatisfiedConstraints.length +
+    log.unsatisfiedRelationships.length
+  );
+}

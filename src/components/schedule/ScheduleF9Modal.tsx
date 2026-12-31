@@ -652,7 +652,7 @@ export function ScheduleF9Modal() {
                       type="button"
                       data-testid="f9-jump-oos"
                       onClick={() => {
-                        setDcmaTab('oos');
+                        setDcmaTab('health');
                         setActiveView('dcma');
                         setScheduleF9Open(false);
                       }}
@@ -677,7 +677,7 @@ export function ScheduleF9Modal() {
                       type="button"
                       data-testid="f9-jump-f9log"
                       onClick={() => {
-                        setDcmaTab('f9log');
+                        setDcmaTab('health');
                         setActiveView('dcma');
                         setScheduleF9Open(false);
                       }}

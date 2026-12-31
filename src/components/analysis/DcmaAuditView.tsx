@@ -14,11 +14,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { SegmentedTabs } from '@/components/common/SegmentedTabs';
-import { CalendarEngine } from '@/engine/calendar';
-import { detectOutOfSequence } from '@/engine/outOfSequence';
-import { OutOfSequenceTab } from './OutOfSequenceTab';
-import { P6ScheduleLogTab } from './P6ScheduleLogTab';
-import { buildP6ScheduleLog } from '@/engine/p6ScheduleLog';
+import { P6ScheduleHealthTab } from './P6ScheduleHealthTab';
+import { buildP6ScheduleLog, countP6HealthIssues } from '@/engine/p6ScheduleLog';
 import {
   DEFAULT_DCMA_THRESHOLDS,
   normalizeDcmaThresholds,
@@ -87,7 +84,7 @@ const THRESHOLD_FIELDS: Array<{
 export function DcmaAuditView() {
   const { locale, dcmaTab, setDcmaTab, setActiveView, setSelectedActivityId, setInspectorActivityId, showToast } =
     useUIStore();
-  const { project, calendars, activities, dependencies, schedule, baselines, getProjectBundle } = useProjectStore();
+  const { project, activities, dependencies, schedule, baselines, getProjectBundle } = useProjectStore();
   const t = getDictionary(locale);
   const isAr = locale === 'ar';
 
@@ -110,25 +107,14 @@ export function DcmaAuditView() {
     });
   }, [project, activities, dependencies, schedule, thresholds, baselines, getProjectBundle, runVersion]);
 
-  const oosCount = useMemo(() => {
-    if (!project || !schedule?.ok) return 0;
-    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
-    if (!cal) return 0;
-    return detectOutOfSequence(
-      activities,
-      dependencies,
-      new CalendarEngine(cal),
-      project.dataDate,
-      new Set(schedule.criticalActivityIds),
-    ).length;
-  }, [project, calendars, activities, dependencies, schedule]);
-
-  const f9LogSummary = useMemo(() => {
+  const healthLog = useMemo(() => {
     if (!project || !schedule?.ok) return null;
     const bundle = getProjectBundle();
     if (!bundle) return null;
     return buildP6ScheduleLog(bundle, schedule);
   }, [project, activities, dependencies, schedule, getProjectBundle]);
+
+  const healthIssueCount = healthLog ? countP6HealthIssues(healthLog) : 0;
 
   if (!project || !schedule?.ok || !report) return null;
 
@@ -221,71 +207,77 @@ export function DcmaAuditView() {
           <p className="text-xs text-text-muted mt-0.5">{t.dcma.subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs shrink-0">
-          <button
-            type="button"
-            data-testid="dcma-thresholds-toggle"
-            onClick={() => setShowThresholds((v) => !v)}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-              showThresholds
-                ? 'border-brand bg-brand-soft text-brand'
-                : 'border-app-border bg-app-surface text-text-primary hover:border-brand'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{t.dcma.editThresholds}</span>
-          </button>
+        {dcmaTab === 'dcma' && (
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs shrink-0">
+            <button
+              type="button"
+              data-testid="dcma-thresholds-toggle"
+              onClick={() => setShowThresholds((v) => !v)}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                showThresholds
+                  ? 'border-brand bg-brand-soft text-brand'
+                  : 'border-app-border bg-app-surface text-text-primary hover:border-brand'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{t.dcma.editThresholds}</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="dcma-rerun-btn"
-            onClick={() => {
-              setRunVersion((v) => v + 1);
-              showToast(isAr ? 'تم إعادة تشغيل فحص DCMA' : 'Re-ran DCMA 14-Point Audit', 'info');
-            }}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border bg-app-surface hover:border-brand text-text-primary font-medium cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{t.dcma.rerun}</span>
-          </button>
+            <button
+              type="button"
+              data-testid="dcma-rerun-btn"
+              onClick={() => {
+                setRunVersion((v) => v + 1);
+                showToast(isAr ? 'تم إعادة تشغيل فحص DCMA' : 'Re-ran DCMA 14-Point Audit', 'info');
+              }}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-app-border bg-app-surface hover:border-brand text-text-primary font-medium cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t.dcma.rerun}</span>
+            </button>
 
-          {dcmaTab === 'dcma' && (
-            <>
-              <button
-                type="button"
-                data-testid="dcma-export-excel-btn"
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>Excel</span>
-              </button>
+            <button
+              type="button"
+              data-testid="dcma-export-excel-btn"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>Excel</span>
+            </button>
 
-              <button
-                type="button"
-                disabled={exportingPdf}
-                data-testid="dcma-export-pdf-btn"
-                onClick={() => void handleExportPdf()}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>{exportingPdf ? '...' : 'PDF'}</span>
-              </button>
-            </>
-          )}
-        </div>
+            <button
+              type="button"
+              disabled={exportingPdf}
+              data-testid="dcma-export-pdf-btn"
+              onClick={() => void handleExportPdf()}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-60 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>{exportingPdf ? '...' : 'PDF'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Elevated Sub-Tabs: DCMA 14-Point vs Out-of-Sequence & 3-Mode Logic Comparison */}
+      {/* Unified 2-Tab Navigation: Authoritative P6 F9 Health (Default) vs DCMA 14-Point Scorecard */}
       <div>
         <SegmentedTabs
           value={dcmaTab}
           onChange={setDcmaTab}
-          ariaLabel={isAr ? 'أقسام جودة الجدول' : 'Schedule health sections'}
+          ariaLabel={isAr ? 'أقسام صحة الجدول' : 'Schedule health sections'}
           items={[
             {
+              id: 'health',
+              label: isAr ? 'صحة الجدول (P6 F9)' : 'Schedule Health (P6 F9)',
+              icon: <AlertTriangle className="h-3.5 w-3.5" />,
+              badge: healthIssueCount > 0 ? healthIssueCount : '0',
+              badgeTone: healthIssueCount > 0 ? 'amber' : 'positive',
+              testId: 'dcma-subtab-health',
+            },
+            {
               id: 'dcma',
-              label: isAr ? 'فحص DCMA (14 معياراً)' : 'DCMA 14-Point',
+              label: isAr ? 'بطاقة DCMA (14 معياراً)' : 'DCMA 14-Point',
               icon: <ShieldCheck className="h-3.5 w-3.5" />,
               badge: `${report.overallScore}%`,
               badgeTone:
@@ -296,35 +288,22 @@ export function DcmaAuditView() {
                     : 'critical',
               testId: 'dcma-subtab-dcma',
             },
-            {
-              id: 'oos',
-              label: isAr ? 'تعارضات التسلسل وأوضاع الجدولة (OOS)' : 'Out-of-Sequence & Logic Modes',
-              icon: <AlertTriangle className="h-3.5 w-3.5" />,
-              badge: oosCount > 0 ? oosCount : undefined,
-              badgeTone: 'amber',
-              testId: 'dcma-subtab-oos',
-            },
-            {
-              id: 'f9log',
-              label: isAr ? 'سجل جدولة P6 (F9 Log)' : 'P6 Log (F9)',
-              icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
-              badge: f9LogSummary ? f9LogSummary.outOfSequence.totalActivities : undefined,
-              badgeTone:
-                f9LogSummary && f9LogSummary.outOfSequence.totalActivities > 0
-                  ? 'amber'
-                  : 'positive',
-              testId: 'dcma-subtab-f9log',
-            },
           ]}
         />
       </div>
 
-      {dcmaTab === 'oos' ? (
-        <OutOfSequenceTab />
-      ) : dcmaTab === 'f9log' ? (
-        <P6ScheduleLogTab />
+      {dcmaTab === 'health' ? (
+        <P6ScheduleHealthTab />
       ) : (
         <>
+      <p
+        data-testid="dcma-info-subtitle"
+        className="text-xs text-text-muted px-3 py-2 rounded-lg border border-app-border bg-app-surface-alt/50"
+      >
+        {isAr
+          ? 'بطاقة تنفيذية لمعايير الجودة وفق نسب DCMA 14-Point؛ راجع تبويب «صحة الجدول (P6 F9)» للحصول على الفحص والإصلاح المعتمد وفق معيار Primavera P6.'
+          : 'Executive quality scorecard using DCMA 14-Point percentage benchmarks; use the “Schedule Health (P6 F9)” tab for authoritative Primavera P6 diagnostics and repairs.'}
+      </p>
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div

@@ -176,15 +176,23 @@ export function buildEpsTree(
   return rows;
 }
 
+let epsIdSeq = 0;
+
 export function addEpsNode(
   nodes: readonly EpsNode[],
   parentId: string | null,
   input: { code: string; name: string; nameAr?: string; responsibleManager?: string },
 ): { nextNodes: EpsNode[]; created: EpsNode } {
+  const existingIds = new Set(nodes.map((n) => n.id));
+  let id = '';
+  do {
+    epsIdSeq += 1;
+    id = `eps-${Date.now()}-${epsIdSeq}-${Math.floor(Math.random() * 10000)}`;
+  } while (existingIds.has(id));
   const siblings = nodes.filter((n) => n.parentId === parentId);
   const maxOrder = siblings.reduce((m, s) => Math.max(m, s.order), 0);
   const created: EpsNode = {
-    id: `eps-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    id,
     code: input.code.trim() || `EPS-${nodes.length + 1}`,
     name: input.name.trim() || `New EPS ${nodes.length + 1}`,
     nameAr: input.nameAr?.trim() || input.name.trim() || `مجلد ${nodes.length + 1}`,

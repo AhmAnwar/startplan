@@ -36,7 +36,7 @@ import {
   listScheduleLayouts,
   saveScheduleLayout,
 } from '@/db/repository';
-import { CalendarEngine } from '@/engine/calendar';
+import { buildP6ScheduleLog, countP6HealthIssues } from '@/engine/p6ScheduleLog';
 import type { TimeDisplayMode } from '@/engine/dateFormat';
 import {
   computeCollapsedGroupIdsForLevel,
@@ -46,7 +46,6 @@ import {
   isDefaultWbsGrouping,
 } from '@/engine/groupSortFilter';
 import type { FloatPathBasis } from '@/engine/multipleFloatPaths';
-import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { getDictionary } from '@/i18n';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore, type ScheduleViewMode } from '@/store/useUIStore';
@@ -135,6 +134,7 @@ export function GanttToolbar({
     setAllWbsCollapsed,
     recalculateSchedule,
     moveActivitiesToWbs,
+    getProjectBundle,
   } = useProjectStore();
   const isAr = locale === 'ar';
 
@@ -151,18 +151,12 @@ export function GanttToolbar({
   const toggleMenu = (id: string) => setOpenMenu((cur) => (cur === id ? null : id));
   const closeMenus = () => setOpenMenu(null);
 
-  const oosCount = useMemo(() => {
+  const healthIssueCount = useMemo(() => {
     if (!project || !schedule?.ok) return 0;
-    const cal = calendars.find((c) => c.id === project.defaultCalendarId) ?? calendars[0];
-    if (!cal) return 0;
-    return detectOutOfSequence(
-      activities,
-      dependencies,
-      new CalendarEngine(cal),
-      project.dataDate,
-      new Set(schedule.criticalActivityIds),
-    ).length;
-  }, [project, calendars, activities, dependencies, schedule]);
+    const bundle = getProjectBundle();
+    if (!bundle) return 0;
+    return countP6HealthIssues(buildP6ScheduleLog(bundle, schedule));
+  }, [project, calendars, activities, dependencies, schedule, getProjectBundle]);
 
   const maxLevel = useMemo(
     () => computeMaxHierarchyLevel(groupBy, wbsNodes),
@@ -881,7 +875,7 @@ export function GanttToolbar({
           <button
             type="button"
             onClick={() => {
-              setDcmaTab('oos');
+              setDcmaTab('health');
               setActiveView('dcma');
               closeMenus();
             }}
@@ -889,34 +883,34 @@ export function GanttToolbar({
           >
             <span className="inline-flex items-center gap-2">
               <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-              <span>{isAr ? 'تدقيق تعارضات التسلسل (OOS)' : 'Out-of-Sequence Audit'}</span>
+              <span>{isAr ? 'صحة الجدول (P6 F9)' : 'Schedule Health (P6 F9)'}</span>
             </span>
-            {oosCount > 0 && (
+            {healthIssueCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-400 text-[10px] font-mono font-bold">
-                {oosCount}
+                {healthIssueCount}
               </span>
             )}
           </button>
         </ToolbarMenu>
 
-        {/* Compact Amber OOS Indicator */}
-        {oosCount > 0 && (
+        {/* Compact Amber Schedule Health Indicator (single-truth P6 F9 count) */}
+        {healthIssueCount > 0 && (
           <button
             type="button"
             data-testid="oos-badge-btn"
             onClick={() => {
-              setDcmaTab('oos');
+              setDcmaTab('health');
               setActiveView('dcma');
             }}
             title={
               isAr
-                ? 'عرض تعارضات التسلسل ومقارنة أوضاع الجدولة'
-                : 'Inspect Out-of-Sequence progress & compare 3 logic modes'
+                ? `صحة الجدول (P6 F9) — ${healthIssueCount} مشكلة قابلة للإصلاح`
+                : `Schedule Health (P6 F9) — ${healthIssueCount} actionable issue${healthIssueCount === 1 ? '' : 's'}`
             }
             className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10.5px] font-mono font-bold cursor-pointer hover:bg-amber-500/25 transition-colors whitespace-nowrap"
           >
             <AlertTriangle className="h-3 w-3" />
-            <span>OOS:{oosCount}</span>
+            <span>{isAr ? `مشاكل:${healthIssueCount}` : `Health:${healthIssueCount}`}</span>
           </button>
         )}
 

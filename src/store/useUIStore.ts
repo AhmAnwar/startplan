@@ -346,7 +346,7 @@ interface UIState {
   autoSchedule: boolean;
   scheduleDirty: boolean;
   activeLayoutId: string | null;
-  dcmaTab: 'dcma' | 'oos' | 'f9log';
+  dcmaTab: 'health' | 'dcma';
   tcpiBasis: TcpiBasis;
   floatPathsMode: 'off' | 'all' | number;
   floatPathBasis: FloatPathBasis;
@@ -425,7 +425,7 @@ interface UIState {
   setScheduleDirty: (dirty: boolean) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
-  setDcmaTab: (tab: 'dcma' | 'oos' | 'f9log') => void;
+  setDcmaTab: (tab: 'health' | 'dcma') => void;
   setTcpiBasis: (basis: TcpiBasis) => void;
   setFloatPathsMode: (mode: 'off' | 'all' | number) => void;
   setFloatPathBasis: (basis: FloatPathBasis) => void;
@@ -483,7 +483,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   autoSchedule: loadPersistedAutoSchedule(),
   scheduleDirty: false,
   activeLayoutId: null,
-  dcmaTab: 'dcma',
+  dcmaTab: 'health',
   tcpiBasis: loadPersistedTcpiBasis(),
   floatPathsMode: 'off',
   floatPathBasis: 'total_float',
