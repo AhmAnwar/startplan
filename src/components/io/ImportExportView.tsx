@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,7 +16,7 @@ import { exportExcelUint8Array } from '@/engine/exporters/excelExporter';
 import { parseAndValidateJsonBackup } from '@/engine/exporters/jsonBackup';
 import { generateExecutivePdf } from '@/engine/exporters/pdfExporter';
 import { exportMspXml, parseMspXml } from '@/engine/mspXmlParser';
-import { exportXer, parseXer } from '@/engine/xerParser';
+import { exportXer, parseXer, validateXerForP6Import } from '@/engine/xerParser';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { ImportDiagnostic } from '@/types/io';
@@ -44,15 +44,37 @@ export function ImportExportView() {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [targetEpsId, setTargetEpsId] = useState<string>(activeEpsId || DEFAULT_GENERAL_EPS_ID);
   const [replaceActive, setReplaceActive] = useState(false);
+  const [exportXerCode, setExportXerCode] = useState<string>(project?.code ?? '');
+
+  useEffect(() => {
+    setExportXerCode(project?.code ?? '');
+  }, [project?.id, project?.code]);
 
   if (!project || !schedule?.ok) return null;
 
   const handleExportXer = () => {
     const bundle = getProjectBundle();
     if (!bundle) return;
-    const text = exportXer(bundle, schedule);
-    downloadTextFile(`${project.code}.xer`, text, 'text/plain;charset=utf-8');
-    showToast(isAr ? 'تم تصدير ملف Primavera P6 (.xer)' : 'Exported Primavera P6 (.xer)', 'success');
+    const overrideCode = exportXerCode.trim().slice(0, 40) || project.code;
+    const text = exportXer(bundle, schedule, { projShortName: overrideCode });
+    const validation = validateXerForP6Import(text);
+    const safeFileName = overrideCode.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'export';
+    downloadTextFile(`${safeFileName}.xer`, text, 'text/plain;charset=utf-8');
+    if (!validation.ok) {
+      showToast(
+        isAr
+          ? `تم التصدير مع تنبيه: ${validation.errors[0]}`
+          : `Exported with warning: ${validation.errors[0]}`,
+        'info',
+      );
+      return;
+    }
+    showToast(
+      isAr
+        ? `تم تصدير ملف Primavera P6 (.xer) بالرمز ${overrideCode}`
+        : `Exported Primavera P6 (.xer) as ${overrideCode}`,
+      'success',
+    );
   };
 
   const handleExportXml = () => {
@@ -186,15 +208,48 @@ export function ImportExportView() {
 
       {/* Export Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <ExportCard
-          title="Primavera P6 (.xer)"
-          desc={isAr ? 'PROJECT, CALENDAR, PROJWBS, TASK, TASKPRED, RSRC, TASKRSRC' : 'Standard %T/%F/%R/%E format with calendars, links & resources'}
-          icon={FileCode2}
-          color="text-brand"
-          btnLabel={isAr ? 'تصدير .XER' : 'Export .XER'}
-          testId="export-xer-btn"
-          onClick={handleExportXer}
-        />
+        <div className="rounded-xl border border-app-border bg-app-surface p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
+              <FileCode2 className="h-4.5 w-4.5 text-brand" />
+              <span>Primavera P6 (.xer)</span>
+            </div>
+            <p className="text-xs text-text-muted">
+              {isAr
+                ? 'صيغة P6 Professional 23 الكاملة (CURRTYPE, CALENDAR, PROJECT, PROJWBS, TASK, TASKPRED, RSRC, TASKRSRC)'
+                : 'P6 Professional 23 compatible %T/%F/%R/%E with project_flag=Y & full tables'}
+            </p>
+            <label className="block space-y-1 pt-1">
+              <span className="text-[11px] font-semibold text-text-secondary">
+                {isAr ? 'رمز المشروع عند التصدير (Project ID)' : 'Export Project ID'}
+              </span>
+              <input
+                type="text"
+                dir="ltr"
+                maxLength={40}
+                data-testid="export-xer-proj-id"
+                value={exportXerCode}
+                onChange={(e) => setExportXerCode(e.target.value)}
+                placeholder={project.code}
+                className="w-full h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface-alt font-mono text-xs focus:outline-none focus:border-brand"
+              />
+              <span className="block text-[10px] text-text-muted leading-snug">
+                {isAr
+                  ? 'غيّره قبل التصدير للاستيراد كنسخة جديدة في P6 دون الكتابة فوق المشروع الحالي.'
+                  : 'Change before export to import into P6 as a new copy without overwriting.'}
+              </span>
+            </label>
+          </div>
+          <button
+            type="button"
+            data-testid="export-xer-btn"
+            onClick={handleExportXer}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-semibold cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{isAr ? 'تصدير .XER' : 'Export .XER'}</span>
+          </button>
+        </div>
         <ExportCard
           title="MS Project (.xml)"
           desc={isAr ? 'مخطط MSPDI القياسي مع WBS والعلاقات والموارد' : 'Standard MSPDI schema with OutlineLevel WBS & PredecessorLinks'}

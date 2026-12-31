@@ -740,58 +740,375 @@ export function parseXer(content: string): ImportResult {
   };
 }
 
+export interface ExportXerOptions {
+  /** Optional override for `PROJECT.proj_short_name` and root `PROJWBS.wbs_short_name` (<= 40 chars). */
+  projShortName?: string;
+  /** Optional override for root `PROJWBS.wbs_name`. */
+  projectName?: string;
+}
+
+export interface XerValidationResult {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  projectCount: number;
+  tableCounts: Record<string, number>;
+}
+
+function sanitizeProjShortName(raw: string | undefined): string {
+  const cleaned = cleanField(raw).replace(/\s+/g, '-').slice(0, 40);
+  return cleaned || 'PROJECT-1';
+}
+
+function safeRequiredXerDateTime(value: string | undefined, defaultTime: string, fallbackISO = '2026-01-01'): string {
+  const formatted = formatXerDateTime(value, defaultTime);
+  if (formatted && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(formatted)) {
+    const year = Number(formatted.slice(0, 4));
+    if (year >= 1990 && year <= 2100) return formatted;
+  }
+  return `${fallbackISO} ${defaultTime}`;
+}
+
+function safeHeaderDate(value: string | undefined, fallbackISO = '2026-01-01'): string {
+  const parts = splitDateTime(value);
+  if (parts.date && /^\d{4}-\d{2}-\d{2}$/.test(parts.date)) {
+    const year = Number(parts.date.slice(0, 4));
+    if (year >= 1990 && year <= 2100) return parts.date;
+  }
+  return fallbackISO;
+}
+
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
 /**
- * Serialize a StartPlan `ProjectBundle` to Primavera P6 `.xer` format.
+ * Pure validator checking a serialized `.xer` string against strict Primavera P6 Professional 23 import requirements.
  */
-export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | null): string {
+export function validateXerForP6Import(xerText: string): XerValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const tableCounts: Record<string, number> = {};
+
+  if (xerText.startsWith('\uFEFF')) {
+    errors.push('UTF-8 BOM detected at start of file.');
+  }
+  if (!xerText.endsWith('\r\n')) {
+    errors.push('File must terminate with CRLF (\\r\\n).');
+  }
+  // Check for lone LF or lone CR
+  const strippedCrlf = xerText.replace(/\r\n/g, '');
+  if (strippedCrlf.includes('\n') || strippedCrlf.includes('\r')) {
+    errors.push('Mixed or non-CRLF line endings detected.');
+  }
+
+  const rawLines = xerText.split('\r\n');
+  // Remove trailing empty element produced by final CRLF
+  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+  if (rawLines.length === 0) {
+    errors.push('Empty XER file.');
+    return { ok: false, errors, warnings, projectCount: 0, tableCounts };
+  }
+
+  const ermhdr = rawLines[0] ?? '';
+  const headerFields = ermhdr.split('\t');
+  if (!ermhdr.startsWith('ERMHDR\t') || headerFields.length !== 9) {
+    errors.push(`Invalid ERMHDR line (expected 9 tab-separated fields, got ${headerFields.length}).`);
+  } else {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(headerFields[2] ?? '')) {
+      errors.push(`Invalid ERMHDR date "${headerFields[2]}".`);
+    }
+    if (!headerFields[8]?.trim()) {
+      errors.push('ERMHDR base currency field is empty.');
+    }
+  }
+
+  if (rawLines[rawLines.length - 1] !== '%E') {
+    errors.push('Missing %E trailer line.');
+  }
+
+  interface ParsedTable {
+    fields: string[];
+    rows: Record<string, string>[];
+  }
+  const tables = new Map<string, ParsedTable>();
+  let curTable: string | null = null;
+  let curFields: string[] = [];
+
+  for (let idx = 1; idx < rawLines.length; idx++) {
+    const line = rawLines[idx]!;
+    if (line === '%E') break;
+    if (line.startsWith('%T\t')) {
+      curTable = line.slice(3).trim();
+      if (!curTable) {
+        errors.push(`Empty table name at line ${idx + 1}.`);
+        continue;
+      }
+      tables.set(curTable, { fields: [], rows: [] });
+      curFields = [];
+    } else if (line.startsWith('%F\t') && curTable) {
+      curFields = line.slice(3).split('\t');
+      tables.get(curTable)!.fields = curFields;
+    } else if (line.startsWith('%R\t') && curTable) {
+      const vals = line.slice(3).split('\t');
+      if (vals.length !== curFields.length) {
+        errors.push(
+          `Column count mismatch in ${curTable} row ${tables.get(curTable)!.rows.length + 1}: expected ${curFields.length}, got ${vals.length}.`,
+        );
+      }
+      const rec: Record<string, string> = {};
+      for (let c = 0; c < curFields.length; c++) {
+        rec[curFields[c]!] = vals[c] ?? '';
+      }
+      tables.get(curTable)!.rows.push(rec);
+    }
+  }
+
+  for (const [name, t] of tables.entries()) {
+    tableCounts[name] = t.rows.length;
+  }
+
+  const isInt = (s: string | undefined): boolean => Boolean(s && /^\d+$/.test(s));
+  const isValidXerDate = (s: string | undefined): boolean =>
+    Boolean(s && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s) && Number(s.slice(0, 4)) >= 1990);
+
+  // CURRTYPE
+  const currIds = new Set<string>();
+  const currRows = tables.get('CURRTYPE')?.rows ?? [];
+  if (currRows.length === 0) {
+    errors.push('Missing CURRTYPE table rows.');
+  } else {
+    for (const r of currRows) {
+      if (!isInt(r['curr_id'])) errors.push(`Non-numeric CURRTYPE.curr_id "${r['curr_id']}".`);
+      else currIds.add(r['curr_id']!);
+    }
+  }
+
+  // CALENDAR
+  const calIds = new Set<string>();
+  const calRows = tables.get('CALENDAR')?.rows ?? [];
+  if (calRows.length === 0) {
+    errors.push('Missing CALENDAR table rows.');
+  } else {
+    for (const r of calRows) {
+      if (!isInt(r['clndr_id'])) errors.push(`Non-numeric CALENDAR.clndr_id "${r['clndr_id']}".`);
+      else calIds.add(r['clndr_id']!);
+      if (!hasBalancedParens(r['clndr_data'] ?? '')) {
+        errors.push(`Unbalanced parentheses in CALENDAR.clndr_data for "${r['clndr_name']}".`);
+      }
+    }
+  }
+
+  // PROJECT
+  const projRows = tables.get('PROJECT')?.rows ?? [];
+  const projIds = new Set<string>();
+  let flaggedProjects = 0;
+  if (projRows.length === 0) {
+    errors.push('Missing PROJECT table rows.');
+  } else {
+    for (const p of projRows) {
+      if (!isInt(p['proj_id'])) errors.push(`Non-numeric PROJECT.proj_id "${p['proj_id']}".`);
+      else projIds.add(p['proj_id']!);
+      if (p['project_flag'] === 'Y') flaggedProjects++;
+      else errors.push(`PROJECT "${p['proj_short_name']}" is missing project_flag='Y'.`);
+      if (!p['proj_short_name']?.trim()) errors.push('PROJECT.proj_short_name is empty.');
+      else if (p['proj_short_name'].length > 40) warnings.push('PROJECT.proj_short_name exceeds 40 chars.');
+      if (!calIds.has(p['clndr_id'] ?? '')) errors.push(`PROJECT.clndr_id "${p['clndr_id']}" not found in CALENDAR.`);
+      if (!currIds.has(p['curr_id'] ?? '')) errors.push(`PROJECT.curr_id "${p['curr_id']}" not found in CURRTYPE.`);
+      if (!isValidXerDate(p['plan_start_date'])) errors.push(`Invalid PROJECT.plan_start_date "${p['plan_start_date']}".`);
+      if (!isValidXerDate(p['last_recalc_date'])) errors.push(`Invalid PROJECT.last_recalc_date "${p['last_recalc_date']}".`);
+    }
+  }
+
+  // PROJWBS
+  const wbsRows = tables.get('PROJWBS')?.rows ?? [];
+  const wbsIds = new Set<string>();
+  let rootWbsCount = 0;
+  if (wbsRows.length === 0) {
+    errors.push('Missing PROJWBS table rows.');
+  } else {
+    for (const w of wbsRows) {
+      if (!isInt(w['wbs_id'])) errors.push(`Non-numeric PROJWBS.wbs_id "${w['wbs_id']}".`);
+      else wbsIds.add(w['wbs_id']!);
+      if (!projIds.has(w['proj_id'] ?? '')) errors.push(`PROJWBS.proj_id "${w['proj_id']}" missing in PROJECT.`);
+      if (w['proj_node_flag'] === 'Y') {
+        rootWbsCount++;
+        if (w['parent_wbs_id']) errors.push('Root PROJWBS row must have empty parent_wbs_id.');
+      }
+    }
+    if (rootWbsCount !== projRows.length) {
+      errors.push(`Expected ${projRows.length} root PROJWBS row(s) with proj_node_flag='Y', got ${rootWbsCount}.`);
+    }
+    for (const w of wbsRows) {
+      if (w['proj_node_flag'] !== 'Y' && !wbsIds.has(w['parent_wbs_id'] ?? '')) {
+        errors.push(`PROJWBS "${w['wbs_short_name']}" has dangling parent_wbs_id "${w['parent_wbs_id']}".`);
+      }
+    }
+  }
+
+  // TASK
+  const taskIds = new Set<string>();
+  const taskCodes = new Set<string>();
+  for (const t of tables.get('TASK')?.rows ?? []) {
+    if (!isInt(t['task_id'])) errors.push(`Non-numeric TASK.task_id "${t['task_id']}".`);
+    else taskIds.add(t['task_id']!);
+    if (!wbsIds.has(t['wbs_id'] ?? '')) errors.push(`TASK "${t['task_code']}" references missing wbs_id "${t['wbs_id']}".`);
+    if (!calIds.has(t['clndr_id'] ?? '')) errors.push(`TASK "${t['task_code']}" references missing clndr_id "${t['clndr_id']}".`);
+    const code = t['task_code'] ?? '';
+    if (!code) errors.push(`TASK.task_code empty for task_id "${t['task_id']}".`);
+    else if (taskCodes.has(code)) errors.push(`Duplicate TASK.task_code "${code}".`);
+    else taskCodes.add(code);
+  }
+
+  // TASKPRED
+  for (const d of tables.get('TASKPRED')?.rows ?? []) {
+    if (!taskIds.has(d['task_id'] ?? '') || !taskIds.has(d['pred_task_id'] ?? '')) {
+      errors.push(`TASKPRED references missing task_id (${d['pred_task_id']} -> ${d['task_id']}).`);
+    }
+  }
+
+  // RSRC & TASKRSRC
+  const rsrcIds = new Set<string>();
+  for (const r of tables.get('RSRC')?.rows ?? []) {
+    if (!isInt(r['rsrc_id'])) errors.push(`Non-numeric RSRC.rsrc_id "${r['rsrc_id']}".`);
+    else rsrcIds.add(r['rsrc_id']!);
+  }
+  for (const a of tables.get('TASKRSRC')?.rows ?? []) {
+    if (!taskIds.has(a['task_id'] ?? '')) errors.push(`TASKRSRC references missing task_id "${a['task_id']}".`);
+    if (!rsrcIds.has(a['rsrc_id'] ?? '')) errors.push(`TASKRSRC references missing rsrc_id "${a['rsrc_id']}".`);
+  }
+
+  // ACTVTYPE / ACTVCODE / TASKACTV
+  const actvTypeIds = new Set<string>((tables.get('ACTVTYPE')?.rows ?? []).map((r) => r['actv_code_type_id'] ?? ''));
+  const actvCodeIds = new Set<string>((tables.get('ACTVCODE')?.rows ?? []).map((r) => r['actv_code_id'] ?? ''));
+  for (const ta of tables.get('TASKACTV')?.rows ?? []) {
+    if (!taskIds.has(ta['task_id'] ?? '')) errors.push(`TASKACTV references missing task_id "${ta['task_id']}".`);
+    if (!actvTypeIds.has(ta['actv_code_type_id'] ?? '')) errors.push(`TASKACTV references missing actv_code_type_id "${ta['actv_code_type_id']}".`);
+    if (!actvCodeIds.has(ta['actv_code_id'] ?? '')) errors.push(`TASKACTV references missing actv_code_id "${ta['actv_code_id']}".`);
+  }
+
+  // TASKPROC
+  for (const p of tables.get('TASKPROC')?.rows ?? []) {
+    if (!taskIds.has(p['task_id'] ?? '')) errors.push(`TASKPROC references missing task_id "${p['task_id']}".`);
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    projectCount: flaggedProjects,
+    tableCounts,
+  };
+}
+
+/**
+ * Serialize a StartPlan `ProjectBundle` to Primavera P6 Professional 23 `.xer` format.
+ */
+export function exportXer(
+  bundle: ProjectBundle,
+  schedule?: ScheduleResult | null,
+  options?: ExportXerOptions,
+): string {
   const { project, calendars, wbsNodes, activities, dependencies, resources, assignments, exchangeRates } =
     bundle;
 
   const lines: string[] = [];
   const pushTable = (name: string, fields: string[], rows: string[][]) => {
+    if (rows.length === 0) return;
     lines.push(`%T\t${name}`);
     lines.push(`%F\t${fields.join('\t')}`);
     for (const r of rows) {
+      if (r.length !== fields.length) {
+        throw new Error(`Internal XER export column mismatch in table ${name}: expected ${fields.length}, got ${r.length}.`);
+      }
       lines.push(`%R\t${r.map(cleanField).join('\t')}`);
     }
   };
 
-  // Header
+  const baseCurr = cleanField(project.baseCurrency).toUpperCase() || 'USD';
+  const safeProjShortName = sanitizeProjShortName(options?.projShortName ?? project.code);
+  const safeProjectName = cleanField(options?.projectName ?? project.name) || safeProjShortName;
+  const headerDate = safeHeaderDate(project.dataDate);
+  const planStartDT = safeRequiredXerDateTime(project.startDate, '08:00', headerDate);
+  const lastRecalcDT = safeRequiredXerDateTime(project.dataDate, '08:00', headerDate);
+  const planEndDT = safeRequiredXerDateTime(schedule?.projectFinish ?? project.dataDate, '16:00', headerDate);
+
+  // Header — exact 9 tab-separated fields, zero BOM
   lines.push(
-    `ERMHDR\t23.12\t${project.dataDate}\tProject\tADMIN\tStartPlan\tStartPlanDB\tProject Management\t${project.baseCurrency}`,
+    `ERMHDR\t23.12\t${headerDate}\tProject\tADMIN\tADMIN\tdbxDatabaseNoName\tProject Management\t${baseCurr}`,
   );
 
-  // Assign numeric P6 IDs deterministically
+  // 1. CURRTYPE (guarantee base currency exists!)
   const projNumId = '1';
   const currCodeToId = new Map<string, string>();
   const currRows: string[][] = [];
-  exchangeRates.forEach((fx, i) => {
-    const id = String(i + 1);
-    currCodeToId.set(fx.currencyCode.toUpperCase(), id);
-    const p6Rate = fx.rateToBase > 0 ? 1 / fx.rateToBase : 1;
-    currRows.push([id, '2', fx.currencyCode, '.', ',', fx.currencyCode, fx.currencyCode, p6Rate.toFixed(6)]);
+  let nextCurrId = 1;
+  const hasBaseInFx = exchangeRates.some((fx) => cleanField(fx.currencyCode).toUpperCase() === baseCurr);
+  if (!hasBaseInFx) {
+    const id = String(nextCurrId++);
+    currCodeToId.set(baseCurr, id);
+    currRows.push([id, '2', baseCurr, '.', ',', baseCurr, baseCurr, '1.000000']);
+  }
+  exchangeRates.forEach((fx) => {
+    const code = cleanField(fx.currencyCode).toUpperCase();
+    if (!code || currCodeToId.has(code)) return;
+    const id = String(nextCurrId++);
+    currCodeToId.set(code, id);
+    const p6Rate = code === baseCurr ? 1 : (fx.rateToBase > 0 ? 1 / fx.rateToBase : 1);
+    currRows.push([id, '2', code, '.', ',', code, code, p6Rate.toFixed(6)]);
   });
+  const baseCurrId = currCodeToId.get(baseCurr) ?? '1';
   pushTable(
     'CURRTYPE',
     ['curr_id', 'decimal_digit_cnt', 'curr_symbol', 'decimal_symbol', 'digit_group_symbol', 'curr_type', 'curr_short_name', 'base_exch_rate'],
     currRows,
   );
 
+  // 2. CALENDAR (guarantee at least 1 default calendar)
+  const effectiveCalendars: WorkCalendar[] =
+    calendars.length > 0
+      ? calendars
+      : [
+          {
+            id: 'cal-default',
+            projectId: project.id,
+            name: 'Standard 5-Day',
+            nameAr: 'قياسي 5 أيام',
+            workingDays: [true, true, true, true, true, false, false],
+            hoursPerDay: 8,
+            holidays: [],
+            isDefault: true,
+          },
+        ];
   const calIdToNum = new Map<string, string>();
   const calHoursById = new Map<string, number>();
-  const calRows: string[][] = calendars.map((c, i) => {
+  const defaultCalIdx = Math.max(
+    0,
+    effectiveCalendars.findIndex((c) => c.id === project.defaultCalendarId || c.isDefault),
+  );
+  const calRows: string[][] = effectiveCalendars.map((c, i) => {
     const numId = String(100 + i);
+    const hrs = Number.isFinite(c.hoursPerDay) && c.hoursPerDay > 0 ? c.hoursPerDay : 8;
     calIdToNum.set(c.id, numId);
-    calHoursById.set(c.id, c.hoursPerDay);
+    calHoursById.set(c.id, hrs);
     return [
       numId,
-      c.isDefault ? 'Y' : 'N',
-      c.name,
+      i === defaultCalIdx ? 'Y' : 'N',
+      cleanField(c.name) || `Calendar ${i + 1}`,
       projNumId,
       'CA_Project',
-      String(c.hoursPerDay),
-      String(c.hoursPerDay * c.workingDays.filter(Boolean).length),
-      serializeP6CalendarData(c),
+      String(hrs),
+      String(hrs * Math.max(1, c.workingDays.filter(Boolean).length)),
+      serializeP6CalendarData({ ...c, hoursPerDay: hrs }),
     ];
   });
   pushTable(
@@ -800,60 +1117,226 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     calRows,
   );
 
-  const defCalNum = calIdToNum.get(project.defaultCalendarId) ?? '100';
-  const defHours = calHoursById.get(project.defaultCalendarId) ?? 8;
+  const defCalNum = calIdToNum.get(project.defaultCalendarId) ?? String(100 + defaultCalIdx);
+  const defHours = calHoursById.get(project.defaultCalendarId) ?? effectiveCalendars[defaultCalIdx]?.hoursPerDay ?? 8;
 
+  // 3. PROJECT (full P6 Professional 23 required flags — critically `project_flag = 'Y'`!)
   pushTable(
     'PROJECT',
     [
       'proj_id',
+      'fy_start_month_num',
+      'rsrc_self_add_flag',
+      'allow_complete_flag',
+      'rsrc_multi_assign_flag',
+      'checkout_flag',
+      'project_flag',
+      'step_complete_flag',
+      'cost_qty_recalc_flag',
+      'batch_sum_flag',
+      'name_sep_char',
+      'def_complete_pct_type',
       'proj_short_name',
       'clndr_id',
-      'plan_start_date',
+      'curr_id',
+      'sum_base_proj_id',
+      'task_code_base',
+      'task_code_step',
+      'priority_num',
+      'wbs_max_sum_level',
+      'strgy_priority_num',
+      'last_checksum',
+      'critical_drtn_hr_cnt',
+      'def_cost_per_qty',
       'last_recalc_date',
-      'def_complete_pct_type',
+      'plan_start_date',
+      'plan_end_date',
+      'scd_end_date',
+      'add_date',
+      'def_duration_type',
+      'def_task_type',
+      'def_rollup_dates_flag',
+      'use_project_baseline_flag',
+      'rem_target_link_flag',
+      'reset_planned_flag',
+      'allow_neg_act_flag',
+      'def_rate_type',
       'export_flag',
     ],
     [
       [
         projNumId,
-        project.code,
-        defCalNum,
-        formatXerDateTime(project.startDate, '08:00'),
-        formatXerDateTime(project.dataDate, '08:00'),
+        '1',
+        'Y',
+        'Y',
+        'Y',
+        'N',
+        'Y',
+        'N',
+        'Y',
+        'Y',
+        '.',
         project.evBasis === 'duration' ? 'CP_Drtn' : 'CP_Phys',
+        safeProjShortName,
+        defCalNum,
+        baseCurrId,
+        '',
+        '1000',
+        '10',
+        '10',
+        '2',
+        '500',
+        '',
+        '0',
+        '0',
+        lastRecalcDT,
+        planStartDT,
+        planEndDT,
+        planEndDT,
+        planStartDT,
+        'DT_FixedDrtn',
+        'TT_Task',
+        'Y',
+        'Y',
+        'Y',
+        'N',
+        'N',
+        'COST_PER_QTY',
         'Y',
       ],
     ],
   );
 
-  // WBS
+  // 4. PROJWBS (strict single root row with proj_node_flag='Y', cycle/orphan-safe)
   const wbsIdToNum = new Map<string, string>();
-  wbsNodes.forEach((w, i) => wbsIdToNum.set(w.id, String(200 + i)));
-  const wbsRows: string[][] = wbsNodes.map((w, i) => [
-    wbsIdToNum.get(w.id)!,
-    projNumId,
-    String(w.sortOrder || (i + 1) * 10),
-    w.parentId === null ? 'Y' : 'N',
-    w.code,
-    w.name,
-    w.parentId ? (wbsIdToNum.get(w.parentId) ?? '') : '',
-  ]);
+  const wbsById = new Map(wbsNodes.map((w) => [w.id, w]));
+  let effectiveRootNode = wbsNodes.find((w) => w.parentId === null) ?? wbsNodes[0];
+  let wbsList: WBSNode[] = [...wbsNodes];
+  if (!effectiveRootNode) {
+    effectiveRootNode = {
+      id: '__root__',
+      projectId: project.id,
+      parentId: null,
+      code: safeProjShortName,
+      name: safeProjectName,
+      nameAr: safeProjectName,
+      sortOrder: 10,
+      isCollapsed: false,
+    };
+    wbsList = [effectiveRootNode];
+  }
+  const rootOrigId = effectiveRootNode.id;
+  wbsList.forEach((w, i) => wbsIdToNum.set(w.id, String(200 + i)));
+  const rootWbsNumId = wbsIdToNum.get(rootOrigId)!;
+
+  // Cycle guard helper so every non-root WBS reaches root cleanly
+  const safeParentNumId = (w: WBSNode): string => {
+    if (w.id === rootOrigId) return '';
+    if (!w.parentId || !wbsById.has(w.parentId)) return rootWbsNumId;
+    const seen = new Set<string>([w.id]);
+    let curId: string | null = w.parentId;
+    while (curId) {
+      if (curId === rootOrigId) break;
+      if (seen.has(curId)) return rootWbsNumId; // cycle broken to root
+      seen.add(curId);
+      curId = wbsById.get(curId)?.parentId ?? null;
+    }
+    return wbsIdToNum.get(w.parentId) ?? rootWbsNumId;
+  };
+
+  const wbsRows: string[][] = wbsList.map((w, i) => {
+    const isRoot = w.id === rootOrigId;
+    return [
+      wbsIdToNum.get(w.id)!,
+      projNumId,
+      String(w.sortOrder || (i + 1) * 10),
+      isRoot ? 'Y' : 'N',
+      isRoot ? safeProjShortName : (cleanField(w.code) || `WBS-${i + 1}`),
+      isRoot ? safeProjectName : (cleanField(w.name) || cleanField(w.code) || `WBS ${i + 1}`),
+      safeParentNumId(w),
+    ];
+  });
   pushTable(
     'PROJWBS',
     ['wbs_id', 'proj_id', 'seq_num', 'proj_node_flag', 'wbs_short_name', 'wbs_name', 'parent_wbs_id'],
     wbsRows,
   );
 
-  // Tasks
+  // 5. Resources (RSRC + RSRCRATE) — placed before TASK/TASKRSRC per P6 order
+  const rsrcIdToNum = new Map<string, string>();
+  const rsrcRows: string[][] = [];
+  const rateRows: string[][] = [];
+  const usedRsrcCodes = new Set<string>();
+  resources.forEach((r, i) => {
+    const numId = String(8000 + i);
+    rsrcIdToNum.set(r.id, numId);
+    let rCode = cleanField(r.code) || `R${i + 1}`;
+    if (usedRsrcCodes.has(rCode)) {
+      let n = 2;
+      while (usedRsrcCodes.has(`${rCode}-${n}`)) n++;
+      rCode = `${rCode}-${n}`;
+    }
+    usedRsrcCodes.add(rCode);
+    const rate = Number.isFinite(r.standardRate) ? r.standardRate : 0;
+    rsrcRows.push([
+      numId,
+      rCode,
+      cleanField(r.name) || rCode,
+      toP6RsrcType(r.type),
+      currCodeToId.get(cleanField(r.currency).toUpperCase()) ?? baseCurrId,
+      'Y',
+    ]);
+    rateRows.push([String(9000 + i), numId, rate.toFixed(4), `${safeHeaderDate(project.startDate, headerDate)} 00:00`]);
+  });
+  pushTable('RSRC', ['rsrc_id', 'rsrc_short_name', 'rsrc_name', 'rsrc_type', 'curr_id', 'active_flag'], rsrcRows);
+  pushTable('RSRCRATE', ['rsrc_rate_id', 'rsrc_id', 'cost_per_qty', 'start_date'], rateRows);
+
+  // 6. Activity Code Definitions (ACTVTYPE / ACTVCODE) — placed before TASKACTV
+  const codeTypes = bundle.activityCodeTypes ?? [];
+  const codeValues = bundle.activityCodeValues ?? [];
+  const typeIdToNum = new Map<string, string>();
+  const valIdToNum = new Map<string, { numId: string; numTypeId: string }>();
+  if (codeTypes.length > 0) {
+    const typeRows: string[][] = [];
+    codeTypes.forEach((ct, i) => {
+      const numId = String(3000 + i);
+      typeIdToNum.set(ct.id, numId);
+      typeRows.push([numId, String(ct.order || i + 1), cleanField(ct.name) || `CodeType${i + 1}`, 'AS_Global']);
+    });
+    pushTable('ACTVTYPE', ['actv_code_type_id', 'seq_num', 'actv_code_type', 'actv_code_type_scope'], typeRows);
+
+    const codeRows: string[][] = [];
+    codeValues.forEach((cv, i) => {
+      const numTypeId = typeIdToNum.get(cv.codeTypeId);
+      if (!numTypeId) return;
+      const numId = String(4000 + i);
+      valIdToNum.set(cv.id, { numId, numTypeId });
+      codeRows.push([
+        numId,
+        numTypeId,
+        String(cv.order || i + 1),
+        cleanField(cv.code) || `V${i + 1}`,
+        cleanField(cv.name) || cleanField(cv.code) || `Value ${i + 1}`,
+        cleanField(cv.color),
+      ]);
+    });
+    pushTable(
+      'ACTVCODE',
+      ['actv_code_id', 'actv_code_type_id', 'seq_num', 'short_name', 'actv_code_name', 'color'],
+      codeRows,
+    );
+  }
+
+  // 7. TASK (unique non-empty task_code, valid numeric wbs_id & clndr_id)
   const actIdToNum = new Map<string, string>();
+  const usedTaskCodes = new Set<string>();
   activities.forEach((a, i) => actIdToNum.set(a.id, String(1000 + i)));
-  const taskRows: string[][] = activities.map((a) => {
+  const taskRows: string[][] = activities.map((a, i) => {
     const hrs = (a.calendarId ? calHoursById.get(a.calendarId) : undefined) ?? defHours;
     const taskType = getActivityP6Type(a);
     const durationType = getActivityDurationType(a);
     const isMile = isMilestoneType(taskType);
-    const targetHrs = isMile ? 0 : a.durationDays * hrs;
+    const targetHrs = isMile ? 0 : Math.max(0, Number.isFinite(a.durationDays) ? a.durationDays : 0) * hrs;
     const isStartMile = taskType === 'TT_Mile';
     const isFinishMile = taskType === 'TT_FinMile';
     const mileCompleted = isStartMile
@@ -861,9 +1344,7 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       : isFinishMile
         ? Boolean(a.actualFinish)
         : false;
-    const isCompleted = isMile
-      ? mileCompleted
-      : Boolean(a.actualFinish);
+    const isCompleted = isMile ? mileCompleted : Boolean(a.actualFinish);
     const remainDays =
       isMile || isCompleted
         ? 0
@@ -878,25 +1359,36 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         ? 'TK_Active'
         : 'TK_NotStart';
 
+    let tCode = cleanField(a.activityCode) || `A${1000 + i * 10}`;
+    if (usedTaskCodes.has(tCode)) {
+      let suffix = 2;
+      while (usedTaskCodes.has(`${tCode}-${suffix}`)) suffix++;
+      tCode = `${tCode}-${suffix}`;
+    }
+    usedTaskCodes.add(tCode);
+
     // Real Primavera P6 .xer leaves act_end_date empty for TT_Mile and act_start_date empty for TT_FinMile.
     const exportActStart = isFinishMile ? '' : formatXerDateTime(a.actualStart, '08:00');
     const exportActEnd = isStartMile ? '' : formatXerDateTime(a.actualFinish, '16:00');
+    const physPct = Number.isFinite(a.physicalPercentComplete)
+      ? Math.max(0, Math.min(100, a.physicalPercentComplete))
+      : 0;
 
     return [
       actIdToNum.get(a.id)!,
       projNumId,
-      wbsIdToNum.get(a.wbsId) ?? '200',
+      wbsIdToNum.get(a.wbsId) ?? rootWbsNumId,
       a.calendarId ? (calIdToNum.get(a.calendarId) ?? defCalNum) : defCalNum,
-      String(a.physicalPercentComplete),
+      String(physPct),
       taskType,
       durationType,
       status,
-      a.activityCode,
-      a.name,
+      tCode,
+      cleanField(a.name) || tCode,
       String(targetHrs),
       String(remainHrs),
-      sched ? `${sched.earlyStart} 08:00` : '',
-      sched ? `${sched.earlyFinish} 16:00` : '',
+      sched ? formatXerDateTime(sched.earlyStart, '08:00') : '',
+      sched ? formatXerDateTime(sched.earlyFinish, '16:00') : '',
       exportActStart,
       exportActEnd,
       toP6Constraint(a.constraintType),
@@ -943,7 +1435,32 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     taskRows,
   );
 
-  // Dependencies (TASKPRED)
+  // 8. Activity Steps (TASKPROC)
+  const steps = bundle.activitySteps ?? [];
+  if (steps.length > 0) {
+    const procRows: string[][] = [];
+    steps.forEach((st, i) => {
+      const numTaskId = actIdToNum.get(st.activityId);
+      if (!numTaskId) return;
+      procRows.push([
+        String(15000 + i),
+        numTaskId,
+        projNumId,
+        String(st.order || i + 1),
+        cleanField(st.name) || `Step ${i + 1}`,
+        st.completed ? 'Y' : 'N',
+        String(Number.isFinite(st.weight) ? st.weight : 0),
+        String(st.completed ? 100 : (Number.isFinite(st.percentComplete) ? st.percentComplete : 0)),
+      ]);
+    });
+    pushTable(
+      'TASKPROC',
+      ['proc_id', 'task_id', 'proj_id', 'seq_num', 'proc_name', 'complete_flag', 'proc_wt', 'complete_pct'],
+      procRows,
+    );
+  }
+
+  // 9. Dependencies (TASKPRED)
   const actMap = new Map(activities.map((a) => [a.id, a]));
   const predRows: string[][] = dependencies
     .filter((d) => actIdToNum.has(d.predecessorId) && actIdToNum.has(d.successorId))
@@ -951,6 +1468,7 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       const predAct = actMap.get(d.predecessorId);
       const predHrs =
         (predAct?.calendarId ? calHoursById.get(predAct.calendarId) : undefined) ?? defHours;
+      const lag = Number.isFinite(d.lagDays) ? d.lagDays : 0;
       return [
         String(5000 + i),
         actIdToNum.get(d.successorId)!,
@@ -958,7 +1476,7 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         projNumId,
         projNumId,
         toP6PredType(d.type),
-        String(d.lagDays * predHrs),
+        String(lag * predHrs),
       ];
     });
   pushTable(
@@ -967,47 +1485,31 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     predRows,
   );
 
-  // Resources (RSRC + RSRCRATE)
-  const rsrcIdToNum = new Map<string, string>();
-  const rsrcRows: string[][] = [];
-  const rateRows: string[][] = [];
-  resources.forEach((r, i) => {
-    const numId = String(8000 + i);
-    rsrcIdToNum.set(r.id, numId);
-    rsrcRows.push([
-      numId,
-      r.code,
-      r.name,
-      toP6RsrcType(r.type),
-      currCodeToId.get(r.currency.toUpperCase()) ?? '1',
-      'Y',
-    ]);
-    rateRows.push([String(9000 + i), numId, r.standardRate.toFixed(4), `${project.startDate} 00:00`]);
-  });
-  pushTable('RSRC', ['rsrc_id', 'rsrc_short_name', 'rsrc_name', 'rsrc_type', 'curr_id', 'active_flag'], rsrcRows);
-  pushTable('RSRCRATE', ['rsrc_rate_id', 'rsrc_id', 'cost_per_qty', 'start_date'], rateRows);
-
-  // Resource Assignments (TASKRSRC)
+  // 10. Resource Assignments (TASKRSRC)
   const resMap = new Map(resources.map((r) => [r.id, r]));
   const asgRows: string[][] = assignments
     .filter((a) => actIdToNum.has(a.activityId) && rsrcIdToNum.has(a.resourceId))
     .map((a, i) => {
       const r = resMap.get(a.resourceId)!;
-      const targetCost = a.plannedCostOverride ?? a.plannedUnits * r.standardRate;
-      const actCost = a.actualCostOverride ?? a.actualUnits * r.standardRate;
-      const remCost = a.remainingCostOverride ?? a.remainingUnits * r.standardRate;
+      const rate = Number.isFinite(r.standardRate) ? r.standardRate : 0;
+      const plannedU = Number.isFinite(a.plannedUnits) ? a.plannedUnits : 0;
+      const actualU = Number.isFinite(a.actualUnits) ? a.actualUnits : 0;
+      const remU = Number.isFinite(a.remainingUnits) ? a.remainingUnits : 0;
+      const targetCost = a.plannedCostOverride ?? plannedU * rate;
+      const actCost = a.actualCostOverride ?? actualU * rate;
+      const remCost = a.remainingCostOverride ?? remU * rate;
       return [
         String(12000 + i),
         actIdToNum.get(a.activityId)!,
         projNumId,
         rsrcIdToNum.get(a.resourceId)!,
-        String(a.plannedUnits),
-        String(a.actualUnits),
-        String(a.remainingUnits),
-        r.standardRate.toFixed(4),
-        targetCost.toFixed(4),
-        actCost.toFixed(4),
-        remCost.toFixed(4),
+        String(plannedU),
+        String(actualU),
+        String(remU),
+        rate.toFixed(4),
+        (Number.isFinite(targetCost) ? targetCost : 0).toFixed(4),
+        (Number.isFinite(actCost) ? actCost : 0).toFixed(4),
+        (Number.isFinite(remCost) ? remCost : 0).toFixed(4),
         toP6RsrcType(r.type),
       ];
     });
@@ -1030,34 +1532,8 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
     asgRows,
   );
 
-  // Activity Codes (ACTVTYPE / ACTVCODE / TASKACTV)
-  const codeTypes = bundle.activityCodeTypes ?? [];
-  const codeValues = bundle.activityCodeValues ?? [];
-  if (codeTypes.length > 0) {
-    const typeIdToNum = new Map<string, string>();
-    const typeRows: string[][] = [];
-    codeTypes.forEach((ct, i) => {
-      const numId = String(3000 + i);
-      typeIdToNum.set(ct.id, numId);
-      typeRows.push([numId, String(ct.order || i + 1), ct.name, 'AS_Global']);
-    });
-    pushTable('ACTVTYPE', ['actv_code_type_id', 'seq_num', 'actv_code_type', 'actv_code_type_scope'], typeRows);
-
-    const valIdToNum = new Map<string, { numId: string; numTypeId: string }>();
-    const codeRows: string[][] = [];
-    codeValues.forEach((cv, i) => {
-      const numTypeId = typeIdToNum.get(cv.codeTypeId);
-      if (!numTypeId) return;
-      const numId = String(4000 + i);
-      valIdToNum.set(cv.id, { numId, numTypeId });
-      codeRows.push([numId, numTypeId, String(cv.order || i + 1), cv.code, cv.name, cv.color ?? '']);
-    });
-    pushTable(
-      'ACTVCODE',
-      ['actv_code_id', 'actv_code_type_id', 'seq_num', 'short_name', 'actv_code_name', 'color'],
-      codeRows,
-    );
-
+  // 11. Activity Code Assignments (TASKACTV)
+  if (valIdToNum.size > 0) {
     const taskActvRows: string[][] = [];
     for (const a of activities) {
       const numTaskId = actIdToNum.get(a.id);
@@ -1069,38 +1545,9 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         taskActvRows.push([numTaskId, mappedType, mappedVal.numId, projNumId]);
       }
     }
-    if (taskActvRows.length > 0) {
-      pushTable('TASKACTV', ['task_id', 'actv_code_type_id', 'actv_code_id', 'proj_id'], taskActvRows);
-    }
-  }
-
-  // Activity Steps (TASKPROC)
-  const steps = bundle.activitySteps ?? [];
-  if (steps.length > 0) {
-    const procRows: string[][] = [];
-    steps.forEach((st, i) => {
-      const numTaskId = actIdToNum.get(st.activityId);
-      if (!numTaskId) return;
-      procRows.push([
-        String(15000 + i),
-        numTaskId,
-        projNumId,
-        String(st.order || i + 1),
-        st.name,
-        st.completed ? 'Y' : 'N',
-        String(st.weight),
-        String(st.completed ? 100 : st.percentComplete),
-      ]);
-    });
-    if (procRows.length > 0) {
-      pushTable(
-        'TASKPROC',
-        ['proc_id', 'task_id', 'proj_id', 'seq_num', 'proc_name', 'complete_flag', 'proc_wt', 'complete_pct'],
-        procRows,
-      );
-    }
+    pushTable('TASKACTV', ['task_id', 'actv_code_type_id', 'actv_code_id', 'proj_id'], taskActvRows);
   }
 
   lines.push('%E');
-  return lines.join('\r\n');
+  return `${lines.join('\r\n')}\r\n`;
 }

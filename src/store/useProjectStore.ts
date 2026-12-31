@@ -246,6 +246,10 @@ interface ProjectState {
     replaceActive?: boolean,
   ) => Promise<ProjectRecord>;
   duplicateProject: (projectId: string) => Promise<ProjectRecord | null>;
+  renameProject: (
+    projectId: string,
+    patch: { code: string; name: string; nameAr?: string },
+  ) => Promise<{ ok: boolean; error?: string }>;
   moveProject: (projectId: string, targetEpsId: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<{ ok: boolean; reason?: string }>;
   saveEpsNodes: (nodes: EpsNode[]) => Promise<void>;
@@ -2414,6 +2418,79 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     void _s;
     set((s) => ({ projectSummaries: [sum, ...s.projectSummaries] }));
     return dup;
+  },
+
+  renameProject: async (projectId, patch) => {
+    const cleanCode = patch.code.replace(/[\t\r\n]+/g, ' ').trim();
+    const cleanName = patch.name.replace(/[\t\r\n]+/g, ' ').trim();
+    const cleanNameAr = (patch.nameAr ?? patch.name).replace(/[\t\r\n]+/g, ' ').trim();
+    if (!cleanCode) return { ok: false, error: 'Project ID cannot be empty.' };
+    if (cleanCode.length > 40) return { ok: false, error: 'Project ID must be 40 characters or fewer.' };
+    if (!cleanName) return { ok: false, error: 'Project Name cannot be empty.' };
+
+    const duplicate = get().projectSummaries.some(
+      (p) => p.id !== projectId && p.code.trim().toLowerCase() === cleanCode.toLowerCase(),
+    );
+    if (duplicate) {
+      return { ok: false, error: `Project ID "${cleanCode}" already exists in the portfolio.` };
+    }
+
+    await get().persistActiveProjectRecord();
+    const rec = await getProjectRecord(projectId);
+    if (!rec) return { ok: false, error: 'Project record not found.' };
+
+    const oldCode = rec.code;
+    const now = new Date().toISOString();
+    const updatedWbs = rec.snapshot.wbsNodes.map((w) =>
+      w.parentId === null || w.code === oldCode
+        ? { ...w, code: cleanCode, name: cleanName, nameAr: cleanNameAr || cleanName }
+        : w,
+    );
+    const updatedProject: Project = {
+      ...rec.snapshot.project,
+      code: cleanCode,
+      name: cleanName,
+      nameAr: cleanNameAr || cleanName,
+      updatedAt: now,
+    };
+    const updatedRec: ProjectRecord = {
+      ...rec,
+      code: cleanCode,
+      name: cleanName,
+      nameAr: cleanNameAr || cleanName,
+      updatedAt: now,
+      snapshot: {
+        ...rec.snapshot,
+        project: updatedProject,
+        wbsNodes: updatedWbs,
+      },
+    };
+    await saveProjectRecord(updatedRec);
+
+    const isActive = get().project?.id === projectId;
+    set((s) => ({
+      projectSummaries: s.projectSummaries.map((p) =>
+        p.id === projectId
+          ? { ...p, code: cleanCode, name: cleanName, nameAr: cleanNameAr || cleanName, updatedAt: now }
+          : p,
+      ),
+      ...(isActive
+        ? {
+            project: updatedProject,
+            wbsNodes: s.wbsNodes.map((w) =>
+              w.parentId === null || w.code === oldCode
+                ? { ...w, code: cleanCode, name: cleanName, nameAr: cleanNameAr || cleanName }
+                : w,
+            ),
+          }
+        : {}),
+    }));
+    if (isActive) {
+      await db.projects.put(updatedProject);
+      const changedWbs = get().wbsNodes.filter((w) => w.parentId === null || w.code === cleanCode);
+      if (changedWbs.length > 0) await db.wbsNodes.bulkPut(changedWbs);
+    }
+    return { ok: true };
   },
 
   moveProject: async (projectId, targetEpsId) => {

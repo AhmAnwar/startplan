@@ -9,6 +9,7 @@ import {
   FolderKanban,
   FolderOpen,
   FolderTree,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -38,6 +39,7 @@ export function ProjectsEpsView() {
     openProject,
     createNewProject,
     duplicateProject,
+    renameProject,
     moveProject,
     deleteProject,
     getAllProjectRecords,
@@ -61,6 +63,12 @@ export function ProjectsEpsView() {
 
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
   const [moveDestEpsId, setMoveDestEpsId] = useState(DEFAULT_GENERAL_EPS_ID);
+
+  const [editTargetId, setEditTargetId] = useState<string | null>(null);
+  const [editCode, setEditCode] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editNameAr, setEditNameAr] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
@@ -120,6 +128,34 @@ export function ProjectsEpsView() {
       setSelectedProjectId(dup.id);
       showToast(isAr ? `تم نسخ المشروع كـ ${dup.code}` : `Duplicated as ${dup.code}`, 'success');
     }
+  };
+
+  const openEditModal = (proj: typeof projectSummaries[number]) => {
+    setEditTargetId(proj.id);
+    setEditCode(proj.code);
+    setEditName(proj.name);
+    setEditNameAr(proj.nameAr ?? proj.name);
+    setEditError(null);
+  };
+
+  const handleSaveEditProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTargetId) return;
+    const res = await renameProject(editTargetId, {
+      code: editCode,
+      name: editName,
+      nameAr: editNameAr,
+    });
+    if (!res.ok) {
+      setEditError(res.error ?? (isAr ? 'تعذر حفظ التعديل' : 'Failed to update project'));
+      return;
+    }
+    setEditTargetId(null);
+    setEditError(null);
+    showToast(
+      isAr ? `تم تحديث رمز واسم المشروع (${editCode.trim()})` : `Updated project ID to ${editCode.trim()}`,
+      'success',
+    );
   };
 
   const handleConfirmMove = async () => {
@@ -441,6 +477,15 @@ export function ProjectsEpsView() {
                       </button>
                       <button
                         type="button"
+                        title={isAr ? 'تعديل رمز واسم المشروع' : 'Edit Project ID & Name'}
+                        data-testid={`eps-edit-${p.code}`}
+                        onClick={() => openEditModal(p)}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded border border-app-border hover:border-brand text-text-secondary cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
                         title={isAr ? 'نسخ المشروع' : 'Duplicate'}
                         data-testid={`eps-dup-${p.code}`}
                         onClick={() => void handleDuplicate(p.id)}
@@ -592,6 +637,102 @@ export function ProjectsEpsView() {
                   className="h-8 px-4 rounded-md bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
                 >
                   {isAr ? 'إنشاء وفتح' : 'Create & Open'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Project ID & Name Modal */}
+      {editTargetId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setEditTargetId(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSaveEditProject(e)}
+            onClick={(e) => e.stopPropagation()}
+            data-testid="edit-project-modal"
+            className="w-full max-w-md rounded-xl border border-app-border-strong bg-app-surface shadow-2xl overflow-hidden text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-app-border bg-app-surface-alt flex items-center justify-between">
+              <div className="font-bold text-sm text-text-primary flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-brand" />
+                <span>{isAr ? 'تعديل رمز واسم المشروع' : 'Edit Project ID & Name'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTargetId(null)}
+                className="p-1 rounded hover:bg-app-border cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <label className="block space-y-1">
+                <span className="font-semibold text-text-secondary">
+                  {isAr ? 'رمز المشروع (Project ID / proj_short_name)' : 'Project ID (proj_short_name)'}
+                </span>
+                <input
+                  dir="ltr"
+                  required
+                  maxLength={40}
+                  value={editCode}
+                  data-testid="edit-proj-code"
+                  onChange={(e) => {
+                    setEditCode(e.target.value);
+                    setEditError(null);
+                  }}
+                  className="w-full h-9 px-3 rounded-md border border-app-border-strong bg-app-surface-alt font-mono focus:outline-none focus:border-brand"
+                />
+                <span className="text-[10.5px] text-text-muted">
+                  {isAr
+                    ? 'يُستخدم كـ proj_short_name عند التصدير إلى Primavera P6 (الحد الأقصى 40 حرفاً).'
+                    : 'Used as proj_short_name when exporting to Primavera P6 (max 40 chars).'}
+                </span>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold text-text-secondary">
+                  {isAr ? 'اسم المشروع (EN)' : 'Project Name (EN)'}
+                </span>
+                <input
+                  required
+                  value={editName}
+                  data-testid="edit-proj-name"
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full h-9 px-3 rounded-md border border-app-border-strong bg-app-surface-alt focus:outline-none focus:border-brand"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold text-text-secondary">
+                  {isAr ? 'الاسم بالعربية' : 'Arabic Name'}
+                </span>
+                <input
+                  value={editNameAr}
+                  onChange={(e) => setEditNameAr(e.target.value)}
+                  className="w-full h-9 px-3 rounded-md border border-app-border-strong bg-app-surface-alt focus:outline-none focus:border-brand"
+                />
+              </label>
+              {editError && (
+                <p data-testid="edit-proj-error" className="text-[11px] font-medium text-critical">
+                  {editError}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTargetId(null)}
+                  className="h-8 px-3.5 rounded-md border border-app-border-strong bg-app-surface-alt font-semibold cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  data-testid="edit-proj-save"
+                  className="h-8 px-4 rounded-md bg-brand hover:bg-brand-hover text-white font-semibold cursor-pointer"
+                >
+                  {isAr ? 'حفظ التغييرات' : 'Save Changes'}
                 </button>
               </div>
             </div>
