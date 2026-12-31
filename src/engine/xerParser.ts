@@ -791,6 +791,37 @@ function hasBalancedParens(text: string): boolean {
   return depth === 0;
 }
 
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * Pure deterministic 22-char URL-safe base64 UUID-like GUID matching Primavera P6 `.xer` format.
+ * Zero Node/DOM/crypto dependencies.
+ */
+function makeXerGuid(seed: string): string {
+  // Four independent 32-bit FNV-1a-style hashes -> 16 bytes -> 22 base64url chars
+  const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  const bytes: number[] = [];
+  for (let sIdx = 0; sIdx < 4; sIdx++) {
+    let h = seeds[sIdx]! ^ (sIdx * 0x27d4eb2d);
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    bytes.push((h >>> 24) & 0xff, (h >>> 16) & 0xff, (h >>> 8) & 0xff, h & 0xff);
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = bytes[i + 1] ?? 0;
+    const b2 = bytes[i + 2] ?? 0;
+    out += B64URL[(b0 >> 2) & 63];
+    out += B64URL[((b0 & 3) << 4) | ((b1 >> 4) & 15)];
+    if (i + 1 < bytes.length) out += B64URL[((b1 & 15) << 2) | ((b2 >> 6) & 3)];
+    if (i + 2 < bytes.length) out += B64URL[b2 & 63];
+  }
+  return out.slice(0, 22);
+}
+
 /**
  * Pure validator checking a serialized `.xer` string against strict Primavera P6 Professional 23 import requirements.
  */
@@ -873,8 +904,23 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
     }
   }
 
+  const tableOrder: string[] = [];
   for (const [name, t] of tables.entries()) {
+    tableOrder.push(name);
     tableCounts[name] = t.rows.length;
+  }
+
+  const requiredSeq = ['CURRTYPE', 'FINTMPL', 'OBS', 'PROJECT', 'CALENDAR', 'SCHEDOPTIONS', 'PROJWBS'];
+  let prevPos = -1;
+  for (const reqName of requiredSeq) {
+    const pos = tableOrder.indexOf(reqName);
+    if (pos < 0) {
+      errors.push(`Missing required table "${reqName}".`);
+    } else if (pos < prevPos) {
+      errors.push(`Table "${reqName}" is out of strict P6 order.`);
+    } else {
+      prevPos = pos;
+    }
   }
 
   const isInt = (s: string | undefined): boolean => Boolean(s && /^\d+$/.test(s));
@@ -898,6 +944,18 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
     }
   }
 
+  // FINTMPL
+  const finTmplIds = new Set<string>();
+  const finRows = tables.get('FINTMPL')?.rows ?? [];
+  if (finRows.length === 0) {
+    errors.push('Missing FINTMPL table rows.');
+  } else {
+    for (const f of finRows) {
+      if (!isInt(f['fintmpl_id'])) errors.push(`Non-numeric FINTMPL.fintmpl_id "${f['fintmpl_id']}".`);
+      else finTmplIds.add(f['fintmpl_id']!);
+    }
+  }
+
   // OBS
   const obsIds = new Set<string>();
   const obsRows = tables.get('OBS')?.rows ?? [];
@@ -912,10 +970,15 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
 
   // CALENDAR
   const calIds = new Set<string>();
-  const calRows = tables.get('CALENDAR')?.rows ?? [];
+  const calTable = tables.get('CALENDAR');
+  const calRows = calTable?.rows ?? [];
   if (calRows.length === 0) {
     errors.push('Missing CALENDAR table rows.');
   } else {
+    const calFields = new Set(calTable?.fields ?? []);
+    for (const req of ['rsrc_private', 'month_hr_cnt', 'year_hr_cnt']) {
+      if (!calFields.has(req)) errors.push(`CALENDAR is missing required column "${req}".`);
+    }
     for (const r of calRows) {
       if (!isInt(r['clndr_id'])) errors.push(`Non-numeric CALENDAR.clndr_id "${r['clndr_id']}".`);
       else calIds.add(r['clndr_id']!);
@@ -933,8 +996,12 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
   if (projRows.length === 0) {
     errors.push('Missing PROJECT table rows.');
   } else {
-    if ((projTable?.fields ?? []).includes('curr_id')) {
+    const projFields = new Set(projTable?.fields ?? []);
+    if (projFields.has('curr_id')) {
       errors.push('PROJECT table must NOT contain invalid column "curr_id".');
+    }
+    for (const req of ['fintmpl_id', 'guid', 'loaded_scope_level']) {
+      if (!projFields.has(req)) errors.push(`PROJECT is missing required column "${req}".`);
     }
     for (const p of projRows) {
       if (!isInt(p['proj_id'])) errors.push(`Non-numeric PROJECT.proj_id "${p['proj_id']}".`);
@@ -944,8 +1011,25 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
       if (!p['proj_short_name']?.trim()) errors.push('PROJECT.proj_short_name is empty.');
       else if (p['proj_short_name'].length > 40) warnings.push('PROJECT.proj_short_name exceeds 40 chars.');
       if (!calIds.has(p['clndr_id'] ?? '')) errors.push(`PROJECT.clndr_id "${p['clndr_id']}" not found in CALENDAR.`);
+      if (p['fintmpl_id'] && !finTmplIds.has(p['fintmpl_id'])) {
+        errors.push(`PROJECT.fintmpl_id "${p['fintmpl_id']}" not found in FINTMPL.`);
+      }
+      if (!p['guid']?.trim()) errors.push('PROJECT.guid is empty.');
+      if (!p['loaded_scope_level']?.trim()) errors.push('PROJECT.loaded_scope_level is empty.');
       if (!isValidXerDate(p['plan_start_date'])) errors.push(`Invalid PROJECT.plan_start_date "${p['plan_start_date']}".`);
       if (!isValidXerDate(p['last_recalc_date'])) errors.push(`Invalid PROJECT.last_recalc_date "${p['last_recalc_date']}".`);
+    }
+  }
+
+  // SCHEDOPTIONS
+  const schedOptRows = tables.get('SCHEDOPTIONS')?.rows ?? [];
+  if (schedOptRows.length === 0) {
+    errors.push('Missing SCHEDOPTIONS table rows.');
+  } else {
+    for (const s of schedOptRows) {
+      if (!projIds.has(s['proj_id'] ?? '')) {
+        errors.push(`SCHEDOPTIONS.proj_id "${s['proj_id']}" missing in PROJECT.`);
+      }
     }
   }
 
@@ -959,8 +1043,9 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
     errors.push('Missing PROJWBS table rows.');
   } else {
     const wbsFields = new Set(wbsTable?.fields ?? []);
-    if (!wbsFields.has('status_code')) errors.push('PROJWBS is missing required column "status_code".');
-    if (!wbsFields.has('obs_id')) errors.push('PROJWBS is missing required column "obs_id".');
+    for (const req of ['status_code', 'obs_id', 'est_wt', 'guid']) {
+      if (!wbsFields.has(req)) errors.push(`PROJWBS is missing required column "${req}".`);
+    }
     if (wbsRows[0]?.['proj_node_flag'] !== 'Y') {
       errors.push('Root PROJWBS row (proj_node_flag="Y") must be at index 0.');
     }
@@ -973,6 +1058,7 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
       if (w['obs_id'] && !obsIds.has(w['obs_id'])) {
         errors.push(`PROJWBS.obs_id "${w['obs_id']}" missing in OBS.`);
       }
+      if (!w['guid']?.trim()) errors.push(`PROJWBS "${w['wbs_short_name']}" is missing guid.`);
       if (w['proj_node_flag'] === 'Y') {
         rootWbsCount++;
         if (w['parent_wbs_id']) errors.push('Root PROJWBS row must have empty parent_wbs_id.');
@@ -1081,9 +1167,9 @@ export function exportXer(
   const lastRecalcDT = safeRequiredXerDateTime(project.dataDate, '08:00', headerDate);
   const planEndDT = safeRequiredXerDateTime(schedule?.projectFinish ?? project.dataDate, '16:00', headerDate);
 
-  // Header — universal ERMHDR 20.12 accepted by P6 20/21/22/23/24, exact 9 fields, zero BOM
+  // Header — universal ERMHDR 8.1 accepted across P6 8.1 through P6 24+, exact 9 fields, zero BOM
   lines.push(
-    `ERMHDR\t20.12\t${headerDate}\tProject\tADMIN\tADMIN\tdbxDatabaseNoName\tProject Management\t${baseCurr}`,
+    `ERMHDR\t8.1\t${headerDate}\tProject\tADMIN\tADMIN\tdbxDatabaseNoName\tProject Management\t${baseCurr}`,
   );
 
   // 1. CURRTYPE (full standard P6 columns, guarantee base currency exists!)
@@ -1124,11 +1210,18 @@ export function exportXer(
     currRows,
   );
 
-  // 2. OBS (required root Enterprise node referenced by PROJWBS.obs_id)
-  const rootObsId = '1';
-  pushTable('OBS', ['obs_id', 'parent_obs_id', 'seq_num', 'obs_name'], [[rootObsId, '', '1', 'Enterprise']]);
+  // 2. FINTMPL (Financial Period Template referenced by PROJECT.fintmpl_id)
+  pushTable('FINTMPL', ['fintmpl_id', 'fintmpl_name', 'default_flag'], [['1', 'Calendar', 'Y']]);
 
-  // 3. CALENDAR (guarantee at least 1 default calendar)
+  // 3. OBS (required root Enterprise node referenced by PROJWBS.obs_id)
+  const rootObsId = '1';
+  pushTable(
+    'OBS',
+    ['obs_id', 'parent_obs_id', 'guid', 'seq_num', 'obs_name', 'obs_descr'],
+    [[rootObsId, '', makeXerGuid('obs-enterprise-1'), '0', 'Enterprise', '']],
+  );
+
+  // Precompute deterministic calendar IDs so PROJECT.clndr_id is emitted before CALENDAR
   const effectiveCalendars: WorkCalendar[] =
     calendars.length > 0
       ? calendars
@@ -1160,22 +1253,21 @@ export function exportXer(
       i === defaultCalIdx ? 'Y' : 'N',
       cleanField(c.name) || `Calendar ${i + 1}`,
       projNumId,
+      '',
+      `${headerDate} 00:00`,
       'CA_Project',
       String(hrs),
       String(hrs * Math.max(1, c.workingDays.filter(Boolean).length)),
+      String(hrs * 26),
+      String(hrs * 312),
+      'N',
       serializeP6CalendarData({ ...c, hoursPerDay: hrs }),
     ];
   });
-  pushTable(
-    'CALENDAR',
-    ['clndr_id', 'default_flag', 'clndr_name', 'proj_id', 'clndr_type', 'day_hr_cnt', 'week_hr_cnt', 'clndr_data'],
-    calRows,
-  );
-
   const defCalNum = calIdToNum.get(project.defaultCalendarId) ?? String(100 + defaultCalIdx);
   const defHours = calHoursById.get(project.defaultCalendarId) ?? effectiveCalendars[defaultCalIdx]?.hoursPerDay ?? 8;
 
-  // 4. PROJECT (strict valid P6 columns — NO `curr_id`, `project_flag = 'Y'`!)
+  // 4. PROJECT (1-for-1 real P6 columns — NO `curr_id`, `project_flag = 'Y'`, `plan_end_date = ''`!)
   pushTable(
     'PROJECT',
     [
@@ -1192,6 +1284,10 @@ export function exportXer(
       'name_sep_char',
       'def_complete_pct_type',
       'proj_short_name',
+      'acct_id',
+      'orig_proj_id',
+      'source_proj_id',
+      'base_type_id',
       'clndr_id',
       'sum_base_proj_id',
       'task_code_base',
@@ -1207,15 +1303,36 @@ export function exportXer(
       'plan_end_date',
       'scd_end_date',
       'add_date',
+      'last_tasksum_date',
+      'fcst_start_date',
       'def_duration_type',
+      'task_code_prefix',
+      'guid',
+      'def_qty_type',
+      'add_by_name',
+      'web_local_root_path',
+      'proj_url',
+      'def_rate_type',
+      'add_act_remain_flag',
+      'act_this_per_link_flag',
       'def_task_type',
+      'act_pct_link_flag',
+      'critical_path_type',
+      'task_code_prefix_flag',
       'def_rollup_dates_flag',
       'use_project_baseline_flag',
       'rem_target_link_flag',
       'reset_planned_flag',
       'allow_neg_act_flag',
-      'def_rate_type',
+      'sum_assign_level',
+      'last_fin_dates_id',
+      'fintmpl_id',
+      'last_baseline_update_date',
+      'cr_external_key',
+      'apply_actuals_date',
+      'loaded_scope_level',
       'export_flag',
+      'last_schedule_date',
     ],
     [
       [
@@ -1232,6 +1349,10 @@ export function exportXer(
         '.',
         project.evBasis === 'duration' ? 'CP_Drtn' : 'CP_Phys',
         safeProjShortName,
+        '',
+        '',
+        '',
+        '',
         defCalNum,
         '',
         '1000',
@@ -1241,26 +1362,130 @@ export function exportXer(
         '500',
         '',
         '0',
-        '0',
+        '0.0000',
         lastRecalcDT,
         planStartDT,
-        planEndDT,
+        '',
         planEndDT,
         planStartDT,
+        '',
+        '',
         'DT_FixedDrtn',
+        'A',
+        makeXerGuid(`proj-${project.id}-${safeProjShortName}`),
+        'QT_Hour',
+        'ADMIN',
+        '',
+        '',
+        'COST_PER_QTY',
+        'N',
+        'Y',
         'TT_Task',
         'Y',
+        'CT_TotFloat',
+        'Y',
+        'Y',
         'Y',
         'Y',
         'N',
         'N',
-        'COST_PER_QTY',
+        'SL_Taskrsrc',
+        '',
+        '1',
+        '',
+        '',
+        '',
+        '7',
         'Y',
+        lastRecalcDT,
       ],
     ],
   );
 
-  // 5. PROJWBS (strict topological BFS: root at index 0, EVERY parent before ALL children!)
+  // 5. CALENDAR (after PROJECT per real P6 order)
+  pushTable(
+    'CALENDAR',
+    [
+      'clndr_id',
+      'default_flag',
+      'clndr_name',
+      'proj_id',
+      'base_clndr_id',
+      'last_chng_date',
+      'clndr_type',
+      'day_hr_cnt',
+      'week_hr_cnt',
+      'month_hr_cnt',
+      'year_hr_cnt',
+      'rsrc_private',
+      'clndr_data',
+    ],
+    calRows,
+  );
+
+  // 6. SCHEDOPTIONS (after CALENDAR per real P6 order)
+  const isProgOverride = project.scheduleLogicMode === 'progress_override';
+  pushTable(
+    'SCHEDOPTIONS',
+    [
+      'schedoptions_id',
+      'proj_id',
+      'sched_outer_depend_type',
+      'sched_open_critical_flag',
+      'sched_lag_early_start_flag',
+      'sched_retained_logic',
+      'sched_setplantoforecast',
+      'sched_float_type',
+      'sched_calendar_on_relationship_lag',
+      'sched_use_expect_end_flag',
+      'sched_progress_override',
+      'level_float_thrs_cnt',
+      'level_outer_assign_flag',
+      'level_outer_assign_priority',
+      'level_over_alloc_pct',
+      'level_within_float_flag',
+      'level_keep_sched_date_flag',
+      'level_all_rsrc_flag',
+      'sched_use_project_end_date_for_float',
+      'enable_multiple_longest_path_calc',
+      'limit_multiple_longest_path_calc',
+      'max_multiple_longest_path',
+      'use_total_float_multiple_longest_paths',
+      'key_activity_for_multiple_longest_paths',
+      'LevelPriorityList',
+    ],
+    [
+      [
+        '1',
+        projNumId,
+        'SD_Both',
+        'N',
+        'Y',
+        isProgOverride ? 'N' : 'Y',
+        'N',
+        'FT_FF',
+        'rcal_Predecessor',
+        'Y',
+        isProgOverride ? 'Y' : 'N',
+        '0',
+        'N',
+        '5',
+        '25',
+        'N',
+        'Y',
+        'Y',
+        'Y',
+        'N',
+        'Y',
+        '10',
+        'Y',
+        '',
+        'priority_type,ASC_BY_FIELD/ASC',
+      ],
+    ],
+  );
+
+  // 7. PROJWBS (strict topological BFS: root at index 0, EVERY parent before ALL children!)
   const wbsIdToNum = new Map<string, string>();
   const wbsById = new Map(wbsNodes.map((w) => [w.id, w]));
   let effectiveRootNode = wbsNodes.find((w) => w.parentId === null) ?? wbsNodes[0];
@@ -1345,24 +1570,34 @@ export function exportXer(
   const wbsRows: string[][] = orderedWbs.map((w, i) => {
     const isRoot = w.id === rootOrigId;
     const parentOrig = resolvedParentOrigId.get(w.id);
+    const shortName = isRoot ? safeProjShortName : (cleanField(w.code) || `WBS-${i + 1}`);
     return [
       wbsIdToNum.get(w.id)!,
       projNumId,
       rootObsId,
       String(w.sortOrder || (i + 1) * 10),
+      '1',
       isRoot ? 'Y' : 'N',
       'N',
       'WS_Open',
-      isRoot ? safeProjShortName : (cleanField(w.code) || `WBS-${i + 1}`),
+      shortName,
       isRoot ? safeProjectName : (cleanField(w.name) || cleanField(w.code) || `WBS ${i + 1}`),
+      '',
       isRoot ? '' : (parentOrig ? (wbsIdToNum.get(parentOrig) ?? rootWbsNumId) : rootWbsNumId),
       '6',
       '0.88',
+      '0.0000',
+      '0.0000',
+      '',
+      '',
       '0',
-      '0',
-      '0',
+      '',
+      '',
       'EC_Cmp_pct',
       'EE_Rem_hr',
+      makeXerGuid(`wbs-${project.id}-${w.id}-${shortName}`),
+      '',
+      '',
     ];
   });
   pushTable(
@@ -1372,19 +1607,28 @@ export function exportXer(
       'proj_id',
       'obs_id',
       'seq_num',
+      'est_wt',
       'proj_node_flag',
       'sum_data_flag',
       'status_code',
       'wbs_short_name',
       'wbs_name',
+      'phase_id',
       'parent_wbs_id',
       'ev_user_pct',
       'ev_etc_user_value',
       'orig_cost',
       'indep_remain_total_cost',
+      'ann_dscnt_rate_pct',
+      'dscnt_period_type',
       'indep_remain_work_qty',
+      'anticip_start_date',
+      'anticip_end_date',
       'ev_compute_type',
       'ev_etc_compute_type',
+      'guid',
+      'tmpl_guid',
+      'plan_open_state',
     ],
     wbsRows,
   );

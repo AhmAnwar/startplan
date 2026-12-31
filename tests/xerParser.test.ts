@@ -31,7 +31,7 @@ describe('Primavera P6 (.xer) Parser & Serializer', () => {
     if (!sched.ok) throw new Error('Seed schedule failed');
 
     const xerText = exportXer(seed, sched);
-    expect(xerText).toContain('ERMHDR\t20.12');
+    expect(xerText).toContain('ERMHDR\t8.1');
     expect(xerText).toContain('%T\tPROJWBS');
     expect(xerText).toContain('%T\tTASK');
     expect(xerText).toContain('%T\tTASKPRED');

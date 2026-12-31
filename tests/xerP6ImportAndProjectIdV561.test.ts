@@ -20,7 +20,7 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
 
     const xer = exportXer(dirtyBundle, sched);
     expect(xer.startsWith('\uFEFF')).toBe(false);
-    expect(xer.startsWith('ERMHDR\t20.12\t')).toBe(true);
+    expect(xer.startsWith('ERMHDR\t8.1\t')).toBe(true);
     expect(xer.endsWith('%E\r\n')).toBe(true);
 
     const validation = validateXerForP6Import(xer);
@@ -28,13 +28,15 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     expect(validation.ok).toBe(true);
     expect(validation.projectCount).toBe(1);
     expect(validation.tableCounts['CURRTYPE']).toBeGreaterThanOrEqual(1);
+    expect(validation.tableCounts['FINTMPL']).toBe(1);
     expect(validation.tableCounts['OBS']).toBe(1);
     expect(validation.tableCounts['CALENDAR']).toBeGreaterThanOrEqual(1);
+    expect(validation.tableCounts['SCHEDOPTIONS']).toBe(1);
     expect(validation.tableCounts['PROJECT']).toBe(1);
     expect(validation.tableCounts['PROJWBS']).toBe(bundle.wbsNodes.length);
     expect(validation.tableCounts['TASK']).toBe(bundle.activities.length);
 
-    // Confirm PROJECT row has project_flag=Y and MUST NOT contain invalid curr_id column
+    // Confirm PROJECT row has project_flag=Y, guid, fintmpl_id, loaded_scope_level, plan_end_date='', and NO curr_id
     const lines = xer.split('\r\n');
     const projIdx = lines.indexOf('%T\tPROJECT');
     const projFields = lines[projIdx + 1]!.slice(3).split('\t');
@@ -44,6 +46,12 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     const projMap = Object.fromEntries(projFields.map((f, i) => [f, projVals[i]]));
     expect(projMap['project_flag']).toBe('Y');
     expect(projMap['proj_id']).toBe('1');
+    expect(projMap['fintmpl_id']).toBe('1');
+    expect(projMap['loaded_scope_level']).toBe('7');
+    expect(projMap['plan_end_date']).toBe('');
+    expect(projMap['scd_end_date']).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(projMap['last_schedule_date']).toBe(projMap['last_recalc_date']);
+    expect(projMap['guid']).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(projMap['proj_short_name']).toBe(bundle.project.code);
     expect(projMap['clndr_id']).toMatch(/^\d+$/);
     expect(projMap['plan_start_date']).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
@@ -51,8 +59,8 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     expect(projMap['export_flag']).toBe('Y');
     expect(projMap['def_rate_type']).toBe('COST_PER_QTY');
 
-    // Confirm strict P6 table order including OBS before CALENDAR/PROJECT
-    const order = ['CURRTYPE', 'OBS', 'CALENDAR', 'PROJECT', 'PROJWBS', 'RSRC', 'ACTVTYPE', 'TASK', 'TASKPROC', 'TASKPRED', 'TASKRSRC', 'TASKACTV']
+    // Confirm exact 1-for-1 P6 table order
+    const order = ['CURRTYPE', 'FINTMPL', 'OBS', 'PROJECT', 'CALENDAR', 'SCHEDOPTIONS', 'PROJWBS', 'RSRC', 'RSRCRATE', 'ACTVTYPE', 'ACTVCODE', 'TASK', 'TASKPROC', 'TASKPRED', 'TASKRSRC', 'TASKACTV']
       .map((t) => lines.indexOf(`%T\t${t}`))
       .filter((idx) => idx >= 0);
     for (let i = 1; i < order.length; i++) {
@@ -159,6 +167,8 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     const flagIdx = wbsFields.indexOf('proj_node_flag');
     const statusIdx = wbsFields.indexOf('status_code');
     const obsIdx = wbsFields.indexOf('obs_id');
+    const estWtIdx = wbsFields.indexOf('est_wt');
+    const guidIdx = wbsFields.indexOf('guid');
     const exportedRows: string[][] = [];
     for (let i = wbsIdx + 2; i < lines.length && lines[i]!.startsWith('%R\t'); i++) {
       exportedRows.push(lines[i]!.slice(3).split('\t'));
@@ -167,13 +177,19 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     expect(exportedRows[0]![flagIdx]).toBe('Y');
     expect(exportedRows[0]![statusIdx]).toBe('WS_Open');
     expect(exportedRows[0]![obsIdx]).toBe('1');
+    expect(exportedRows[0]![estWtIdx]).toBe('1');
+    expect(exportedRows[0]![guidIdx]).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(exportedRows.map((r) => r[shortIdx])).toEqual([bundle.project.code, 'L2', 'L3', 'L4']);
 
-    // Validator must catch inverted WBS order, PROJECT.curr_id, and missing OBS
+    // Validator must catch inverted WBS order, PROJECT.curr_id, missing OBS, FINTMPL, SCHEDOPTIONS
     const badCurr = xer.replace('\tproj_short_name\t', '\tcurr_id\tproj_short_name\t');
     expect(validateXerForP6Import(badCurr).errors.some((e) => e.includes('curr_id'))).toBe(true);
-    const noObs = xer.replace('%T\tOBS\r\n%F\tobs_id\tparent_obs_id\tseq_num\tobs_name\r\n%R\t1\t\t1\tEnterprise\r\n', '');
+    const noObs = xer.replace(/%T\tOBS\r\n%F\t[^\r\n]+\r\n%R\t[^\r\n]+\r\n/, '');
     expect(validateXerForP6Import(noObs).errors.some((e) => e.includes('OBS'))).toBe(true);
+    const noFin = xer.replace(/%T\tFINTMPL\r\n%F\t[^\r\n]+\r\n%R\t[^\r\n]+\r\n/, '');
+    expect(validateXerForP6Import(noFin).errors.some((e) => e.includes('FINTMPL'))).toBe(true);
+    const noSched = xer.replace(/%T\tSCHEDOPTIONS\r\n%F\t[^\r\n]+\r\n%R\t[^\r\n]+\r\n/, '');
+    expect(validateXerForP6Import(noSched).errors.some((e) => e.includes('SCHEDOPTIONS'))).toBe(true);
     const badOrder = xer.replace(
       lines[wbsIdx + 2]! + '\r\n' + lines[wbsIdx + 3]!,
       lines[wbsIdx + 3]! + '\r\n' + lines[wbsIdx + 2]!,
