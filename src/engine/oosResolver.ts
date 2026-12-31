@@ -86,6 +86,20 @@ function safeNonNegLag(val: number): number {
   return Math.max(0, Math.round(val));
 }
 
+function isNoOpLinkChange(dep: Dependency, opt: OOSResolutionOption): boolean {
+  if (opt.kind === 'remove_link') return false;
+  const nextPred = opt.kind === 'reverse_link' ? dep.successorId : dep.predecessorId;
+  const nextSucc = opt.kind === 'reverse_link' ? dep.predecessorId : dep.successorId;
+  const nextType: DependencyType = opt.type ?? dep.type;
+  const nextLag = safeNonNegLag(opt.lagDays ?? 0);
+  return (
+    nextPred === dep.predecessorId &&
+    nextSucc === dep.successorId &&
+    nextType === dep.type &&
+    nextLag === Math.round(dep.lagDays)
+  );
+}
+
 function safeParseISODate(iso: string | undefined): number | null {
   if (!iso) return null;
   try {
@@ -361,18 +375,36 @@ export function buildOOSResolutionPlans(
         options.push(makeRemoveOption(false));
       }
     } else if (dep.type === 'SS') {
-      if (hasBothAS && succAS !== null && predAS !== null && succAS < predAS) {
+      const targetLag = actualStartLag ?? 0;
+      const isSameLink = targetLag === Math.round(dep.lagDays);
+      if (
+        (hasBothAS && succAS !== null && predAS !== null && succAS < predAS) ||
+        isSameLink
+      ) {
         options.push(
           makeReverseOption(
             'SS',
             reverseCheck.safe,
-            `Successor started (${succ.actualStart}) before Predecessor (${pred.actualStart}); reverse to SS +0d (no negative lag).`,
-            `بدأ اللاحق (${succ.actualStart}) قبل السابق (${pred.actualStart})؛ اعكس إلى SS +0ي دون تأخير سالب.`,
+            hasBothAS && succAS !== null && predAS !== null && succAS < predAS
+              ? `Successor started (${succ.actualStart}) before Predecessor (${pred.actualStart}); reverse to SS +0d (no negative lag).`
+              : `Link is already ${fmtLink(dep.type, dep.lagDays)}; reverse to SS +0d to match actual sequence (no negative lag).`,
+            hasBothAS && succAS !== null && predAS !== null && succAS < predAS
+              ? `بدأ اللاحق (${succ.actualStart}) قبل السابق (${pred.actualStart})؛ اعكس إلى SS +0ي دون تأخير سالب.`
+              : `العلاقة مضبوطة بالفعل على ${fmtLink(dep.type, dep.lagDays)}؛ اعكس الاتجاه إلى SS +0ي لمطابقة التسلسل الفعلي.`,
           ),
         );
-        options.push(makeRemoveOption(!reverseCheck.safe));
+        options.push(
+          makeRemoveOption(
+            !reverseCheck.safe,
+            !reverseCheck.safe
+              ? `Link is already ${fmtLink(dep.type, dep.lagDays)} and reversal is unsafe; remove link${openEndIfRemoved ? ' (creates DCMA #1 open end).' : '.'}`
+              : undefined,
+            !reverseCheck.safe
+              ? `العلاقة مضبوطة بالفعل على ${fmtLink(dep.type, dep.lagDays)} والعكس غير آمن؛ احذف العلاقة${openEndIfRemoved ? ' (تُنشئ نهاية مفتوحة DCMA #1).' : '.'}`
+              : undefined,
+          ),
+        );
       } else {
-        const targetLag = actualStartLag ?? 0;
         options.push({
           id: `${dep.id}:adjust:SS:${targetLag}`,
           kind: 'adjust_lag',
@@ -390,7 +422,11 @@ export function buildOOSResolutionPlans(
         options.push(makeRemoveOption(false));
       }
     } else if (dep.type === 'FF') {
-      if (hasBothAF && actualFinishLag !== null) {
+      if (
+        hasBothAF &&
+        actualFinishLag !== null &&
+        actualFinishLag !== Math.round(dep.lagDays)
+      ) {
         options.push({
           id: `${dep.id}:adjust:FF:${actualFinishLag}`,
           kind: 'adjust_lag',
@@ -419,8 +455,19 @@ export function buildOOSResolutionPlans(
           labelAr: `تحويل إلى SS +${actualStartLag}ي`,
           reasonEn: 'Replaces violated FF link with observed concurrent SS offset (≥ 0).',
           reasonAr: 'يستبدل علاقة FF المتعارضة بعلاقة SS متزامنة فعلية (≥ 0).',
-          recommended: !hasBothAF || actualFinishLag === null,
+          recommended: options.length === 0,
         });
+      }
+      const hasEffectiveChange = options.some((o) => !isNoOpLinkChange(dep, o) && !o.disabled);
+      if (!hasEffectiveChange) {
+        options.push(
+          makeReverseOption(
+            'SS',
+            reverseCheck.safe,
+            `Link is already ${fmtLink(dep.type, dep.lagDays)} with no valid non-negative lag change; reverse to SS +0d.`,
+            `العلاقة مضبوطة بالفعل على ${fmtLink(dep.type, dep.lagDays)} ولا يوجد تعديل تأخير غير سالب فعّال؛ اعكس إلى SS +0ي.`,
+          ),
+        );
       }
       const anyRec = options.some((o) => o.recommended && !o.disabled);
       options.push(makeRemoveOption(!anyRec));
@@ -443,20 +490,36 @@ export function buildOOSResolutionPlans(
         });
         options.push(makeRemoveOption(false));
       } else {
-        options.push(makeRemoveOption(true));
+        options.push(
+          makeReverseOption(
+            'SS',
+            reverseCheck.safe,
+            `Link is already ${fmtLink(dep.type, dep.lagDays)}; reverse to SS +0d to match field sequence.`,
+            `العلاقة مضبوطة بالفعل على ${fmtLink(dep.type, dep.lagDays)}؛ اعكس إلى SS +0ي لمطابقة الواقع.`,
+          ),
+        );
+        options.push(makeRemoveOption(!reverseCheck.safe));
       }
     }
 
+    // Never emit any no-op option where type, direction, and lag remain identical
+    const effectiveOptions = options.filter((o) => !isNoOpLinkChange(dep, o));
+    if (effectiveOptions.length === 0) {
+      effectiveOptions.push(makeRemoveOption(true));
+    }
+
     // Guarantee exactly one enabled recommended option when possible
-    let rec = options.find((o) => o.recommended && !o.disabled);
+    let rec = effectiveOptions.find((o) => o.recommended && !o.disabled);
     if (!rec) {
-      rec = options.find((o) => !o.disabled) ?? options[0]!;
-      for (const o of options) o.recommended = o.id === rec.id;
+      rec = effectiveOptions.find((o) => !o.disabled) ?? effectiveOptions[0]!;
+      for (const o of effectiveOptions) o.recommended = o.id === rec.id;
+    } else {
+      for (const o of effectiveOptions) o.recommended = o.id === rec.id;
     }
 
     plans.push({
       item,
-      options,
+      options: effectiveOptions,
       recommendedOptionId: rec.id,
     });
   }
@@ -548,7 +611,11 @@ export function applyOOSResolutions(
       continue;
     }
 
-    // convert_link or adjust_lag
+    // convert_link or adjust_lag — strictly skip no-ops (no fake Change Log entries!)
+    if (isNoOpLinkChange(dep, opt)) {
+      updatedDependencies.push(dep);
+      continue;
+    }
     const nextDep: Dependency = {
       ...dep,
       type: nextType,

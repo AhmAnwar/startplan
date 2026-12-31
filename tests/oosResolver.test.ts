@@ -202,4 +202,98 @@ describe('Out-of-Sequence (OOS) Resolution Engine (v3.5)', () => {
     expect(rows[1]?.[0]).toBe('A');
     expect(rows[1]?.[3]).toBe('SS +3d');
   });
+
+  it('v5.0.1 regression: never emits no-op Adjust Lag → SS +0d on an existing SS +0d OOS link', () => {
+    // Reproduces Screenshot 2026-12-31 084938.jpg: SS +0d where pred has NOT started or succ started before pred
+    const acts1 = [
+      makeAct('pred_ns', { physicalPercentComplete: 0 }), // not started
+      makeAct('succ_ip', { actualStart: '2026-01-04', physicalPercentComplete: 30, remainingDurationDays: 5 }),
+      makeAct('pred_late', { actualStart: '2026-03-04', physicalPercentComplete: 20, remainingDurationDays: 5 }),
+      makeAct('succ_early', { actualStart: '2026-01-04', physicalPercentComplete: 50, remainingDurationDays: 3 }),
+    ];
+    const deps1: Dependency[] = [
+      // Case 1: SS +0d, pred not started, succ started -> Reverse safe
+      { id: 'd-ss-ns', projectId: 'p1', predecessorId: 'pred_ns', successorId: 'succ_ip', type: 'SS', lagDays: 0 },
+      // Case 2: SS +0d, succ started ~41 working days before pred -> Reverse safe
+      { id: 'd-ss-early', projectId: 'p1', predecessorId: 'pred_late', successorId: 'succ_early', type: 'SS', lagDays: 0 },
+    ];
+
+    const oos1 = detectOutOfSequence(acts1, deps1, CAL_ENG, '2026-03-10');
+    expect(oos1.length).toBe(2);
+
+    const plans1 = buildOOSResolutionPlans(oos1, acts1, deps1, [CAL]);
+
+    // Neither SS +0d plan may emit a no-op adjust_lag SS +0d option
+    for (const plan of plans1) {
+      expect(plan.options.some((o) => o.kind === 'adjust_lag' && o.type === 'SS' && o.lagDays === 0)).toBe(false);
+      const rec = plan.options.find((o) => o.id === plan.recommendedOptionId)!;
+      expect(rec.kind).toBe('reverse_link');
+    }
+
+    // Applying recommended fixes drives OOS count to 0 with ONLY real changes logged
+    const applied = applyOOSResolutions(
+      acts1,
+      deps1,
+      plans1.map((p) => ({
+        dependencyId: p.item.dependencyId,
+        option: p.options.find((o) => o.id === p.recommendedOptionId)!,
+      })),
+      '2026-12-31T08:50:00.000Z',
+    );
+    expect(applied.logEntries.length).toBe(2);
+    for (const entry of applied.logEntries) {
+      expect(entry.after).not.toBe(entry.before);
+    }
+    expect(detectOutOfSequence(acts1, applied.updatedDependencies, CAL_ENG, '2026-03-10').length).toBe(0);
+
+    // Case 3: Cycle guard blocks reverse_link -> MUST recommend remove_link (never SS +0d no-op!)
+    const actsCyc = [
+      makeAct('pred_late', { actualStart: '2026-03-04', physicalPercentComplete: 20, remainingDurationDays: 5 }),
+      makeAct('succ_early', { actualStart: '2026-01-04', physicalPercentComplete: 50, remainingDurationDays: 3 }),
+      makeAct('c_mid'),
+    ];
+    const depsCyc: Dependency[] = [
+      { id: 'd-ss-early', projectId: 'p1', predecessorId: 'pred_late', successorId: 'succ_early', type: 'SS', lagDays: 0 },
+      { id: 'd-cyc1', projectId: 'p1', predecessorId: 'pred_late', successorId: 'c_mid', type: 'FS', lagDays: 0 },
+      { id: 'd-cyc2', projectId: 'p1', predecessorId: 'c_mid', successorId: 'succ_early', type: 'FS', lagDays: 0 },
+    ];
+    const oosCyc = detectOutOfSequence(actsCyc, depsCyc, CAL_ENG, '2026-03-10');
+    const plansCyc = buildOOSResolutionPlans(oosCyc, actsCyc, depsCyc, [CAL]);
+    const pCyc = plansCyc.find((p) => p.item.dependencyId === 'd-ss-early')!;
+    expect(pCyc.options.some((o) => o.kind === 'adjust_lag' && o.type === 'SS' && o.lagDays === 0)).toBe(false);
+    const pCycRec = pCyc.options.find((o) => o.id === pCyc.recommendedOptionId)!;
+    expect(pCycRec.kind).toBe('remove_link');
+  });
+
+  it('v5.0.1 regression: applyOOSResolutions ignores forced no-op selections (0 log entries, 0 modified deps)', () => {
+    const acts = [
+      makeAct('a', { actualStart: '2026-01-04', physicalPercentComplete: 20 }),
+      makeAct('b', { actualStart: '2026-01-04', physicalPercentComplete: 40 }),
+    ];
+    const deps: Dependency[] = [
+      { id: 'd1', projectId: 'p1', predecessorId: 'a', successorId: 'b', type: 'SS', lagDays: 0 },
+    ];
+    const forcedNoOp = applyOOSResolutions(acts, deps, [
+      {
+        dependencyId: 'd1',
+        option: {
+          id: 'd1:adjust:SS:0',
+          kind: 'adjust_lag',
+          dependencyId: 'd1',
+          predecessorId: 'a',
+          successorId: 'b',
+          type: 'SS',
+          lagDays: 0,
+          labelEn: 'Adjust Lag → SS +0d',
+          labelAr: 'تعديل التأخير إلى SS +0ي',
+          reasonEn: 'no-op',
+          reasonAr: 'no-op',
+          recommended: true,
+        },
+      },
+    ]);
+    expect(forcedNoOp.logEntries.length).toBe(0);
+    expect(forcedNoOp.modifiedDeps.length).toBe(0);
+    expect(forcedNoOp.removedIds.length).toBe(0);
+  });
 });

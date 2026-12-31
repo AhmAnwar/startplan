@@ -108,6 +108,13 @@ export function OutOfSequenceTab() {
             : `Resolved ${res.appliedCount} OOS link(s) — Undo (Ctrl+Z) available`,
           'success',
         );
+      } else {
+        showToast(
+          isAr
+            ? 'لا يوجد تغيير فعلي — العلاقة بالفعل مطابقة (مثل SS +0ي)؛ اختر العكس أو الحذف.'
+            : 'No effective change — link is already at the target setting; choose Reverse or Remove.',
+          'info',
+        );
       }
     } finally {
       setResolving(false);
