@@ -10,7 +10,7 @@ import {
   GitBranch,
   Wand2,
 } from 'lucide-react';
-import { compareScheduleLogicModes } from '@/engine/outOfSequence';
+import { compareScheduleLogicModes, summarizeOosCounts } from '@/engine/outOfSequence';
 import {
   buildOOSResolutionPlans,
   exportOOSResolutionLog,
@@ -42,6 +42,7 @@ export function OutOfSequenceTab() {
 
   const [exportingPdf, setExportingPdf] = useState(false);
   const [fsStrategy, setFsStrategy] = useState<OOSFsStrategy>('ss_actual_lag');
+  const [oosScope, setOosScope] = useState<'active' | 'all'>('all');
   const [chosenOptionIds, setChosenOptionIds] = useState<Record<string, string>>({});
   const [selectedDepIds, setSelectedDepIds] = useState<Set<string>>(new Set());
   const [resolving, setResolving] = useState(false);
@@ -53,13 +54,22 @@ export function OutOfSequenceTab() {
     return compareScheduleLogicModes(bundle);
   }, [project, schedule, activities, dependencies, calendars, getProjectBundle]);
 
+  const oosCounts = useMemo(
+    () => (report ? summarizeOosCounts(report.oosItems) : null),
+    [report],
+  );
+
   const plans = useMemo(() => {
     if (!report || !project) return [];
-    return buildOOSResolutionPlans(report.oosItems, activities, dependencies, calendars, {
+    const filtered =
+      oosScope === 'active'
+        ? report.oosItems.filter((item) => !item.isHistorical)
+        : report.oosItems;
+    return buildOOSResolutionPlans(filtered, activities, dependencies, calendars, {
       defaultFsStrategy: fsStrategy,
       defaultCalendarId: project.defaultCalendarId,
     });
-  }, [report, project, activities, dependencies, calendars, fsStrategy]);
+  }, [report, project, activities, dependencies, calendars, fsStrategy, oosScope]);
 
   if (!project || !report) return null;
 
@@ -72,14 +82,15 @@ export function OutOfSequenceTab() {
     );
   };
 
-  const validSelectedDepIds = plans
+  const actionablePlans = plans.filter((p) => !p.item.isHistorical);
+  const validSelectedDepIds = actionablePlans
     .map((p) => p.item.dependencyId)
     .filter((id) => selectedDepIds.has(id));
-  const allSelected = plans.length > 0 && validSelectedDepIds.length === plans.length;
+  const allSelected = actionablePlans.length > 0 && validSelectedDepIds.length === actionablePlans.length;
 
   const handleToggleSelectAll = () => {
     if (allSelected) setSelectedDepIds(new Set());
-    else setSelectedDepIds(new Set(plans.map((p) => p.item.dependencyId)));
+    else setSelectedDepIds(new Set(actionablePlans.map((p) => p.item.dependencyId)));
   };
 
   const handleToggleRow = (depId: string) => {
@@ -318,16 +329,53 @@ export function OutOfSequenceTab() {
       {/* Out-of-Sequence Violations & Interactive Resolver */}
       <div className="rounded-xl border border-app-border bg-app-surface overflow-hidden">
         <div className="px-4 py-2.5 border-b border-app-border bg-app-surface-alt flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
-            <span>
-              {isAr
-                ? `تعارضات التسلسل المنطقي (OOS — ${report.oosItems.length})`
-                : `Out-of-Sequence (OOS) Resolver (${report.oosItems.length})`}
-            </span>
-          </h3>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
+              <span>
+                {isAr
+                  ? `تعارضات التسلسل (OOS — ${oosCounts?.totalActivities ?? 0} نشاط / ${oosCounts?.totalLinks ?? 0} علاقة)`
+                  : `Out-of-Sequence (${oosCounts?.totalActivities ?? 0} acts / ${oosCounts?.totalLinks ?? 0} links)`}
+              </span>
+            </h3>
+            {oosCounts && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
+                  {isAr ? `نشط: ${oosCounts.activeActivities}` : `Active: ${oosCounts.activeActivities}`}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-app-surface border border-app-border text-text-muted font-semibold">
+                  {isAr ? `تاريخي: ${oosCounts.historicalActivities}` : `Historical: ${oosCounts.historicalActivities}`}
+                </span>
+              </div>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <SegmentedTabs
+              value={oosScope}
+              onChange={(next) => {
+                setOosScope(next);
+                setSelectedDepIds(new Set());
+              }}
+              size="sm"
+              ariaLabel={isAr ? 'نطاق عرض OOS' : 'OOS display scope'}
+              items={[
+                {
+                  id: 'active',
+                  label: isAr
+                    ? `نشط فقط (${oosCounts?.activeLinks ?? 0})`
+                    : `Active Only (${oosCounts?.activeLinks ?? 0})`,
+                  testId: 'oos-scope-active',
+                },
+                {
+                  id: 'all',
+                  label: isAr
+                    ? `الكل — P6 F9 (${oosCounts?.totalLinks ?? 0})`
+                    : `All — P6 F9 (${oosCounts?.totalLinks ?? 0})`,
+                  testId: 'oos-scope-all',
+                },
+              ]}
+            />
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] text-text-muted hidden sm:inline">
                 {isAr ? 'خيار FS الافتراضي:' : 'Default FS Fix:'}
@@ -447,9 +495,17 @@ export function OutOfSequenceTab() {
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={item.isHistorical}
                           onChange={() => handleToggleRow(item.dependencyId)}
                           aria-label={`${item.predecessorCode} -> ${item.successorCode}`}
-                          className="h-3.5 w-3.5 accent-blue-600 cursor-pointer"
+                          title={
+                            item.isHistorical
+                              ? isAr
+                                ? 'تاريخي (مكتمل) — للقراءة فقط'
+                                : 'Historical (completed) — read-only'
+                              : undefined
+                          }
+                          className="h-3.5 w-3.5 accent-blue-600 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                         />
                       </td>
                       <td className="py-2 px-2.5">
@@ -549,28 +605,45 @@ export function OutOfSequenceTab() {
                         </div>
                       </td>
                       <td className="py-2 px-2 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            item.severity === 'high'
-                              ? 'bg-red-500/15 text-red-700 dark:text-red-400'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                          }`}
-                        >
-                          {item.severity}
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              item.severity === 'high'
+                                ? 'bg-red-500/15 text-red-700 dark:text-red-400'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {item.severity}
+                          </span>
+                          {item.isHistorical && (
+                            <span
+                              data-testid={`oos-historical-${item.predecessorCode}-${item.successorCode}`}
+                              className="px-1.5 py-0.5 rounded bg-app-surface-alt border border-app-border text-[9.5px] font-semibold text-text-muted whitespace-nowrap"
+                            >
+                              {isAr ? 'تاريخي (مكتمل)' : 'Historical'}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2 px-2 text-center whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             data-testid={`oos-apply-row-${item.predecessorCode}-${item.successorCode}`}
-                            disabled={resolving || chosen.disabled}
+                            disabled={resolving || chosen.disabled || item.isHistorical}
+                            title={
+                              item.isHistorical
+                                ? isAr
+                                  ? 'تاريخي (كلا النشاطين مكتملان) — للقراءة فقط'
+                                  : 'Historical (both completed) — read-only'
+                                : undefined
+                            }
                             onClick={() =>
                               void handleApplySelections([
                                 { dependencyId: item.dependencyId, option: chosen },
                               ])
                             }
-                            className="h-6 px-2 rounded bg-brand hover:bg-brand-hover disabled:opacity-40 text-white text-[10.5px] font-semibold cursor-pointer"
+                            className="h-6 px-2 rounded bg-brand hover:bg-brand-hover disabled:opacity-40 text-white text-[10.5px] font-semibold cursor-pointer disabled:cursor-not-allowed"
                           >
                             {isAr ? 'تطبيق' : 'Apply'}
                           </button>

@@ -346,7 +346,7 @@ interface UIState {
   autoSchedule: boolean;
   scheduleDirty: boolean;
   activeLayoutId: string | null;
-  dcmaTab: 'dcma' | 'oos';
+  dcmaTab: 'dcma' | 'oos' | 'f9log';
   tcpiBasis: TcpiBasis;
   floatPathsMode: 'off' | 'all' | number;
   floatPathBasis: FloatPathBasis;
@@ -425,7 +425,7 @@ interface UIState {
   setScheduleDirty: (dirty: boolean) => void;
   applyScheduleLayout: (layout: ScheduleLayout) => void;
   resetLayoutState: () => void;
-  setDcmaTab: (tab: 'dcma' | 'oos') => void;
+  setDcmaTab: (tab: 'dcma' | 'oos' | 'f9log') => void;
   setTcpiBasis: (basis: TcpiBasis) => void;
   setFloatPathsMode: (mode: 'off' | 'all' | number) => void;
   setFloatPathBasis: (basis: FloatPathBasis) => void;

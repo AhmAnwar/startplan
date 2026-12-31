@@ -17,6 +17,8 @@ import { SegmentedTabs } from '@/components/common/SegmentedTabs';
 import { CalendarEngine } from '@/engine/calendar';
 import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { OutOfSequenceTab } from './OutOfSequenceTab';
+import { P6ScheduleLogTab } from './P6ScheduleLogTab';
+import { buildP6ScheduleLog } from '@/engine/p6ScheduleLog';
 import {
   DEFAULT_DCMA_THRESHOLDS,
   normalizeDcmaThresholds,
@@ -120,6 +122,13 @@ export function DcmaAuditView() {
       new Set(schedule.criticalActivityIds),
     ).length;
   }, [project, calendars, activities, dependencies, schedule]);
+
+  const f9LogSummary = useMemo(() => {
+    if (!project || !schedule?.ok) return null;
+    const bundle = getProjectBundle();
+    if (!bundle) return null;
+    return buildP6ScheduleLog(bundle, schedule);
+  }, [project, activities, dependencies, schedule, getProjectBundle]);
 
   if (!project || !schedule?.ok || !report) return null;
 
@@ -295,12 +304,25 @@ export function DcmaAuditView() {
               badgeTone: 'amber',
               testId: 'dcma-subtab-oos',
             },
+            {
+              id: 'f9log',
+              label: isAr ? 'سجل جدولة P6 (F9 Log)' : 'P6 Log (F9)',
+              icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+              badge: f9LogSummary ? f9LogSummary.outOfSequence.totalActivities : undefined,
+              badgeTone:
+                f9LogSummary && f9LogSummary.outOfSequence.totalActivities > 0
+                  ? 'amber'
+                  : 'positive',
+              testId: 'dcma-subtab-f9log',
+            },
           ]}
         />
       </div>
 
       {dcmaTab === 'oos' ? (
         <OutOfSequenceTab />
+      ) : dcmaTab === 'f9log' ? (
+        <P6ScheduleLogTab />
       ) : (
         <>
       {/* Summary KPI Strip */}

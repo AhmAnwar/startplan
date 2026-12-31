@@ -797,6 +797,7 @@ describe('StartPlan v3.6 — Adversarial Chaos, Corrupt-Input & Mega-Scale Stres
         violationReasonAr: 'test',
         overlapDays: 1,
         severity: 'high' as const,
+        isHistorical: false,
       };
       const plans = buildOOSResolutionPlans([fakeOosItem], [p, s], [dep], calendars, { defaultCalendarId: 'cal-6d' });
       expect(plans.length).toBe(1);

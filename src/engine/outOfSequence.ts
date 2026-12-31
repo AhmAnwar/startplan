@@ -41,6 +41,51 @@ export interface OutOfSequenceItem {
   violationReasonAr: string;
   overlapDays: number;
   severity: 'high' | 'warning';
+  /** True when both predecessor and successor are already completed (historical/read-only in OOS Resolver). */
+  isHistorical: boolean;
+}
+
+export interface OosActivitySummary {
+  totalActivities: number;
+  activeActivities: number;
+  historicalActivities: number;
+  totalLinks: number;
+  activeLinks: number;
+  historicalLinks: number;
+}
+
+/**
+ * Counts unique Out-of-Sequence successor activities (matching Primavera P6 F9 Log)
+ * alongside relationship link counts, separating Active vs Historical (completed-only).
+ */
+export function summarizeOosCounts(items: OutOfSequenceItem[]): OosActivitySummary {
+  const totalActs = new Set<string>();
+  const activeActs = new Set<string>();
+  const histActs = new Set<string>();
+  let activeLinks = 0;
+  let historicalLinks = 0;
+
+  for (const item of items) {
+    totalActs.add(item.successorId);
+    if (item.isHistorical) {
+      histActs.add(item.successorId);
+      historicalLinks++;
+    } else {
+      activeActs.add(item.successorId);
+      activeLinks++;
+    }
+  }
+  // If an activity has BOTH an active and a historical OOS link, count it under active only in breakdown
+  for (const id of activeActs) histActs.delete(id);
+
+  return {
+    totalActivities: totalActs.size,
+    activeActivities: activeActs.size,
+    historicalActivities: histActs.size,
+    totalLinks: items.length,
+    activeLinks,
+    historicalLinks,
+  };
 }
 
 export interface LogicModeSummary {
@@ -148,21 +193,21 @@ export function detectOutOfSequence(
         const pFin = parseISODate(pActualFinish);
         const sStart = parseISODate(sActualStart);
         // Zero-duration milestones occupy no working day (CPM pins EF = snapForward(AF)),
-        // so an FS successor starting on the same date as a milestone AF is NOT out-of-sequence.
+        // so an FS+0d successor starting on the same date as a milestone AF is NOT out-of-sequence.
         const isMilestonePred = isMilestoneType(getActivityP6Type(pred)) || pred.durationDays === 0;
-        const isFsOverlap = isMilestonePred ? sStart < pFin : sStart <= pFin;
+        const baseStart = isMilestonePred ? pFin : pFin + 1;
+        const reqStart = lag !== 0 ? calendarEngine.addWorkingDays(baseStart, lag) : baseStart;
+        const isFsOverlap = sStart < reqStart;
         if (isFsOverlap) {
           violated = true;
-          overlapDays = Math.max(
-            1,
-            calendarEngine.workingDaysDelta(sStart, isMilestonePred ? pFin : pFin + 1),
-          );
+          overlapDays = Math.max(1, calendarEngine.workingDaysDelta(sStart, reqStart));
+          const lagSuffix = lag !== 0 ? ` + ${lag}d` : '';
           reasonEn = isMilestonePred
-            ? `FS overlap: Successor started ${sActualStart} before Milestone ${pActualFinish}`
-            : `FS overlap: Successor started ${sActualStart} on/before Predecessor finish ${pActualFinish}`;
+            ? `FS overlap: Successor started ${sActualStart} before Milestone ${pActualFinish}${lagSuffix}`
+            : `FS overlap: Successor started ${sActualStart} before Predecessor finish ${pActualFinish}${lagSuffix}`;
           reasonAr = isMilestonePred
-            ? `تداخل FS: بدأ اللاحق ${sActualStart} قبل تاريخ المعلم ${pActualFinish}`
-            : `تداخل FS: بدأ اللاحق ${sActualStart} قبل/مع نهاية السابق ${pActualFinish}`;
+            ? `تداخل FS: بدأ اللاحق ${sActualStart} قبل تاريخ المعلم ${pActualFinish}${lag !== 0 ? ` + ${lag}ي` : ''}`
+            : `تداخل FS: بدأ اللاحق ${sActualStart} قبل نهاية السابق ${pActualFinish}${lag !== 0 ? ` + ${lag}ي` : ''}`;
         }
       }
     } else if (dep.type === 'SS') {
@@ -200,7 +245,7 @@ export function detectOutOfSequence(
         }
       }
     } else if (dep.type === 'SF') {
-      if (sStatus === 'completed' && pStatus === 'not_started') {
+      if ((sStatus === 'completed' || Boolean(sActualFinish)) && pStatus === 'not_started') {
         violated = true;
         const sFin = sActualFinish ? parseISODate(sActualFinish) : ddEpoch;
         overlapDays = Math.max(0, calendarEngine.workingDaysDelta(sFin, ddEpoch));
@@ -240,6 +285,7 @@ export function detectOutOfSequence(
         violationReasonAr: reasonAr,
         overlapDays,
         severity: isCrit || sStatus === 'completed' ? 'high' : 'warning',
+        isHistorical: sStatus === 'completed' && pStatus === 'completed',
       });
     }
   }

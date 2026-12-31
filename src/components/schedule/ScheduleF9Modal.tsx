@@ -13,7 +13,8 @@ import { DateTimeInput } from '@/components/common/DateTimeInput';
 import { CalendarEngine } from '@/engine/calendar';
 import { combineDateTime, parseISODate, formatISODate, splitDateTime } from '@/engine/dateUtils';
 import { DEFAULT_DCMA_THRESHOLDS, runDcmaAudit } from '@/engine/dcmaAudit';
-import { detectOutOfSequence } from '@/engine/outOfSequence';
+import { detectOutOfSequence, summarizeOosCounts } from '@/engine/outOfSequence';
+import { buildP6ScheduleLog } from '@/engine/p6ScheduleLog';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import type { ScheduleLogicMode } from '@/types/domain';
@@ -26,6 +27,10 @@ interface ScheduleLogMetrics {
   criticalCount: number;
   negativeFloatCount: number;
   oosCount: number;
+  oosActiveActs: number;
+  oosTotalActs: number;
+  noPredAll: number;
+  noSuccAll: number;
   invalidDatesCount: number;
 }
 
@@ -117,6 +122,10 @@ export function ScheduleF9Modal() {
         criticalCount: 0,
         negativeFloatCount: 0,
         oosCount: 0,
+        oosActiveActs: 0,
+        oosTotalActs: 0,
+        noPredAll: 0,
+        noSuccAll: 0,
         invalidDatesCount: 0,
       };
     }
@@ -126,16 +135,20 @@ export function ScheduleF9Modal() {
     for (const act of Object.values(sched.activities)) {
       if (act.totalFloat < 0) negativeFloatCount += 1;
     }
-    const oosCount = detectOutOfSequence(
+    const oosItems = detectOutOfSequence(
       activities,
       dependencies,
       calEngine,
       dataDate,
       critSet,
-    ).length;
+    );
+    const oosSum = summarizeOosCounts(oosItems);
+    const oosCount = oosItems.length;
 
     const bundle = bundleOverride ?? getProjectBundle();
     let invalidDatesCount = 0;
+    let noPredAll = 0;
+    let noSuccAll = 0;
     if (bundle) {
       const dcma = runDcmaAudit({
         bundle,
@@ -144,6 +157,9 @@ export function ScheduleF9Modal() {
         baselines,
       });
       invalidDatesCount = dcma.checks.find((c) => c.id === 'invalid_dates')?.numerator ?? 0;
+      const f9 = buildP6ScheduleLog(bundle, sched);
+      noPredAll = f9.withoutPredecessors.all.length;
+      noSuccAll = f9.withoutSuccessors.all.length;
     }
 
     return {
@@ -153,6 +169,10 @@ export function ScheduleF9Modal() {
       criticalCount: sched.criticalActivityIds.length,
       negativeFloatCount,
       oosCount,
+      oosActiveActs: oosSum.activeActivities,
+      oosTotalActs: oosSum.totalActivities,
+      noPredAll,
+      noSuccAll,
       invalidDatesCount,
     };
   };
@@ -485,16 +505,16 @@ export function ScheduleF9Modal() {
                 <div className="px-3 py-2 flex items-center justify-between gap-2">
                   <span className="text-text-secondary font-medium inline-flex items-center gap-1.5">
                     <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                    <span>{isAr ? 'تعارضات التسلسل (OOS)' : 'Out-of-Sequence (OOS)'}</span>
+                    <span>{isAr ? 'تعارضات التسلسل (OOS — P6 F9)' : 'Out-of-Sequence (P6 F9)'}</span>
                   </span>
                   <div className="flex items-center gap-2">
                     <span
                       dir="ltr"
                       className={`font-mono font-bold ${
-                        log.after.oosCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-positive'
+                        log.after.oosTotalActs > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-positive'
                       }`}
                     >
-                      {log.after.oosCount}
+                      {log.after.oosTotalActs} {isAr ? 'نشاط' : 'acts'} ({log.after.oosActiveActs} {isAr ? 'نشط' : 'active'})
                     </span>
                     <button
                       type="button"
@@ -507,6 +527,31 @@ export function ScheduleF9Modal() {
                       className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline cursor-pointer"
                     >
                       <span>{isAr ? 'عرض' : 'Inspect'}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Open Ends (All P6 F9) */}
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-text-secondary font-medium">
+                    {isAr ? 'نهايات مفتوحة (P6 F9 — الكل)' : 'Open Ends (P6 F9 — All)'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span dir="ltr" className="font-mono text-[11px] font-semibold text-text-primary">
+                      {isAr ? 'بدون سابق:' : 'No Pred:'} {log.after.noPredAll} · {isAr ? 'بدون لاحق:' : 'No Succ:'} {log.after.noSuccAll}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="f9-jump-f9log"
+                      onClick={() => {
+                        setDcmaTab('f9log');
+                        setActiveView('dcma');
+                        setScheduleF9Open(false);
+                      }}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline cursor-pointer"
+                    >
+                      <span>{isAr ? 'سجل P6' : 'P6 Log'}</span>
                       <ExternalLink className="h-3 w-3" />
                     </button>
                   </div>
