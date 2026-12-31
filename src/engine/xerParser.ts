@@ -883,13 +883,30 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
 
   // CURRTYPE
   const currIds = new Set<string>();
-  const currRows = tables.get('CURRTYPE')?.rows ?? [];
+  const currTable = tables.get('CURRTYPE');
+  const currRows = currTable?.rows ?? [];
   if (currRows.length === 0) {
     errors.push('Missing CURRTYPE table rows.');
   } else {
+    const currFields = new Set(currTable?.fields ?? []);
+    for (const req of ['pos_curr_fmt_type', 'neg_curr_fmt_type', 'group_digit_cnt']) {
+      if (!currFields.has(req)) errors.push(`CURRTYPE is missing required column "${req}".`);
+    }
     for (const r of currRows) {
       if (!isInt(r['curr_id'])) errors.push(`Non-numeric CURRTYPE.curr_id "${r['curr_id']}".`);
       else currIds.add(r['curr_id']!);
+    }
+  }
+
+  // OBS
+  const obsIds = new Set<string>();
+  const obsRows = tables.get('OBS')?.rows ?? [];
+  if (obsRows.length === 0) {
+    errors.push('Missing OBS table rows.');
+  } else {
+    for (const o of obsRows) {
+      if (!isInt(o['obs_id'])) errors.push(`Non-numeric OBS.obs_id "${o['obs_id']}".`);
+      else obsIds.add(o['obs_id']!);
     }
   }
 
@@ -909,12 +926,16 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
   }
 
   // PROJECT
-  const projRows = tables.get('PROJECT')?.rows ?? [];
+  const projTable = tables.get('PROJECT');
+  const projRows = projTable?.rows ?? [];
   const projIds = new Set<string>();
   let flaggedProjects = 0;
   if (projRows.length === 0) {
     errors.push('Missing PROJECT table rows.');
   } else {
+    if ((projTable?.fields ?? []).includes('curr_id')) {
+      errors.push('PROJECT table must NOT contain invalid column "curr_id".');
+    }
     for (const p of projRows) {
       if (!isInt(p['proj_id'])) errors.push(`Non-numeric PROJECT.proj_id "${p['proj_id']}".`);
       else projIds.add(p['proj_id']!);
@@ -923,27 +944,45 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
       if (!p['proj_short_name']?.trim()) errors.push('PROJECT.proj_short_name is empty.');
       else if (p['proj_short_name'].length > 40) warnings.push('PROJECT.proj_short_name exceeds 40 chars.');
       if (!calIds.has(p['clndr_id'] ?? '')) errors.push(`PROJECT.clndr_id "${p['clndr_id']}" not found in CALENDAR.`);
-      if (!currIds.has(p['curr_id'] ?? '')) errors.push(`PROJECT.curr_id "${p['curr_id']}" not found in CURRTYPE.`);
       if (!isValidXerDate(p['plan_start_date'])) errors.push(`Invalid PROJECT.plan_start_date "${p['plan_start_date']}".`);
       if (!isValidXerDate(p['last_recalc_date'])) errors.push(`Invalid PROJECT.last_recalc_date "${p['last_recalc_date']}".`);
     }
   }
 
-  // PROJWBS
-  const wbsRows = tables.get('PROJWBS')?.rows ?? [];
+  // PROJWBS (strict root at index 0 + parent-before-child topological ordering!)
+  const wbsTable = tables.get('PROJWBS');
+  const wbsRows = wbsTable?.rows ?? [];
   const wbsIds = new Set<string>();
+  const seenWbsOrder = new Set<string>();
   let rootWbsCount = 0;
   if (wbsRows.length === 0) {
     errors.push('Missing PROJWBS table rows.');
   } else {
-    for (const w of wbsRows) {
-      if (!isInt(w['wbs_id'])) errors.push(`Non-numeric PROJWBS.wbs_id "${w['wbs_id']}".`);
-      else wbsIds.add(w['wbs_id']!);
+    const wbsFields = new Set(wbsTable?.fields ?? []);
+    if (!wbsFields.has('status_code')) errors.push('PROJWBS is missing required column "status_code".');
+    if (!wbsFields.has('obs_id')) errors.push('PROJWBS is missing required column "obs_id".');
+    if (wbsRows[0]?.['proj_node_flag'] !== 'Y') {
+      errors.push('Root PROJWBS row (proj_node_flag="Y") must be at index 0.');
+    }
+    for (let wi = 0; wi < wbsRows.length; wi++) {
+      const w = wbsRows[wi]!;
+      const wid = w['wbs_id'] ?? '';
+      if (!isInt(wid)) errors.push(`Non-numeric PROJWBS.wbs_id "${wid}".`);
+      else wbsIds.add(wid);
       if (!projIds.has(w['proj_id'] ?? '')) errors.push(`PROJWBS.proj_id "${w['proj_id']}" missing in PROJECT.`);
+      if (w['obs_id'] && !obsIds.has(w['obs_id'])) {
+        errors.push(`PROJWBS.obs_id "${w['obs_id']}" missing in OBS.`);
+      }
       if (w['proj_node_flag'] === 'Y') {
         rootWbsCount++;
         if (w['parent_wbs_id']) errors.push('Root PROJWBS row must have empty parent_wbs_id.');
+      } else {
+        const pid = w['parent_wbs_id'] ?? '';
+        if (!seenWbsOrder.has(pid)) {
+          errors.push(`PROJWBS child "${w['wbs_short_name']}" (row ${wi}) appears before its parent_wbs_id "${pid}".`);
+        }
       }
+      seenWbsOrder.add(wid);
     }
     if (rootWbsCount !== projRows.length) {
       errors.push(`Expected ${projRows.length} root PROJWBS row(s) with proj_node_flag='Y', got ${rootWbsCount}.`);
@@ -1042,12 +1081,12 @@ export function exportXer(
   const lastRecalcDT = safeRequiredXerDateTime(project.dataDate, '08:00', headerDate);
   const planEndDT = safeRequiredXerDateTime(schedule?.projectFinish ?? project.dataDate, '16:00', headerDate);
 
-  // Header — exact 9 tab-separated fields, zero BOM
+  // Header — universal ERMHDR 20.12 accepted by P6 20/21/22/23/24, exact 9 fields, zero BOM
   lines.push(
-    `ERMHDR\t23.12\t${headerDate}\tProject\tADMIN\tADMIN\tdbxDatabaseNoName\tProject Management\t${baseCurr}`,
+    `ERMHDR\t20.12\t${headerDate}\tProject\tADMIN\tADMIN\tdbxDatabaseNoName\tProject Management\t${baseCurr}`,
   );
 
-  // 1. CURRTYPE (guarantee base currency exists!)
+  // 1. CURRTYPE (full standard P6 columns, guarantee base currency exists!)
   const projNumId = '1';
   const currCodeToId = new Map<string, string>();
   const currRows: string[][] = [];
@@ -1056,7 +1095,7 @@ export function exportXer(
   if (!hasBaseInFx) {
     const id = String(nextCurrId++);
     currCodeToId.set(baseCurr, id);
-    currRows.push([id, '2', baseCurr, '.', ',', baseCurr, baseCurr, '1.000000']);
+    currRows.push([id, '2', baseCurr, '.', ',', '#1.1', '(#1.1)', baseCurr, baseCurr, '3', '1.000000']);
   }
   exchangeRates.forEach((fx) => {
     const code = cleanField(fx.currencyCode).toUpperCase();
@@ -1064,16 +1103,32 @@ export function exportXer(
     const id = String(nextCurrId++);
     currCodeToId.set(code, id);
     const p6Rate = code === baseCurr ? 1 : (fx.rateToBase > 0 ? 1 / fx.rateToBase : 1);
-    currRows.push([id, '2', code, '.', ',', code, code, p6Rate.toFixed(6)]);
+    currRows.push([id, '2', code, '.', ',', '#1.1', '(#1.1)', code, code, '3', p6Rate.toFixed(6)]);
   });
   const baseCurrId = currCodeToId.get(baseCurr) ?? '1';
   pushTable(
     'CURRTYPE',
-    ['curr_id', 'decimal_digit_cnt', 'curr_symbol', 'decimal_symbol', 'digit_group_symbol', 'curr_type', 'curr_short_name', 'base_exch_rate'],
+    [
+      'curr_id',
+      'decimal_digit_cnt',
+      'curr_symbol',
+      'decimal_symbol',
+      'digit_group_symbol',
+      'pos_curr_fmt_type',
+      'neg_curr_fmt_type',
+      'curr_type',
+      'curr_short_name',
+      'group_digit_cnt',
+      'base_exch_rate',
+    ],
     currRows,
   );
 
-  // 2. CALENDAR (guarantee at least 1 default calendar)
+  // 2. OBS (required root Enterprise node referenced by PROJWBS.obs_id)
+  const rootObsId = '1';
+  pushTable('OBS', ['obs_id', 'parent_obs_id', 'seq_num', 'obs_name'], [[rootObsId, '', '1', 'Enterprise']]);
+
+  // 3. CALENDAR (guarantee at least 1 default calendar)
   const effectiveCalendars: WorkCalendar[] =
     calendars.length > 0
       ? calendars
@@ -1120,7 +1175,7 @@ export function exportXer(
   const defCalNum = calIdToNum.get(project.defaultCalendarId) ?? String(100 + defaultCalIdx);
   const defHours = calHoursById.get(project.defaultCalendarId) ?? effectiveCalendars[defaultCalIdx]?.hoursPerDay ?? 8;
 
-  // 3. PROJECT (full P6 Professional 23 required flags — critically `project_flag = 'Y'`!)
+  // 4. PROJECT (strict valid P6 columns — NO `curr_id`, `project_flag = 'Y'`!)
   pushTable(
     'PROJECT',
     [
@@ -1138,7 +1193,6 @@ export function exportXer(
       'def_complete_pct_type',
       'proj_short_name',
       'clndr_id',
-      'curr_id',
       'sum_base_proj_id',
       'task_code_base',
       'task_code_step',
@@ -1179,7 +1233,6 @@ export function exportXer(
         project.evBasis === 'duration' ? 'CP_Drtn' : 'CP_Phys',
         safeProjShortName,
         defCalNum,
-        baseCurrId,
         '',
         '1000',
         '10',
@@ -1207,7 +1260,7 @@ export function exportXer(
     ],
   );
 
-  // 4. PROJWBS (strict single root row with proj_node_flag='Y', cycle/orphan-safe)
+  // 5. PROJWBS (strict topological BFS: root at index 0, EVERY parent before ALL children!)
   const wbsIdToNum = new Map<string, string>();
   const wbsById = new Map(wbsNodes.map((w) => [w.id, w]));
   let effectiveRootNode = wbsNodes.find((w) => w.parentId === null) ?? wbsNodes[0];
@@ -1226,39 +1279,113 @@ export function exportXer(
     wbsList = [effectiveRootNode];
   }
   const rootOrigId = effectiveRootNode.id;
-  wbsList.forEach((w, i) => wbsIdToNum.set(w.id, String(200 + i)));
+
+  // Normalize every non-root node's parentId to a valid acyclic ancestor (or rootOrigId)
+  const resolvedParentOrigId = new Map<string, string>();
+  for (const w of wbsList) {
+    if (w.id === rootOrigId) continue;
+    let candidate = w.parentId;
+    if (!candidate || !wbsById.has(candidate) || candidate === w.id) {
+      resolvedParentOrigId.set(w.id, rootOrigId);
+      continue;
+    }
+    const seen = new Set<string>([w.id]);
+    let cur: string | null = candidate;
+    let cyclic = false;
+    while (cur && cur !== rootOrigId) {
+      if (seen.has(cur)) {
+        cyclic = true;
+        break;
+      }
+      seen.add(cur);
+      const next: string | null = wbsById.get(cur)?.parentId ?? null;
+      cur = next && wbsById.has(next) ? next : null;
+    }
+    resolvedParentOrigId.set(w.id, cyclic ? rootOrigId : candidate);
+  }
+
+  // Group children by normalized parent and sort siblings by sortOrder
+  const childrenByParent = new Map<string, WBSNode[]>();
+  for (const w of wbsList) {
+    if (w.id === rootOrigId) continue;
+    const pid = resolvedParentOrigId.get(w.id) ?? rootOrigId;
+    const arr = childrenByParent.get(pid);
+    if (arr) arr.push(w);
+    else childrenByParent.set(pid, [w]);
+  }
+  for (const arr of childrenByParent.values()) {
+    arr.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  }
+
+  // BFS topological order starting strictly with root at index 0
+  const orderedWbs: WBSNode[] = [];
+  const emittedWbs = new Set<string>();
+  const queue: WBSNode[] = [effectiveRootNode];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (emittedWbs.has(cur.id)) continue;
+    emittedWbs.add(cur.id);
+    orderedWbs.push(cur);
+    for (const child of childrenByParent.get(cur.id) ?? []) {
+      if (!emittedWbs.has(child.id)) queue.push(child);
+    }
+  }
+  // Safety sweep for any disconnected remainder (reattached to root)
+  for (const w of wbsList) {
+    if (!emittedWbs.has(w.id)) {
+      resolvedParentOrigId.set(w.id, rootOrigId);
+      emittedWbs.add(w.id);
+      orderedWbs.push(w);
+    }
+  }
+
+  orderedWbs.forEach((w, i) => wbsIdToNum.set(w.id, String(200 + i)));
   const rootWbsNumId = wbsIdToNum.get(rootOrigId)!;
 
-  // Cycle guard helper so every non-root WBS reaches root cleanly
-  const safeParentNumId = (w: WBSNode): string => {
-    if (w.id === rootOrigId) return '';
-    if (!w.parentId || !wbsById.has(w.parentId)) return rootWbsNumId;
-    const seen = new Set<string>([w.id]);
-    let curId: string | null = w.parentId;
-    while (curId) {
-      if (curId === rootOrigId) break;
-      if (seen.has(curId)) return rootWbsNumId; // cycle broken to root
-      seen.add(curId);
-      curId = wbsById.get(curId)?.parentId ?? null;
-    }
-    return wbsIdToNum.get(w.parentId) ?? rootWbsNumId;
-  };
-
-  const wbsRows: string[][] = wbsList.map((w, i) => {
+  const wbsRows: string[][] = orderedWbs.map((w, i) => {
     const isRoot = w.id === rootOrigId;
+    const parentOrig = resolvedParentOrigId.get(w.id);
     return [
       wbsIdToNum.get(w.id)!,
       projNumId,
+      rootObsId,
       String(w.sortOrder || (i + 1) * 10),
       isRoot ? 'Y' : 'N',
+      'N',
+      'WS_Open',
       isRoot ? safeProjShortName : (cleanField(w.code) || `WBS-${i + 1}`),
       isRoot ? safeProjectName : (cleanField(w.name) || cleanField(w.code) || `WBS ${i + 1}`),
-      safeParentNumId(w),
+      isRoot ? '' : (parentOrig ? (wbsIdToNum.get(parentOrig) ?? rootWbsNumId) : rootWbsNumId),
+      '6',
+      '0.88',
+      '0',
+      '0',
+      '0',
+      'EC_Cmp_pct',
+      'EE_Rem_hr',
     ];
   });
   pushTable(
     'PROJWBS',
-    ['wbs_id', 'proj_id', 'seq_num', 'proj_node_flag', 'wbs_short_name', 'wbs_name', 'parent_wbs_id'],
+    [
+      'wbs_id',
+      'proj_id',
+      'obs_id',
+      'seq_num',
+      'proj_node_flag',
+      'sum_data_flag',
+      'status_code',
+      'wbs_short_name',
+      'wbs_name',
+      'parent_wbs_id',
+      'ev_user_pct',
+      'ev_etc_user_value',
+      'orig_cost',
+      'indep_remain_total_cost',
+      'indep_remain_work_qty',
+      'ev_compute_type',
+      'ev_etc_compute_type',
+    ],
     wbsRows,
   );
 

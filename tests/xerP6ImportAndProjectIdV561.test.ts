@@ -20,7 +20,7 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
 
     const xer = exportXer(dirtyBundle, sched);
     expect(xer.startsWith('\uFEFF')).toBe(false);
-    expect(xer.startsWith('ERMHDR\t23.12\t')).toBe(true);
+    expect(xer.startsWith('ERMHDR\t20.12\t')).toBe(true);
     expect(xer.endsWith('%E\r\n')).toBe(true);
 
     const validation = validateXerForP6Import(xer);
@@ -28,30 +28,31 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     expect(validation.ok).toBe(true);
     expect(validation.projectCount).toBe(1);
     expect(validation.tableCounts['CURRTYPE']).toBeGreaterThanOrEqual(1);
+    expect(validation.tableCounts['OBS']).toBe(1);
     expect(validation.tableCounts['CALENDAR']).toBeGreaterThanOrEqual(1);
     expect(validation.tableCounts['PROJECT']).toBe(1);
     expect(validation.tableCounts['PROJWBS']).toBe(bundle.wbsNodes.length);
     expect(validation.tableCounts['TASK']).toBe(bundle.activities.length);
 
-    // Confirm PROJECT row explicitly contains project_flag=Y and required P6 columns
+    // Confirm PROJECT row has project_flag=Y and MUST NOT contain invalid curr_id column
     const lines = xer.split('\r\n');
     const projIdx = lines.indexOf('%T\tPROJECT');
     const projFields = lines[projIdx + 1]!.slice(3).split('\t');
     const projVals = lines[projIdx + 2]!.slice(3).split('\t');
     expect(projFields.length).toBe(projVals.length);
+    expect(projFields).not.toContain('curr_id');
     const projMap = Object.fromEntries(projFields.map((f, i) => [f, projVals[i]]));
     expect(projMap['project_flag']).toBe('Y');
     expect(projMap['proj_id']).toBe('1');
     expect(projMap['proj_short_name']).toBe(bundle.project.code);
-    expect(projMap['curr_id']).toMatch(/^\d+$/);
     expect(projMap['clndr_id']).toMatch(/^\d+$/);
     expect(projMap['plan_start_date']).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     expect(projMap['last_recalc_date']).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     expect(projMap['export_flag']).toBe('Y');
     expect(projMap['def_rate_type']).toBe('COST_PER_QTY');
 
-    // Confirm strict table order: CURRTYPE < CALENDAR < PROJECT < PROJWBS < RSRC < ACTVTYPE < TASK < TASKPROC < TASKPRED < TASKRSRC < TASKACTV
-    const order = ['CURRTYPE', 'CALENDAR', 'PROJECT', 'PROJWBS', 'RSRC', 'ACTVTYPE', 'TASK', 'TASKPROC', 'TASKPRED', 'TASKRSRC', 'TASKACTV']
+    // Confirm strict P6 table order including OBS before CALENDAR/PROJECT
+    const order = ['CURRTYPE', 'OBS', 'CALENDAR', 'PROJECT', 'PROJWBS', 'RSRC', 'ACTVTYPE', 'TASK', 'TASKPROC', 'TASKPRED', 'TASKRSRC', 'TASKACTV']
       .map((t) => lines.indexOf(`%T\t${t}`))
       .filter((idx) => idx >= 0);
     for (let i = 1; i < order.length; i++) {
@@ -123,8 +124,61 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
     expect(validation.ok).toBe(true);
     expect(validation.projectCount).toBe(1);
     expect(validation.tableCounts['CURRTYPE']).toBe(1);
+    expect(validation.tableCounts['OBS']).toBe(1);
     expect(validation.tableCounts['CALENDAR']).toBe(1);
     expect(validation.tableCounts['TASK']).toBe(3);
+  });
+
+  it('topologically sorts shuffled/reverse-order multi-level WBS with root strictly at index 0 (v5.6.2)', () => {
+    const bundle = buildSeedProjectBundle();
+    // Reverse order & create a 4-level deep hierarchy where children appear BEFORE parents!
+    const deepWbs = [
+      { id: 'w-l4', projectId: bundle.project.id, parentId: 'w-l3', code: 'L4', name: 'Level 4', nameAr: '4', sortOrder: 40, isCollapsed: false },
+      { id: 'w-l3', projectId: bundle.project.id, parentId: 'w-l2', code: 'L3', name: 'Level 3', nameAr: '3', sortOrder: 30, isCollapsed: false },
+      { id: 'w-l2', projectId: bundle.project.id, parentId: 'w-root', code: 'L2', name: 'Level 2', nameAr: '2', sortOrder: 20, isCollapsed: false },
+      { id: 'w-root', projectId: bundle.project.id, parentId: null, code: 'ROOT', name: 'Root', nameAr: 'جذر', sortOrder: 10, isCollapsed: false },
+    ];
+    const xer = exportXer({
+      ...bundle,
+      wbsNodes: deepWbs,
+      activities: bundle.activities.slice(0, 2).map((a) => ({ ...a, wbsId: 'w-l4' })),
+      dependencies: [],
+      assignments: [],
+      activityCodeTypes: [],
+      activityCodeValues: [],
+      activitySteps: [],
+    });
+    const validation = validateXerForP6Import(xer);
+    expect(validation.errors).toEqual([]);
+    expect(validation.ok).toBe(true);
+
+    const lines = xer.split('\r\n');
+    const wbsIdx = lines.indexOf('%T\tPROJWBS');
+    const wbsFields = lines[wbsIdx + 1]!.slice(3).split('\t');
+    const shortIdx = wbsFields.indexOf('wbs_short_name');
+    const flagIdx = wbsFields.indexOf('proj_node_flag');
+    const statusIdx = wbsFields.indexOf('status_code');
+    const obsIdx = wbsFields.indexOf('obs_id');
+    const exportedRows: string[][] = [];
+    for (let i = wbsIdx + 2; i < lines.length && lines[i]!.startsWith('%R\t'); i++) {
+      exportedRows.push(lines[i]!.slice(3).split('\t'));
+    }
+    expect(exportedRows.length).toBe(4);
+    expect(exportedRows[0]![flagIdx]).toBe('Y');
+    expect(exportedRows[0]![statusIdx]).toBe('WS_Open');
+    expect(exportedRows[0]![obsIdx]).toBe('1');
+    expect(exportedRows.map((r) => r[shortIdx])).toEqual([bundle.project.code, 'L2', 'L3', 'L4']);
+
+    // Validator must catch inverted WBS order, PROJECT.curr_id, and missing OBS
+    const badCurr = xer.replace('\tproj_short_name\t', '\tcurr_id\tproj_short_name\t');
+    expect(validateXerForP6Import(badCurr).errors.some((e) => e.includes('curr_id'))).toBe(true);
+    const noObs = xer.replace('%T\tOBS\r\n%F\tobs_id\tparent_obs_id\tseq_num\tobs_name\r\n%R\t1\t\t1\tEnterprise\r\n', '');
+    expect(validateXerForP6Import(noObs).errors.some((e) => e.includes('OBS'))).toBe(true);
+    const badOrder = xer.replace(
+      lines[wbsIdx + 2]! + '\r\n' + lines[wbsIdx + 3]!,
+      lines[wbsIdx + 3]! + '\r\n' + lines[wbsIdx + 2]!,
+    );
+    expect(validateXerForP6Import(badOrder).errors.some((e) => e.includes('index 0'))).toBe(true);
   });
 
   it('rejects empty, overly long, and duplicate (case-insensitive) Project IDs in store.renameProject', async () => {
