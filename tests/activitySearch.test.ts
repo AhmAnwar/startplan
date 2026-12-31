@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACTIVITY_PICKER_LIMIT,
+  ACTIVITY_WBS_PICKER_LIMIT,
+  buildWbsPickerRows,
   filterAndRankActivities,
 } from '@/utils/activitySearch';
 import type { Activity, WBSNode } from '@/types/domain';
@@ -91,6 +93,104 @@ describe('filterAndRankActivities (SearchableActivityPicker helper, v3.4.1)', ()
     expect(ACTIVITY_PICKER_LIMIT).toBe(80);
     expect(res.items.length).toBe(80);
     expect(res.totalCount).toBe(250);
+    expect(res.truncated).toBe(true);
+  });
+});
+
+describe('buildWbsPickerRows (hierarchical WBS tree mode, v5.1)', () => {
+  const treeWbs: WBSNode[] = [
+    { id: 'root', projectId: 'p1', parentId: null, code: '1', name: 'Project Root', nameAr: 'جذر المشروع', sortOrder: 1, isCollapsed: false },
+    { id: 'sub', projectId: 'p1', parentId: 'root', code: '1.1', name: 'Substructure', nameAr: 'الأساسات', sortOrder: 2, isCollapsed: false },
+    { id: 'mep', projectId: 'p1', parentId: 'root', code: '1.2', name: 'MEP Systems', nameAr: 'الكهروميكانيك', sortOrder: 3, isCollapsed: false },
+    { id: 'empty', projectId: 'p1', parentId: 'root', code: '1.3', name: 'Empty WBS', nameAr: 'فارغ', sortOrder: 4, isCollapsed: false },
+  ];
+
+  const acts: Activity[] = [
+    makeAct('a1', 'A100', 'Excavation', 'حفر', 'sub'),
+    makeAct('a2', 'A200', 'Footings', 'قواعد', 'sub'),
+    makeAct('a3', 'M100', 'Chiller', 'تشيلر', 'mep'),
+  ];
+
+  it('orders WBS hierarchically with accurate depth and counts, excluding empty WBS nodes', () => {
+    const res = buildWbsPickerRows({ activities: acts, wbsNodes: treeWbs, query: '' });
+    expect(res.rows.map((r) => (r.kind === 'wbs' ? `W:${r.code}@${r.depth}(${r.activityCount})` : `A:${r.activity.activity.activityCode}@${r.depth}`))).toEqual([
+      'W:1@0(3)',
+      'W:1.1@1(2)',
+      'A:A100@1',
+      'A:A200@1',
+      'W:1.2@1(1)',
+      'A:M100@1',
+    ]);
+    expect(res.rows.some((r) => r.kind === 'wbs' && r.id === 'empty')).toBe(false);
+    expect(res.totalActivities).toBe(3);
+    expect(res.truncated).toBe(false);
+  });
+
+  it('hides descendants when a WBS node is collapsed while preserving exact activityCount', () => {
+    const res = buildWbsPickerRows({
+      activities: acts,
+      wbsNodes: treeWbs,
+      query: '',
+      collapsedIds: new Set(['sub']),
+    });
+    const subRow = res.rows.find((r) => r.kind === 'wbs' && r.id === 'sub');
+    expect(subRow && subRow.kind === 'wbs' ? subRow.isCollapsed : false).toBe(true);
+    expect(subRow && subRow.kind === 'wbs' ? subRow.activityCount : -1).toBe(2);
+    expect(res.rows.some((r) => r.kind === 'activity' && r.activity.activity.id === 'a1')).toBe(false);
+    expect(res.rows.some((r) => r.kind === 'activity' && r.activity.activity.id === 'a3')).toBe(true);
+
+    // Collapsing root hides ALL descendants and never leaks them via orphan fallback
+    const rootCollapsed = buildWbsPickerRows({
+      activities: acts,
+      wbsNodes: treeWbs,
+      query: '',
+      collapsedIds: new Set(['root']),
+    });
+    expect(rootCollapsed.rows.length).toBe(1);
+    expect(rootCollapsed.rows[0]?.kind).toBe('wbs');
+    if (rootCollapsed.rows[0]?.kind === 'wbs') {
+      expect(rootCollapsed.rows[0].activityCount).toBe(3);
+    }
+  });
+
+  it('auto-expands matching WBS branches during active search and hides non-matching WBS nodes', () => {
+    const res = buildWbsPickerRows({
+      activities: acts,
+      wbsNodes: treeWbs,
+      query: 'chiller',
+      collapsedIds: new Set(['root', 'mep']),
+    });
+    expect(res.rows.map((r) => (r.kind === 'wbs' ? `W:${r.code}` : `A:${r.activity.activity.activityCode}`))).toEqual([
+      'W:1',
+      'W:1.2',
+      'A:M100',
+    ]);
+    expect(res.rows.every((r) => (r.kind === 'wbs' ? !r.isCollapsed : true))).toBe(true);
+  });
+
+  it('handles corrupted cyclic WBS parent links (W1 <-> W2) without stack overflow', () => {
+    const cyclicWbs: WBSNode[] = [
+      { id: 'w1', projectId: 'p1', parentId: 'w2', code: 'W1', name: 'Loop 1', nameAr: 'حلقة 1', sortOrder: 1, isCollapsed: false },
+      { id: 'w2', projectId: 'p1', parentId: 'w1', code: 'W2', name: 'Loop 2', nameAr: 'حلقة 2', sortOrder: 2, isCollapsed: false },
+    ];
+    const cyclicActs: Activity[] = [
+      makeAct('x1', 'X1', 'Task X1', 'مهمة 1', 'w1'),
+      makeAct('x2', 'X2', 'Task X2', 'مهمة 2', 'w2'),
+    ];
+    const res = buildWbsPickerRows({ activities: cyclicActs, wbsNodes: cyclicWbs, query: '' });
+    expect(res.totalActivities).toBe(2);
+    expect(res.visibleActivities).toBe(2);
+    expect(res.rows.filter((r) => r.kind === 'activity').length).toBe(2);
+  });
+
+  it('caps WBS activity rows to 120 while preserving exact totalActivities metadata', () => {
+    const many: Activity[] = Array.from({ length: 200 }, (_, i) =>
+      makeAct(`id-${i}`, `T${String(i + 1).padStart(4, '0')}`, `Task ${i + 1}`, `مهمة ${i + 1}`, i % 2 === 0 ? 'sub' : 'mep'),
+    );
+    const res = buildWbsPickerRows({ activities: many, wbsNodes: treeWbs, query: '' });
+    expect(ACTIVITY_WBS_PICKER_LIMIT).toBe(120);
+    expect(res.visibleActivities).toBe(120);
+    expect(res.totalActivities).toBe(200);
     expect(res.truncated).toBe(true);
   });
 });
