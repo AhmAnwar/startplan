@@ -25,7 +25,7 @@ type FilterChip = 'all' | 'delayed' | 'critical_flip' | 'added_deleted' | 'logic
 
 export function ScheduleCompareView() {
   const { locale, showToast, setActiveView, setInspectorActivityId } = useUIStore();
-  const { project, schedule, activities, projectSummaries, getProjectBundle, getAllProjectRecords } = useProjectStore();
+  const { project, schedule, activities, dependencies, projectSummaries, getProjectBundle, getAllProjectRecords } = useProjectStore();
   const isAr = locale === 'ar';
 
   const activityIdByCode = useMemo(() => {
@@ -89,7 +89,7 @@ export function ScheduleCompareView() {
       setErrorMsg(err instanceof Error ? err.message : 'Comparison failed');
       return null;
     }
-  }, [sourceMode, baseXer, updXer, epsProjectBBundle, project?.activeBaselineId, schedule, getProjectBundle]);
+  }, [sourceMode, baseXer, updXer, epsProjectBBundle, project?.activeBaselineId, activities, dependencies, schedule, getProjectBundle]);
 
   const filteredActivities = useMemo(() => {
     if (!report) return [];

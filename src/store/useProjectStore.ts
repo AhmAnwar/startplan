@@ -734,7 +734,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       fixedCost: 0,
       fixedCostCurrency: state.project.baseCurrency,
       actualFixedCost: 0,
-      constraintType: 'ASAP',
+      constraintType: 'NONE',
       sortOrder: maxSort + 10,
     };
 

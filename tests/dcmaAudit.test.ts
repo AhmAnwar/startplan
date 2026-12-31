@@ -217,4 +217,62 @@ describe('DCMA 14-Point Schedule Quality Engine (dcmaAudit.ts)', () => {
     expect(offendingCodes.has('WBS1')).toBe(false);
     expect(logic.status).toBe('fail');
   });
+
+  it('v5.5 audit regression: single-date completed TT_Mile passes Invalid Dates (#9), expenses count as cost loading (#10), and dangling links excluded from #2-#4', () => {
+    const bundle = makeCleanBundle();
+    bundle.project.dataDate = '2026-01-20';
+    // Complete M0 (TT_Mile) with ONLY actualStart < dataDate (real P6 behavior!)
+    bundle.activities[0] = {
+      ...bundle.activities[0]!,
+      p6ActivityType: 'TT_Mile',
+      actualStart: '2026-01-04 08:00',
+      actualFinish: undefined,
+      physicalPercentComplete: 100,
+    };
+    // Add incomplete task loaded ONLY via non-labor Expenses
+    bundle.activities.push({
+      id: 'exp-only',
+      projectId: 'p1',
+      wbsId: 'w1',
+      activityCode: 'EXP1',
+      name: 'Subcontract Package',
+      nameAr: 'حزمة مقاول باطن',
+      nodeType: 'task',
+      p6ActivityType: 'TT_Task',
+      durationDays: 5,
+      calendarId: null,
+      durationPercentComplete: 0,
+      physicalPercentComplete: 0,
+      fixedCost: 0,
+      fixedCostCurrency: 'USD',
+      actualFixedCost: 0,
+      expenses: [{ id: 'e1', name: 'MEP Sub', category: 'subcontract', budgetedCost: 25000, actualCost: 0, remainingCost: 25000 }],
+      constraintType: 'NONE',
+      sortOrder: 5,
+    });
+    bundle.dependencies.push(
+      { id: 'ex1', projectId: 'p1', predecessorId: 'a0', successorId: 'exp-only', type: 'FS', lagDays: 0 },
+      { id: 'ex2', projectId: 'p1', predecessorId: 'exp-only', successorId: 'a3', type: 'FS', lagDays: 0 },
+      // Dangling negative-lag link must NOT inflate DCMA #2 Leads denominator or numerator
+      { id: 'dead-lead', projectId: 'p1', predecessorId: 'MISSING_A', successorId: 'MISSING_B', type: 'SS', lagDays: -5 },
+    );
+
+    const sched = computeSchedule({
+      ...bundle,
+      dependencies: bundle.dependencies.filter((d) => d.id !== 'dead-lead'),
+    });
+    expect(sched.ok).toBe(true);
+    if (!sched.ok) return;
+
+    const report = runDcmaAudit({ bundle, schedule: sched });
+    const byId = new Map(report.checks.map((c) => [c.id, c]));
+
+    // #9 must NOT falsely flag single-date completed TT_Mile M0!
+    expect(byId.get('invalid_dates')!.offendingItems.some((o) => o.code === 'M0')).toBe(false);
+    // #10 must NOT flag expense-loaded EXP1 as missing resources!
+    expect(byId.get('resources')!.offendingItems.some((o) => o.code === 'EXP1')).toBe(false);
+    // #2 Leads must ignore dangling dead-lead link!
+    expect(byId.get('leads')!.numerator).toBe(0);
+    expect(byId.get('leads')!.denominator).toBe(5);
+  });
 });

@@ -18,7 +18,7 @@ import type { ProjectBundle } from '@/types/io';
 import type { ScheduleResult } from '@/types/schedule';
 import { CalendarEngine } from './calendar';
 import { computeSchedule } from './cpm';
-import { parseISODate } from './dateUtils';
+import { extractDateOnly, parseISODate } from './dateUtils';
 import {
   getActivityConstraintPair,
   getConstraintShortLabel,
@@ -113,11 +113,12 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   const calEngine = new CalendarEngine(defaultCal);
 
   const actById = new Map(activities.map((a) => [a.id, a]));
+  const validDependencies = dependencies.filter(
+    (d) => actById.has(d.predecessorId) && actById.has(d.successorId),
+  );
   const predsByAct = new Map<string, typeof dependencies>();
   const succsByAct = new Map<string, typeof dependencies>();
-  for (const d of dependencies) {
-    // Ignore dangling links whose predecessor or successor no longer exists
-    if (!actById.has(d.predecessorId) || !actById.has(d.successorId)) continue;
+  for (const d of validDependencies) {
     const pList = predsByAct.get(d.successorId) ?? [];
     pList.push(d);
     predsByAct.set(d.successorId, pList);
@@ -227,7 +228,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   // 2. Leads (Negative Lag)
   {
     const off: DcmaOffendingItem[] = [];
-    for (const d of dependencies) {
+    for (const d of validDependencies) {
       if (d.lagDays < 0) {
         const pred = actById.get(d.predecessorId);
         const succ = actById.get(d.successorId);
@@ -243,7 +244,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
         });
       }
     }
-    const val = pct(off.length, dependencies.length);
+    const val = pct(off.length, validDependencies.length);
     const st = statusFromMaxPct(val, thresholds.leadsMaxPct);
     checks.push({
       id: 'leads',
@@ -254,7 +255,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       descriptionAr: 'العلاقات التي تستخدم تأخيراً سالباً مما يضعف سلامة المنطق الزمني.',
       formulaNote: 'Relationships with Lag < 0 / Total relationships',
       numerator: off.length,
-      denominator: dependencies.length,
+      denominator: validDependencies.length,
       value: val,
       unit: 'percent',
       thresholdLabel: `≤ ${thresholds.leadsMaxPct}%`,
@@ -268,7 +269,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   // 3. Lags (Positive Lag)
   {
     const off: DcmaOffendingItem[] = [];
-    for (const d of dependencies) {
+    for (const d of validDependencies) {
       if (d.lagDays > 0) {
         const pred = actById.get(d.predecessorId);
         const succ = actById.get(d.successorId);
@@ -284,7 +285,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
         });
       }
     }
-    const val = pct(off.length, dependencies.length);
+    const val = pct(off.length, validDependencies.length);
     const st = statusFromMaxPct(val, thresholds.lagsMaxPct);
     checks.push({
       id: 'lags',
@@ -295,7 +296,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       descriptionAr: 'العلاقات التي تستخدم فجوة زمنية موجبة بدلاً من نشاط صريح.',
       formulaNote: 'Relationships with Lag > 0 / Total relationships',
       numerator: off.length,
-      denominator: dependencies.length,
+      denominator: validDependencies.length,
       value: val,
       unit: 'percent',
       thresholdLabel: `≤ ${thresholds.lagsMaxPct}%`,
@@ -309,7 +310,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   // 4. Relationship Types (Non-FS)
   {
     const off: DcmaOffendingItem[] = [];
-    for (const d of dependencies) {
+    for (const d of validDependencies) {
       if (d.type !== 'FS') {
         const pred = actById.get(d.predecessorId);
         const succ = actById.get(d.successorId);
@@ -325,7 +326,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
         });
       }
     }
-    const val = pct(off.length, dependencies.length);
+    const val = pct(off.length, validDependencies.length);
     const st = statusFromMaxPct(val, thresholds.nonFsMaxPct);
     checks.push({
       id: 'relationship_types',
@@ -336,7 +337,7 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       descriptionAr: 'يُنصح بتقليل علاقات SS وFF وSF والاعتماد الأساسي على FS.',
       formulaNote: 'Non-FS relationships / Total relationships',
       numerator: off.length,
-      denominator: dependencies.length,
+      denominator: validDependencies.length,
       value: val,
       unit: 'percent',
       thresholdLabel: `≤ ${thresholds.nonFsMaxPct}%`,
@@ -533,16 +534,26 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       const s = schedule.activities[a.id];
       const reasonsEn: string[] = [];
       const reasonsAr: string[] = [];
-      if (a.actualStart && parseISODate(a.actualStart) > ddEpoch) {
-        reasonsEn.push(`Actual Start ${a.actualStart} > Data Date ${dataDate}`);
-        reasonsAr.push(`البداية الفعلية ${a.actualStart} بعد تاريخ البيانات ${dataDate}`);
+      const completed = isActivityCompleted(a);
+      const asIso = extractDateOnly(a.actualStart);
+      const afIso = extractDateOnly(a.actualFinish);
+
+      if (a.actualStart && !asIso) {
+        reasonsEn.push(`Malformed Actual Start: "${a.actualStart}"`);
+        reasonsAr.push(`صيغة بداية فعلية غير صالحة: "${a.actualStart}"`);
+      } else if (asIso && parseISODate(asIso) > ddEpoch) {
+        reasonsEn.push(`Actual Start ${asIso} > Data Date ${dataDate}`);
+        reasonsAr.push(`البداية الفعلية ${asIso} بعد تاريخ البيانات ${dataDate}`);
       }
-      if (a.actualFinish && parseISODate(a.actualFinish) > ddEpoch) {
-        reasonsEn.push(`Actual Finish ${a.actualFinish} > Data Date ${dataDate}`);
-        reasonsAr.push(`النهاية الفعلية ${a.actualFinish} بعد تاريخ البيانات ${dataDate}`);
+      if (a.actualFinish && !afIso) {
+        reasonsEn.push(`Malformed Actual Finish: "${a.actualFinish}"`);
+        reasonsAr.push(`صيغة نهاية فعلية غير صالحة: "${a.actualFinish}"`);
+      } else if (afIso && parseISODate(afIso) > ddEpoch) {
+        reasonsEn.push(`Actual Finish ${afIso} > Data Date ${dataDate}`);
+        reasonsAr.push(`النهاية الفعلية ${afIso} بعد تاريخ البيانات ${dataDate}`);
       }
-      if (!a.actualFinish && s) {
-        if (!a.actualStart && parseISODate(s.earlyStart) < ddEpoch) {
+      if (!completed && s) {
+        if (!asIso && parseISODate(s.earlyStart) < ddEpoch) {
           reasonsEn.push(`Forecast Start ${s.earlyStart} < Data Date ${dataDate}`);
           reasonsAr.push(`البداية المتوقعة ${s.earlyStart} قبل تاريخ البيانات ${dataDate}`);
         }
@@ -590,15 +601,16 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
     for (const a of incompleteTasks) {
       const hasAssignment = (assignCountByAct.get(a.id) ?? 0) > 0;
       const hasFixedCost = (a.fixedCost ?? 0) > 0;
-      if (!hasAssignment && !hasFixedCost) {
+      const hasExpenses = (a.expenses ?? []).some((exp) => (exp.budgetedCost ?? 0) > 0);
+      if (!hasAssignment && !hasFixedCost && !hasExpenses) {
         off.push({
           kind: 'activity',
           activityId: a.id,
           code: a.activityCode,
           name: a.name,
           nameAr: a.nameAr,
-          reasonEn: 'No resource assignment or fixed cost',
-          reasonAr: 'بدون موارد معيّنة أو تكلفة ثابتة',
+          reasonEn: 'No resource assignment, fixed cost, or expense',
+          reasonAr: 'بدون موارد معيّنة أو تكلفة ثابتة أو مصروفات',
         });
       }
     }
@@ -653,7 +665,10 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
       const off: DcmaOffendingItem[] = [];
       for (const a of dueTasks) {
         const bl = baselineMap.get(a.id)!;
-        const missed = !a.actualFinish || parseISODate(a.actualFinish) > parseISODate(bl.finishDate);
+        const doneDateIso = isMilestoneType(getActivityP6Type(a))
+          ? extractDateOnly(getMilestoneEffectiveDate(a))
+          : extractDateOnly(a.actualFinish);
+        const missed = !doneDateIso || parseISODate(doneDateIso) > parseISODate(bl.finishDate);
         if (missed) {
           off.push({
             kind: 'activity',
@@ -661,12 +676,12 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
             code: a.activityCode,
             name: a.name,
             nameAr: a.nameAr,
-            reasonEn: !a.actualFinish
+            reasonEn: !doneDateIso
               ? `Not finished (BL Finish: ${bl.finishDate})`
-              : `Finished late: ${a.actualFinish} > BL ${bl.finishDate}`,
-            reasonAr: !a.actualFinish
+              : `Finished late: ${doneDateIso} > BL ${bl.finishDate}`,
+            reasonAr: !doneDateIso
               ? `لم يكتمل (نهاية الأساس: ${bl.finishDate})`
-              : `انتهى متأخراً: ${a.actualFinish} > الأساس ${bl.finishDate}`,
+              : `انتهى متأخراً: ${doneDateIso} > الأساس ${bl.finishDate}`,
           });
         }
       }
@@ -772,7 +787,10 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
     for (const a of activities) {
       const bl = baselineMap.get(a.id);
       if (bl && parseISODate(bl.finishDate) <= ddEpoch) beiPlanned++;
-      if (a.actualFinish && parseISODate(a.actualFinish) <= ddEpoch) beiActual++;
+      const doneDateIso = isMilestoneType(getActivityP6Type(a))
+        ? extractDateOnly(getMilestoneEffectiveDate(a))
+        : extractDateOnly(a.actualFinish);
+      if (doneDateIso && parseISODate(doneDateIso) <= ddEpoch) beiActual++;
     }
   }
   const beiVal = baselineActive && beiPlanned > 0 ? beiActual / beiPlanned : null;
@@ -833,8 +851,8 @@ function runCriticalPathTest(
     .filter(
       (a) =>
         !a.actualFinish &&
-        a.nodeType !== 'milestone' &&
-        a.nodeType !== 'loe' &&
+        !isMilestoneType(getActivityP6Type(a)) &&
+        !isSummaryOrEffortActivity(a) &&
         baseSchedule.activities[a.id]?.isCritical,
     )
     .sort((a, b) => (baseSchedule.activities[a.id]!.esEpoch) - (baseSchedule.activities[b.id]!.esEpoch));
@@ -842,7 +860,12 @@ function runCriticalPathTest(
   const fallback =
     candidates[0] ??
     bundle.activities
-      .filter((a) => !a.actualFinish && a.nodeType !== 'milestone' && a.nodeType !== 'loe')
+      .filter(
+        (a) =>
+          !a.actualFinish &&
+          !isMilestoneType(getActivityP6Type(a)) &&
+          !isSummaryOrEffortActivity(a),
+      )
       .sort((a, b) => (baseSchedule.activities[a.id]?.totalFloat ?? 999) - (baseSchedule.activities[b.id]?.totalFloat ?? 999))[0];
 
   if (!fallback) {

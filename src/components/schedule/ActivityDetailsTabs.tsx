@@ -52,6 +52,8 @@ import {
   activityTypeToPatch,
   getActivityDurationType,
   getActivityP6Type,
+  getMilestoneEffectiveDate,
+  isMilestoneType,
   isSummaryOrEffortActivity,
   suggestDefaultLinkType,
   type P6ActivityType,
@@ -228,11 +230,15 @@ export function ActivityDetailsTabs({
   const renderStatusBadge = (a: typeof activity | undefined) => {
     const st = !a
       ? 'not_started'
-      : a.actualFinish || a.physicalPercentComplete >= 100
-        ? 'completed'
-        : a.actualStart || a.physicalPercentComplete > 0
-          ? 'in_progress'
-          : 'not_started';
+      : isMilestoneType(getActivityP6Type(a))
+        ? getMilestoneEffectiveDate(a) || a.physicalPercentComplete >= 100
+          ? 'completed'
+          : 'not_started'
+        : a.actualFinish || a.physicalPercentComplete >= 100
+          ? 'completed'
+          : a.actualStart || a.physicalPercentComplete > 0
+            ? 'in_progress'
+            : 'not_started';
     if (st === 'completed') {
       return (
         <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
