@@ -106,7 +106,7 @@ export function DcmaAuditView() {
       thresholds,
       baselines,
     });
-  }, [project, schedule, thresholds, baselines, getProjectBundle, runVersion]);
+  }, [project, activities, dependencies, schedule, thresholds, baselines, getProjectBundle, runVersion]);
 
   const oosCount = useMemo(() => {
     if (!project || !schedule?.ok) return 0;

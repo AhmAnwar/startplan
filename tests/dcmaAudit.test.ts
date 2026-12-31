@@ -169,4 +169,52 @@ describe('DCMA 14-Point Schedule Quality Engine (dcmaAudit.ts)', () => {
       'Thresholds Used',
     ]);
   });
+
+  it('v5.4.3 regression: flags incomplete TT_Task missing pred or succ even at minEs/maxEf, while exempting milestones, completed, LOE & WBS', () => {
+    const bundle = makeCleanBundle();
+    // Reproduces Screenshot 2026-12-31 113811.png:
+    // A3900 ("Epoxy flooring") has 0 predecessors and 3 successors -> CPM schedules it at minEs!
+    bundle.activities.push(
+      { id: 'epoxy', projectId: 'p1', wbsId: 'w1', activityCode: 'A3900', name: 'Epoxy flooring', nameAr: 'أرضيات إيبوكسي', nodeType: 'task', p6ActivityType: 'TT_Task', durationDays: 5, calendarId: null, durationPercentComplete: 0, physicalPercentComplete: 0, fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 10 },
+      { id: 'open-end', projectId: 'p1', wbsId: 'w1', activityCode: 'A4000', name: 'Loose finish task', nameAr: 'مهمة مفتوحة النهاية', nodeType: 'task', p6ActivityType: 'TT_Task', durationDays: 25, calendarId: null, durationPercentComplete: 0, physicalPercentComplete: 0, fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 11 },
+      { id: 'done-open', projectId: 'p1', wbsId: 'w1', activityCode: 'DONE', name: 'Completed task', nameAr: 'مهمة مكتملة', nodeType: 'task', p6ActivityType: 'TT_Task', durationDays: 3, calendarId: null, durationPercentComplete: 100, physicalPercentComplete: 100, actualStart: '2026-01-01', actualFinish: '2026-01-03', fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 12 },
+      { id: 'loe-open', projectId: 'p1', wbsId: 'w1', activityCode: 'LOE1', name: 'Site Management', nameAr: 'إدارة الموقع', nodeType: 'loe', p6ActivityType: 'TT_LOE', durationDays: 10, calendarId: null, durationPercentComplete: 0, physicalPercentComplete: 0, fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 13 },
+      { id: 'wbs-open', projectId: 'p1', wbsId: 'w1', activityCode: 'WBS1', name: 'WBS Summary', nameAr: 'ملخص WBS', nodeType: 'loe', p6ActivityType: 'TT_WBS', durationDays: 10, calendarId: null, durationPercentComplete: 0, physicalPercentComplete: 0, fixedCost: 0, fixedCostCurrency: 'USD', actualFixedCost: 0, constraintType: 'NONE', sortOrder: 14 },
+    );
+    bundle.dependencies.push(
+      // A3900 has 0 predecessors and 3 successors
+      { id: 'ep1', projectId: 'p1', predecessorId: 'epoxy', successorId: 'a1', type: 'FS', lagDays: 0 },
+      { id: 'ep2', projectId: 'p1', predecessorId: 'epoxy', successorId: 'a2', type: 'FS', lagDays: 0 },
+      { id: 'ep3', projectId: 'p1', predecessorId: 'epoxy', successorId: 'a3', type: 'FS', lagDays: 0 },
+      // A4000 has 1 predecessor and 0 successors (and extends to maxEf!)
+      { id: 'oe1', projectId: 'p1', predecessorId: 'a0', successorId: 'open-end', type: 'FS', lagDays: 0 },
+      // Dangling link pointing to deleted predecessor must NOT suppress A3900's Missing Predecessor
+      { id: 'dangling', projectId: 'p1', predecessorId: 'DELETED_TASK', successorId: 'epoxy', type: 'FS', lagDays: 0 },
+    );
+
+    const sched = computeSchedule({
+      ...bundle,
+      dependencies: bundle.dependencies.filter((d) => d.id !== 'dangling'),
+    });
+    expect(sched.ok).toBe(true);
+    if (!sched.ok) return;
+
+    const report = runDcmaAudit({ bundle, schedule: sched });
+    const logic = report.checks.find((c) => c.id === 'logic')!;
+    const offendingCodes = new Set(logic.offendingItems.map((o) => o.code));
+
+    expect(offendingCodes.has('A3900')).toBe(true);
+    expect(logic.offendingItems.find((o) => o.code === 'A3900')!.reasonEn).toBe('Missing Predecessor');
+
+    expect(offendingCodes.has('A4000')).toBe(true);
+    expect(logic.offendingItems.find((o) => o.code === 'A4000')!.reasonEn).toBe('Missing Successor');
+
+    // Milestones, Completed, LOE, and WBS Summary remain properly exempted
+    expect(offendingCodes.has('M0')).toBe(false);
+    expect(offendingCodes.has('M1')).toBe(false);
+    expect(offendingCodes.has('DONE')).toBe(false);
+    expect(offendingCodes.has('LOE1')).toBe(false);
+    expect(offendingCodes.has('WBS1')).toBe(false);
+    expect(logic.status).toBe('fail');
+  });
 });

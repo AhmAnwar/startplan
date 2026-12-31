@@ -24,7 +24,12 @@ import {
   getConstraintShortLabel,
   isHardConstraint,
 } from '@/utils/constraints';
-import { isSummaryOrEffortActivity } from '@/utils/activityTypes';
+import {
+  getActivityP6Type,
+  getMilestoneEffectiveDate,
+  isMilestoneType,
+  isSummaryOrEffortActivity,
+} from '@/utils/activityTypes';
 
 export const DEFAULT_DCMA_THRESHOLDS: DcmaThresholds = {
   logicMaxPct: 5,
@@ -111,6 +116,8 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   const predsByAct = new Map<string, typeof dependencies>();
   const succsByAct = new Map<string, typeof dependencies>();
   for (const d of dependencies) {
+    // Ignore dangling links whose predecessor or successor no longer exists
+    if (!actById.has(d.predecessorId) || !actById.has(d.successorId)) continue;
     const pList = predsByAct.get(d.successorId) ?? [];
     pList.push(d);
     predsByAct.set(d.successorId, pList);
@@ -137,48 +144,44 @@ export function runDcmaAudit(input: RunDcmaAuditInput): DcmaAuditReport {
   const activeBaselineName = activeBlObj?.name ?? (baselineActive ? 'Active Baseline' : 'None');
   const activeBaselineNameAr = activeBlObj?.nameAr ?? (baselineActive ? 'خط الأساس النشط' : 'لا يوجد');
 
-  const incomplete = activities.filter((a) => !a.actualFinish && !isSummaryOrEffortActivity(a));
+  const isActivityCompleted = (a: (typeof activities)[number]): boolean => {
+    const p6Type = getActivityP6Type(a);
+    if (isMilestoneType(p6Type)) {
+      return Boolean(getMilestoneEffectiveDate(a)) || a.physicalPercentComplete >= 100;
+    }
+    return Boolean(a.actualFinish);
+  };
+
+  const incomplete = activities.filter((a) => !isActivityCompleted(a) && !isSummaryOrEffortActivity(a));
   const incompleteTasks = incomplete.filter(
-    (a) => a.nodeType !== 'milestone' && !isSummaryOrEffortActivity(a),
+    (a) => !isMilestoneType(getActivityP6Type(a)) && !isSummaryOrEffortActivity(a),
   );
 
-  // Identify project start/finish boundary nodes to avoid false positive Missing Logic on NTP / Handover
+  // Per DCMA #1 / Primavera P6 standard:
+  // ONLY exempt Start Milestones (TT_Mile) from missing predecessor and
+  // Finish Milestones (TT_FinMile) from missing successor.
+  // NEVER exempt normal TT_Task / TT_Rsrc activities just because they sit at minEs / maxEf!
   const startBoundaryIds = new Set<string>();
   const finishBoundaryIds = new Set<string>();
-  let minEs = Infinity;
-  let maxEf = -Infinity;
+  let minStartMileEs = Infinity;
+  let maxFinishMileEf = -Infinity;
   for (const a of activities) {
     const s = schedule.activities[a.id];
     if (!s) continue;
-    if (s.esEpoch < minEs) minEs = s.esEpoch;
-    if (s.efEpoch > maxEf) maxEf = s.efEpoch;
+    const p6Type = getActivityP6Type(a);
+    if (p6Type === 'TT_Mile' && s.esEpoch < minStartMileEs) minStartMileEs = s.esEpoch;
+    if (p6Type === 'TT_FinMile' && s.efEpoch > maxFinishMileEf) maxFinishMileEf = s.efEpoch;
   }
   for (const a of activities) {
     const s = schedule.activities[a.id];
     if (!s) continue;
-    if (s.esEpoch === minEs && (a.nodeType === 'milestone' || (predsByAct.get(a.id)?.length ?? 0) === 0)) {
+    const p6Type = getActivityP6Type(a);
+    if (p6Type === 'TT_Mile' && ((predsByAct.get(a.id)?.length ?? 0) === 0 || s.esEpoch === minStartMileEs)) {
       startBoundaryIds.add(a.id);
     }
-    if (s.efEpoch === maxEf && (a.nodeType === 'milestone' || (succsByAct.get(a.id)?.length ?? 0) === 0)) {
+    if (p6Type === 'TT_FinMile' && ((succsByAct.get(a.id)?.length ?? 0) === 0 || s.efEpoch === maxFinishMileEf)) {
       finishBoundaryIds.add(a.id);
     }
-  }
-  // Keep at least one boundary exempted if schedule has any activity with no predecessor/successor at extreme dates
-  if (startBoundaryIds.size === 0 && activities.length > 0) {
-    const first = activities.reduce((best, a) => {
-      const sb = schedule.activities[best.id]?.esEpoch ?? Infinity;
-      const sa = schedule.activities[a.id]?.esEpoch ?? Infinity;
-      return sa < sb ? a : best;
-    }, activities[0]!);
-    startBoundaryIds.add(first.id);
-  }
-  if (finishBoundaryIds.size === 0 && activities.length > 0) {
-    const last = activities.reduce((best, a) => {
-      const fb = schedule.activities[best.id]?.efEpoch ?? -Infinity;
-      const fa = schedule.activities[a.id]?.efEpoch ?? -Infinity;
-      return fa > fb ? a : best;
-    }, activities[0]!);
-    finishBoundaryIds.add(last.id);
   }
 
   const checks: DcmaCheckResult[] = [];
