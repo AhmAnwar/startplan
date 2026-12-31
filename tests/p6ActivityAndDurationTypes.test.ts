@@ -477,7 +477,7 @@ describe('Primavera P6 Activity Types (6), Duration Types (4) & Calendar Overrid
     });
     expect(detectOutOfSequence([startMile, taskA, finishMile], deps, calEng, '2026-01-20')).toEqual([]);
 
-    // 5. XER exports empty act_end_date for TT_Mile and empty act_start_date for TT_FinMile
+    // 5. XER mirrors both act_start_date & act_end_date for P6 23 compatibility, while import normalizes StartPlan's single-date model
     const xer = exportXer(bundle, sched);
     const parsed = parseXer(xer);
     const byCode = new Map(parsed.bundle.activities.map((a) => [a.activityCode, a]));

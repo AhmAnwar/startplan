@@ -482,8 +482,18 @@ export function parseXer(content: string): ImportResult {
       calendarId: origCalId ? (calIdMap.get(origCalId) ?? null) : null,
       durationPercentComplete: durationPct,
       physicalPercentComplete: physicalPct,
-      actualStart: parseXerDate(tr['act_start_date'], '08:00'),
-      actualFinish: parseXerDate(tr['act_end_date'], '16:00'),
+      actualStart:
+        p6Type === 'TT_FinMile'
+          ? undefined
+          : p6Type === 'TT_Mile'
+            ? parseXerDate(tr['act_start_date'] || tr['act_end_date'], '08:00')
+            : parseXerDate(tr['act_start_date'], '08:00'),
+      actualFinish:
+        p6Type === 'TT_Mile'
+          ? undefined
+          : p6Type === 'TT_FinMile'
+            ? parseXerDate(tr['act_end_date'] || tr['act_start_date'], '16:00')
+            : parseXerDate(tr['act_end_date'], '16:00'),
       remainingDurationDays: Math.max(0, Math.round(remainHrs / calHours)),
       fixedCost: 0,
       fixedCostCurrency: baseCurrency,
@@ -1128,6 +1138,18 @@ export function validateXerForP6Import(xerText: string): XerValidationResult {
     if (!code) errors.push(`TASK.task_code empty for task_id "${t['task_id']}".`);
     else if (taskCodes.has(code)) errors.push(`Duplicate TASK.task_code "${code}".`);
     else taskCodes.add(code);
+    if (
+      t['status_code'] === 'TK_Complete' &&
+      (t['task_type'] === 'TT_Mile' || t['task_type'] === 'TT_FinMile')
+    ) {
+      const mStart = (t['act_start_date'] ?? '').trim();
+      const mEnd = (t['act_end_date'] ?? '').trim();
+      if (!mStart || !mEnd) {
+        errors.push(`Completed milestone "${code}" (${t['task_type']}) must have both act_start_date and act_end_date.`);
+      } else if (mStart !== mEnd) {
+        errors.push(`Completed milestone "${code}" (${t['task_type']}) has mismatched act_start_date ("${mStart}") and act_end_date ("${mEnd}").`);
+      }
+    }
   }
 
   // TASKPRED
@@ -1789,9 +1811,29 @@ export function exportXer(
     }
     usedTaskCodes.add(tCode);
 
-    // Real Primavera P6 .xer leaves act_end_date empty for TT_Mile and act_start_date empty for TT_FinMile.
-    const exportActStart = isFinishMile ? '' : formatXerDateTime(a.actualStart, '08:00');
-    const exportActEnd = isStartMile ? '' : formatXerDateTime(a.actualFinish, '16:00');
+    // Real Primavera P6 23 ALWAYS mirrors identical timestamps on BOTH act_start_date & act_end_date
+    // (and target_start_date / target_end_date) for completed milestones (TK_Complete).
+    // Leaving act_end_date blank on TT_Mile causes P6 to flag all downstream FS links as OOS!
+    let exportTargetStart = sched ? formatXerDateTime(sched.earlyStart, '08:00') : '';
+    let exportTargetEnd = sched ? formatXerDateTime(sched.earlyFinish, '16:00') : '';
+    let exportActStart = formatXerDateTime(a.actualStart, '08:00');
+    let exportActEnd = formatXerDateTime(a.actualFinish, '16:00');
+    if (isMile) {
+      if (isCompleted) {
+        const mileTS = isStartMile
+          ? formatXerDateTime(a.actualStart || a.actualFinish, '08:00')
+          : formatXerDateTime(a.actualFinish || a.actualStart, '16:00');
+        exportActStart = mileTS;
+        exportActEnd = mileTS;
+        if (mileTS) {
+          exportTargetStart = mileTS;
+          exportTargetEnd = mileTS;
+        }
+      } else {
+        exportActStart = '';
+        exportActEnd = '';
+      }
+    }
     const physPct = Number.isFinite(a.physicalPercentComplete)
       ? Math.max(0, Math.min(100, a.physicalPercentComplete))
       : 0;
@@ -1809,8 +1851,8 @@ export function exportXer(
       cleanField(a.name) || tCode,
       String(targetHrs),
       String(remainHrs),
-      sched ? formatXerDateTime(sched.earlyStart, '08:00') : '',
-      sched ? formatXerDateTime(sched.earlyFinish, '16:00') : '',
+      exportTargetStart,
+      exportTargetEnd,
       exportActStart,
       exportActEnd,
       toP6Constraint(a.constraintType),

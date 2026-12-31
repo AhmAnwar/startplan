@@ -241,4 +241,86 @@ describe('StartPlan v5.6.1 — Primavera P6 Professional 23 .XER Export & Projec
       useProjectStore.setState({ projectSummaries: prev.projectSummaries });
     }
   });
+
+  it('mirrors identical act_start_date & act_end_date (and target dates) on completed TT_Mile & TT_FinMile (v5.7.1)', () => {
+    const bundle = buildSeedProjectBundle();
+    const startMile = {
+      ...bundle.activities[0]!,
+      id: 'm-s',
+      activityCode: 'M-S',
+      nodeType: 'milestone' as const,
+      p6ActivityType: 'TT_Mile' as const,
+      milestoneType: 'start' as const,
+      durationDays: 0,
+      actualStart: '2026-01-04 08:00',
+      actualFinish: undefined,
+      physicalPercentComplete: 100,
+    };
+    const finMile = {
+      ...bundle.activities[0]!,
+      id: 'm-f',
+      activityCode: 'M-F',
+      nodeType: 'milestone' as const,
+      p6ActivityType: 'TT_FinMile' as const,
+      milestoneType: 'finish' as const,
+      durationDays: 0,
+      actualStart: undefined,
+      actualFinish: '2026-01-20 16:00',
+      physicalPercentComplete: 100,
+    };
+    const testBundle = {
+      ...bundle,
+      activities: [startMile, finMile],
+      dependencies: [],
+      assignments: [],
+      activityCodeTypes: [],
+      activityCodeValues: [],
+      activitySteps: [],
+    };
+    const sched = computeSchedule(testBundle);
+    expect(sched.ok).toBe(true);
+    if (!sched.ok) return;
+
+    const xer = exportXer(testBundle, sched);
+    const val = validateXerForP6Import(xer);
+    expect(val.errors).toEqual([]);
+    expect(val.ok).toBe(true);
+
+    const lines = xer.split('\r\n');
+    const tIdx = lines.indexOf('%T\tTASK');
+    const fields = lines[tIdx + 1]!.slice(3).split('\t');
+    const rowByCode = new Map<string, Record<string, string>>();
+    for (let i = tIdx + 2; i < lines.length && lines[i]!.startsWith('%R\t'); i++) {
+      const vals = lines[i]!.slice(3).split('\t');
+      const rec = Object.fromEntries(fields.map((f, idx) => [f, vals[idx] ?? '']));
+      rowByCode.set(rec['task_code']!, rec);
+    }
+
+    const msRow = rowByCode.get('M-S')!;
+    expect(msRow['status_code']).toBe('TK_Complete');
+    expect(msRow['act_start_date']).toBe('2026-01-04 08:00');
+    expect(msRow['act_end_date']).toBe('2026-01-04 08:00');
+    expect(msRow['target_start_date']).toBe('2026-01-04 08:00');
+    expect(msRow['target_end_date']).toBe('2026-01-04 08:00');
+
+    const mfRow = rowByCode.get('M-F')!;
+    expect(mfRow['status_code']).toBe('TK_Complete');
+    expect(mfRow['act_start_date']).toBe('2026-01-20 16:00');
+    expect(mfRow['act_end_date']).toBe('2026-01-20 16:00');
+    expect(mfRow['target_start_date']).toBe('2026-01-20 16:00');
+    expect(mfRow['target_end_date']).toBe('2026-01-20 16:00');
+
+    // Import preserves StartPlan's single-date milestone UI model
+    const reimp = new Map(parseXer(xer).bundle.activities.map((a) => [a.activityCode, a]));
+    expect(reimp.get('M-S')!.actualStart).toBe('2026-01-04');
+    expect(reimp.get('M-S')!.actualFinish).toBeUndefined();
+    expect(reimp.get('M-F')!.actualStart).toBeUndefined();
+    expect(reimp.get('M-F')!.actualFinish).toBe('2026-01-20');
+
+    // Validator MUST reject completed milestone with blank act_end_date or blank act_start_date
+    const blankEnd = xer.replace('\t2026-01-04 08:00\t2026-01-04 08:00\t2026-01-04 08:00\t2026-01-04 08:00\t', '\t2026-01-04 08:00\t2026-01-04 08:00\t2026-01-04 08:00\t\t');
+    expect(validateXerForP6Import(blankEnd).errors.some((e) => e.includes('M-S'))).toBe(true);
+    const blankStart = xer.replace('\t2026-01-20 16:00\t2026-01-20 16:00\t2026-01-20 16:00\t2026-01-20 16:00\t', '\t2026-01-20 16:00\t2026-01-20 16:00\t\t2026-01-20 16:00\t');
+    expect(validateXerForP6Import(blankStart).errors.some((e) => e.includes('M-F'))).toBe(true);
+  });
 });
