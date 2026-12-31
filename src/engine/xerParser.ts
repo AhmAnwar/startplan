@@ -42,7 +42,7 @@ import type { ActivityCodeType, ActivityCodeValue } from '@/types/codes';
 import type { ActivityStep } from '@/types/steps';
 import type { ImportDiagnostic, ImportResult, ProjectBundle } from '@/types/io';
 import type { ScheduleResult } from '@/types/schedule';
-import { extractISODate, formatISODate, parseISODate } from './dateUtils';
+import { combineDateTime, extractISODate, formatISODate, parseISODate, splitDateTime } from './dateUtils';
 
 // Excel/P6 serial date epoch: 1899-12-30 (epoch day -25569 relative to 1970-01-01)
 const EXCEL_EPOCH_OFFSET = -25569;
@@ -55,13 +55,29 @@ function isoToExcelSerial(iso: string): number {
   return parseISODate(iso) - EXCEL_EPOCH_OFFSET;
 }
 
-function parseXerDate(value: string | undefined): string | undefined {
+function parseXerDate(value: string | undefined, defaultTime?: string): string | undefined {
   if (!value || !value.trim()) return undefined;
+  const trimmed = value.trim();
   try {
-    return extractISODate(value.trim());
+    const parts = splitDateTime(trimmed);
+    if (parts.date) {
+      // Preserve explicit custom HH:mm timestamps while keeping default 08:00/16:00 as clean YYYY-MM-DD
+      if (parts.time && (!defaultTime || parts.time !== defaultTime)) {
+        return combineDateTime(parts.date, parts.time);
+      }
+      return parts.date;
+    }
+    return extractISODate(trimmed);
   } catch {
     return undefined;
   }
+}
+
+function formatXerDateTime(value: string | undefined, defaultTime: string): string {
+  if (!value || !value.trim()) return '';
+  const parts = splitDateTime(value);
+  if (!parts.date) return '';
+  return combineDateTime(parts.date, parts.time || undefined, defaultTime);
 }
 
 function toNum(value: string | undefined, fallback = 0): number {
@@ -438,12 +454,12 @@ export function parseXer(content: string): ImportResult {
             : 0;
 
     const rawPrimary = normalizeConstraintType(tr['cstr_type']);
-    const cstrDate = parseXerDate(tr['cstr_date']);
+    const cstrDate = parseXerDate(tr['cstr_date'], '08:00');
     const primaryType =
       !constraintRequiresDate(rawPrimary) || cstrDate ? rawPrimary : 'NONE';
 
     const rawSecondary = normalizeConstraintType(tr['cstr_type2']);
-    const cstrDate2 = parseXerDate(tr['cstr_date2']);
+    const cstrDate2 = parseXerDate(tr['cstr_date2'], '08:00');
     const secondaryType =
       rawSecondary !== 'NONE' && (!constraintRequiresDate(rawSecondary) || cstrDate2)
         ? rawSecondary
@@ -464,8 +480,8 @@ export function parseXer(content: string): ImportResult {
       calendarId: origCalId ? (calIdMap.get(origCalId) ?? null) : null,
       durationPercentComplete: durationPct,
       physicalPercentComplete: physicalPct,
-      actualStart: parseXerDate(tr['act_start_date']),
-      actualFinish: parseXerDate(tr['act_end_date']),
+      actualStart: parseXerDate(tr['act_start_date'], '08:00'),
+      actualFinish: parseXerDate(tr['act_end_date'], '16:00'),
       remainingDurationDays: Math.max(0, Math.round(remainHrs / calHours)),
       fixedCost: 0,
       fixedCostCurrency: baseCurrency,
@@ -476,9 +492,9 @@ export function parseXer(content: string): ImportResult {
       secondaryConstraintDate:
         secondaryType && constraintRequiresDate(secondaryType) ? cstrDate2 : undefined,
       percentCompleteType: normalizePercentCompleteType(tr['complete_pct_type']),
-      expectedFinish: parseXerDate(tr['expect_end_date']),
-      suspendDate: parseXerDate(tr['suspend_date']),
-      resumeDate: parseXerDate(tr['resume_date']),
+      expectedFinish: parseXerDate(tr['expect_end_date'], '16:00'),
+      suspendDate: parseXerDate(tr['suspend_date'], '16:00'),
+      resumeDate: parseXerDate(tr['resume_date'], '08:00'),
       sortOrder: (idx + 1) * 10,
     };
   });
@@ -589,8 +605,8 @@ export function parseXer(content: string): ImportResult {
     activities.find((a) => a.actualStart)?.actualStart ??
     formatISODate(parseISODate('2026-01-01'));
   const dataDate =
-    parseXerDate(projRow['last_recalc_date']) ??
-    parseXerDate(header[2]) ??
+    parseXerDate(projRow['last_recalc_date'], '08:00') ??
+    parseXerDate(header[2], '08:00') ??
     projectStart;
 
   const rootWbs = wbsNodes.find((w) => w.parentId === null);
@@ -801,8 +817,8 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
         projNumId,
         project.code,
         defCalNum,
-        `${project.startDate} 08:00`,
-        `${project.dataDate} 08:00`,
+        formatXerDateTime(project.startDate, '08:00'),
+        formatXerDateTime(project.dataDate, '08:00'),
         project.evBasis === 'duration' ? 'CP_Drtn' : 'CP_Phys',
         'Y',
       ],
@@ -856,8 +872,8 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
           : 'TK_NotStart';
 
     // Real Primavera P6 .xer leaves act_end_date empty for TT_Mile and act_start_date empty for TT_FinMile.
-    const exportActStart = isFinishMile ? '' : a.actualStart ? `${a.actualStart} 08:00` : '';
-    const exportActEnd = isStartMile ? '' : a.actualFinish ? `${a.actualFinish} 16:00` : '';
+    const exportActStart = isFinishMile ? '' : formatXerDateTime(a.actualStart, '08:00');
+    const exportActEnd = isStartMile ? '' : formatXerDateTime(a.actualFinish, '16:00');
 
     return [
       actIdToNum.get(a.id)!,
@@ -877,17 +893,16 @@ export function exportXer(bundle: ProjectBundle, schedule?: ScheduleResult | nul
       exportActStart,
       exportActEnd,
       toP6Constraint(a.constraintType),
-      constraintRequiresDate(a.constraintType) && a.constraintDate ? `${a.constraintDate} 08:00` : '',
+      constraintRequiresDate(a.constraintType) ? formatXerDateTime(a.constraintDate, '08:00') : '',
       toP6Constraint(a.secondaryConstraintType),
       a.secondaryConstraintType &&
-      constraintRequiresDate(a.secondaryConstraintType) &&
-      a.secondaryConstraintDate
-        ? `${a.secondaryConstraintDate} 08:00`
+      constraintRequiresDate(a.secondaryConstraintType)
+        ? formatXerDateTime(a.secondaryConstraintDate, '08:00')
         : '',
       a.percentCompleteType ?? 'CP_Phys',
-      a.expectedFinish ? `${a.expectedFinish} 16:00` : '',
-      a.suspendDate ? `${a.suspendDate} 08:00` : '',
-      a.resumeDate ? `${a.resumeDate} 08:00` : '',
+      formatXerDateTime(a.expectedFinish, '16:00'),
+      formatXerDateTime(a.suspendDate, '16:00'),
+      formatXerDateTime(a.resumeDate, '08:00'),
     ];
   });
   pushTable(

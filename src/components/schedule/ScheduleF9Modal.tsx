@@ -9,8 +9,9 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { DateTimeInput } from '@/components/common/DateTimeInput';
 import { CalendarEngine } from '@/engine/calendar';
-import { parseISODate, formatISODate } from '@/engine/dateUtils';
+import { combineDateTime, parseISODate, formatISODate, splitDateTime } from '@/engine/dateUtils';
 import { DEFAULT_DCMA_THRESHOLDS, runDcmaAudit } from '@/engine/dcmaAudit';
 import { detectOutOfSequence } from '@/engine/outOfSequence';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -36,15 +37,19 @@ interface ScheduleLogResult {
 }
 
 function addCalendarDays(isoDate: string, days: number): string {
-  return formatISODate(parseISODate(isoDate) + days);
+  const { date, time } = splitDateTime(isoDate);
+  const nextDate = formatISODate(parseISODate(date) + days);
+  return time ? combineDateTime(nextDate, time) : nextDate;
 }
 
 function addCalendarMonths(isoDate: string, months: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
+  const { date, time } = splitDateTime(isoDate);
+  const [y, m, d] = date.split('-').map(Number);
   const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1 + months, 1));
   const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
   dt.setUTCDate(Math.min(d ?? 1, lastDay));
-  return dt.toISOString().slice(0, 10);
+  const nextDate = dt.toISOString().slice(0, 10);
+  return time ? combineDateTime(nextDate, time) : nextDate;
 }
 
 export function ScheduleF9Modal() {
@@ -260,17 +265,20 @@ export function ScheduleF9Modal() {
               {isAr ? 'تاريخ البيانات الجديد (New Data Date)' : 'New Data Date'}
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="date"
-                data-testid="f9-data-date-input"
+              <DateTimeInput
+                testId="f9-data-date-input"
+                defaultTime="08:00"
                 value={newDataDate}
-                onChange={(e) => setNewDataDate(e.target.value)}
-                className="h-8 px-2.5 rounded-md border border-app-border-strong bg-app-surface-alt text-text-primary font-mono text-xs focus:outline-none focus:border-brand"
+                onChange={setNewDataDate}
+                inputClassName="h-8 text-xs px-2.5 bg-app-surface-alt"
               />
               <button
                 type="button"
                 data-testid="f9-dd-today"
-                onClick={() => setNewDataDate(todayIso)}
+                onClick={() => {
+                  const { time } = splitDateTime(newDataDate);
+                  setNewDataDate(time ? combineDateTime(todayIso, time) : todayIso);
+                }}
                 className="h-8 px-2.5 rounded-md border border-app-border bg-app-surface-alt hover:border-brand hover:text-brand font-medium cursor-pointer"
               >
                 {isAr ? 'اليوم' : 'Today'}

@@ -4,8 +4,9 @@ import { useProjectStore } from '@/store/useProjectStore';
 import { useUIStore } from '@/store/useUIStore';
 import { RESOURCE_CURVES } from '@/engine/resourceCurves';
 import { formatDateWithTime } from '@/engine/dateFormat';
+import { DateTimeInput } from '@/components/common/DateTimeInput';
 import { CalendarEngine } from '@/engine/calendar';
-import { parseISODate } from '@/engine/dateUtils';
+import { extractDateOnly, parseISODate } from '@/engine/dateUtils';
 import type {
   Activity,
   ActivityExpense,
@@ -240,13 +241,13 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                 className="rounded border-app-border-strong"
               />
               <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'بدأ' : 'Started'}</span>
-              <input
-                type="date"
-                data-testid={isStartMile ? 'milestone-actual-start' : 'status-actual-start'}
+              <DateTimeInput
+                testId={isStartMile ? 'milestone-actual-start' : 'status-actual-start'}
+                defaultTime="08:00"
                 disabled={!isStarted}
                 value={activity.actualStart ?? ''}
-                onChange={(e) => {
-                  const nextAS = e.target.value || undefined;
+                onChange={(rawVal) => {
+                  const nextAS = rawVal || undefined;
                   if (isStartMile) {
                     setActualDateError(null);
                     void updateActivity(activity.id, nextAS
@@ -266,14 +267,18 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                         });
                     return;
                   }
-                  if (nextAS && activity.actualFinish && activity.actualFinish < nextAS) {
+                  if (
+                    nextAS &&
+                    activity.actualFinish &&
+                    extractDateOnly(activity.actualFinish) < extractDateOnly(nextAS)
+                  ) {
                     setActualDateError(isAr ? 'البداية الفعلية بعد النهاية!' : 'AS cannot be after AF');
                     return;
                   }
                   setActualDateError(null);
                   void updateActivity(activity.id, { actualStart: nextAS });
                 }}
-                className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
+                className="flex-1 min-w-0"
               />
             </div>
           ) : (
@@ -294,13 +299,13 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                 className="rounded border-app-border-strong"
               />
               <span className="w-16 text-[11px] text-text-secondary">{isAr ? 'انتهى' : 'Finished'}</span>
-              <input
-                type="date"
-                data-testid={isFinishMile ? 'milestone-actual-finish' : 'status-actual-finish'}
+              <DateTimeInput
+                testId={isFinishMile ? 'milestone-actual-finish' : 'status-actual-finish'}
+                defaultTime="16:00"
                 disabled={!isFinished}
                 value={activity.actualFinish ?? ''}
-                onChange={(e) => {
-                  const nextAF = e.target.value || undefined;
+                onChange={(rawVal) => {
+                  const nextAF = rawVal || undefined;
                   if (isFinishMile) {
                     setActualDateError(null);
                     void updateActivity(activity.id, nextAF
@@ -320,7 +325,11 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                         });
                     return;
                   }
-                  if (nextAF && activity.actualStart && nextAF < activity.actualStart) {
+                  if (
+                    nextAF &&
+                    activity.actualStart &&
+                    extractDateOnly(nextAF) < extractDateOnly(activity.actualStart)
+                  ) {
                     setActualDateError(isAr ? 'النهاية الفعلية قبل البداية!' : 'AF cannot be before AS');
                     return;
                   }
@@ -330,7 +339,7 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                     ...(nextAF ? { remainingDurationDays: 0, durationPercentComplete: 100, physicalPercentComplete: 100 } : {}),
                   });
                 }}
-                className="flex-1 min-w-0 h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-50"
+                className="flex-1 min-w-0"
               />
             </div>
           ) : (
@@ -361,35 +370,38 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-text-muted">{isAr ? 'النهاية المتوقعة' : 'Expected Finish'}</span>
-              <input
-                type="date"
+              <DateTimeInput
+                testId="status-expected-finish"
+                defaultTime="16:00"
+                showClear
                 value={activity.expectedFinish ?? ''}
-                onChange={(e) =>
-                  void updateActivity(activity.id, { expectedFinish: e.target.value || undefined })
+                onChange={(val) =>
+                  void updateActivity(activity.id, { expectedFinish: val || undefined })
                 }
-                className="w-full h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px]"
               />
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-text-muted">{isAr ? 'تعليق (Suspend)' : 'Suspend'}</span>
-              <input
-                type="date"
+              <DateTimeInput
+                testId="status-suspend-date"
+                defaultTime="16:00"
+                showClear
                 value={activity.suspendDate ?? ''}
-                onChange={(e) =>
-                  void updateActivity(activity.id, { suspendDate: e.target.value || undefined })
+                onChange={(val) =>
+                  void updateActivity(activity.id, { suspendDate: val || undefined })
                 }
-                className="w-full h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px]"
               />
             </label>
             <label className="space-y-0.5">
               <span className="text-[10px] text-text-muted">{isAr ? 'استئناف (Resume)' : 'Resume'}</span>
-              <input
-                type="date"
+              <DateTimeInput
+                testId="status-resume-date"
+                defaultTime="08:00"
+                showClear
                 value={activity.resumeDate ?? ''}
-                onChange={(e) =>
-                  void updateActivity(activity.id, { resumeDate: e.target.value || undefined })
+                onChange={(val) =>
+                  void updateActivity(activity.id, { resumeDate: val || undefined })
                 }
-                className="w-full h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px]"
               />
             </label>
           </div>
@@ -427,14 +439,14 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                 </option>
               ))}
             </select>
-            <input
-              type="date"
+            <DateTimeInput
+              testId="status-primary-cstr-date"
+              defaultTime={primaryType.startsWith('CS_ME') || primaryType === 'CS_MF' ? '16:00' : '08:00'}
               disabled={!constraintRequiresDate(primaryType)}
               value={constraintRequiresDate(primaryType) ? (primaryDate ?? '') : ''}
-              onChange={(e) =>
-                void updateActivity(activity.id, { constraintDate: e.target.value || undefined })
+              onChange={(val) =>
+                void updateActivity(activity.id, { constraintDate: val || undefined })
               }
-              className="h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-40"
             />
             <select
               value={secondaryType}
@@ -455,14 +467,14 @@ export function StatusTabPanel({ activity, scheduled, isAr }: SharedTabProps) {
                 </option>
               ))}
             </select>
-            <input
-              type="date"
+            <DateTimeInput
+              testId="status-secondary-cstr-date"
+              defaultTime={secondaryType.startsWith('CS_ME') || secondaryType === 'CS_MF' ? '16:00' : '08:00'}
               disabled={!constraintRequiresDate(secondaryType)}
               value={constraintRequiresDate(secondaryType) ? (secondaryDate ?? '') : ''}
-              onChange={(e) =>
-                void updateActivity(activity.id, { secondaryConstraintDate: e.target.value || undefined })
+              onChange={(val) =>
+                void updateActivity(activity.id, { secondaryConstraintDate: val || undefined })
               }
-              className="h-7 px-1.5 rounded border border-app-border-strong bg-app-surface font-mono text-[11px] disabled:opacity-40"
             />
           </div>
           {cstrPairWarning && <p className="text-[10px] text-amber-600">{cstrPairWarning}</p>}
